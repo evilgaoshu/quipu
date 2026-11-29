@@ -157,6 +157,10 @@ type Memory struct {
 	CreatedAt   time.Time    `json:"created_at"`
 	UpdatedAt   time.Time    `json:"updated_at"`
 	DeletedAt   *time.Time   `json:"deleted_at,omitempty"`
+	// Redactions lists the types of secrets that were removed from Content
+	// or Source.Excerpt before storing ("[REDACTED:<type>]" markers). It is
+	// derived from the stored text, not a column.
+	Redactions []string `json:"redactions,omitempty"`
 }
 
 // VersionOp is the operation recorded in memory_versions.

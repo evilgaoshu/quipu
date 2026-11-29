@@ -35,6 +35,8 @@ type MemoryView struct {
 	CreatedAt string       `json:"created_at"`
 	UpdatedAt string       `json:"updated_at"`
 	ExpiresAt string       `json:"expires_at,omitempty"`
+	// Redactions are secret types removed before storing.
+	Redactions []string `json:"redactions,omitempty" jsonschema:"types of secrets that were replaced by [REDACTED:<type>] markers before storing"`
 }
 
 // SourceView is a memory's provenance.
@@ -77,9 +79,10 @@ func memoryView(m *domain.Memory) MemoryView {
 			AgentID: m.Source.AgentID, SessionID: m.Source.SessionID, Harness: m.Source.Harness,
 			Repo: m.Source.Repo, Branch: m.Source.Branch, Excerpt: m.Source.Excerpt,
 		},
-		Version:   m.Version,
-		CreatedAt: fmtTime(m.CreatedAt),
-		UpdatedAt: fmtTime(m.UpdatedAt),
+		Version:    m.Version,
+		CreatedAt:  fmtTime(m.CreatedAt),
+		UpdatedAt:  fmtTime(m.UpdatedAt),
+		Redactions: m.Redactions,
 	}
 	if m.ExpiresAt != nil {
 		v.ExpiresAt = fmtTime(*m.ExpiresAt)

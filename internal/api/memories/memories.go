@@ -74,6 +74,11 @@ type QueuedResponse struct {
 }
 
 func writeResult(w http.ResponseWriter, ok int, res *service.MutationResult) {
+	if len(res.Redacted) > 0 {
+		// The stored memory carries "redactions"; the header makes the
+		// event visible to clients that only check status codes.
+		w.Header().Set("X-Quipu-Redacted", strings.Join(res.Redacted, ","))
+	}
 	if res.Queued() {
 		api.WriteJSON(w, http.StatusAccepted, QueuedResponse{Memory: res.Memory, Review: res.Review})
 		return

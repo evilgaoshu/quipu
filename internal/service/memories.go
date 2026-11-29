@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -68,8 +69,11 @@ type CreateMemoryInput struct {
 	ExpiresAt *time.Time    `json:"expires_at,omitempty"`
 	// AutoCaptured marks memories produced by automatic extraction; they go
 	// to review when the project's auto_capture_review policy is on.
-	AutoCaptured bool   `json:"-"`
-	Reason       string `json:"reason,omitempty"`
+	AutoCaptured bool `json:"-"`
+	// ForceReview queues the new memory for review regardless of policy
+	// (extraction uses it for suspected conflicts with existing memories).
+	ForceReview bool   `json:"-"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // MutationResult is the outcome of a change. When Review is non-nil the
@@ -78,6 +82,10 @@ type CreateMemoryInput struct {
 type MutationResult struct {
 	Memory *domain.Memory `json:"memory"`
 	Review *domain.Review `json:"review,omitempty"`
+	// Redacted lists the secret types removed from the written text
+	// (internal/secrets); the memory was stored with "[REDACTED:<type>]"
+	// markers instead of the values.
+	Redacted []string `json:"redacted,omitempty"`
 }
 
 // Queued reports whether the change went to the review queue.
@@ -88,6 +96,9 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	if err := requirePrincipal(p); err != nil {
 		return nil, err
 	}
+	// Secrets never reach the store: redact before normalising (design §10.2).
+	excerpt := in.Source.Excerpt
+	redacted := secrets.RedactAll(&in.Content, &excerpt)
 	content, err := domain.NormalizeContent(in.Content)
 	if err != nil {
 		return nil, err
@@ -110,7 +121,7 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	}
 	now := domain.Now()
 	src := in.Source
-	src.Excerpt = domain.TruncateRunes(strings.TrimSpace(src.Excerpt), domain.ExcerptLimit)
+	src.Excerpt = domain.TruncateRunes(strings.TrimSpace(excerpt), domain.ExcerptLimit)
 	if src.Repo != "" {
 		src.Repo = domain.NormalizeGitRemote(src.Repo)
 	}
@@ -123,7 +134,7 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	}
 	policy := proj.Settings.Policy(proj.Kind)
 	status := domain.StatusActive
-	needsReview := (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview)
+	needsReview := in.ForceReview || (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview)
 	if needsReview {
 		status = domain.StatusPending
 	}
@@ -143,8 +154,9 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		ExpiresAt:   in.ExpiresAt,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+		Redactions:  secrets.Markers(content, src.Excerpt),
 	}
-	res := &MutationResult{Memory: m}
+	res := &MutationResult{Memory: m, Redacted: redacted}
 	err = s.st.InTx(ctx, func(q *store.Q) error {
 		if err := q.InsertMemory(ctx, m); err != nil {
 			return err
@@ -356,8 +368,11 @@ type UpdateMemoryInput struct {
 // Update edits a memory. Requires update. An agent editing a trust=human
 // memory produces a review item instead of a change.
 func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id string, in UpdateMemoryInput) (*MutationResult, error) {
+	var redacted []string
 	if in.Content != nil {
-		c, err := domain.NormalizeContent(*in.Content)
+		raw := *in.Content
+		redacted = secrets.RedactAll(&raw)
+		c, err := domain.NormalizeContent(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -392,7 +407,7 @@ func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id stri
 	if len(proposed) == 0 {
 		return nil, domain.Invalidf("nothing to update")
 	}
-	return s.mutate(ctx, p, id, mutation{
+	res, err := s.mutate(ctx, p, id, mutation{
 		op:              domain.OpUpdate,
 		reviewOp:        "update",
 		perm:            domain.PermUpdate,
@@ -419,9 +434,14 @@ func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id stri
 			if in.ExpiresAt != nil {
 				m.ExpiresAt = *in.ExpiresAt
 			}
+			m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
 			return nil
 		},
 	})
+	if res != nil {
+		res.Redacted = redacted
+	}
+	return res, err
 }
 
 // Archive archives a memory (it stops being injected or returned by

@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"strings"
+
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/service"
 )
@@ -35,6 +37,7 @@ type MemoryWriteOutput struct {
 	ReviewID string      `json:"review_id,omitempty" jsonschema:"id of the review item when status is pending_review"`
 	Project  *projectRef `json:"project,omitempty" jsonschema:"the project written to (memory_add)"`
 	Message  string      `json:"message" jsonschema:"human-readable summary of what happened"`
+	Redacted []string    `json:"redacted,omitempty" jsonschema:"secret types removed from the text before it was stored"`
 }
 
 func writeOutput(res *service.MutationResult, done, doneMsg string) MemoryWriteOutput {
@@ -43,6 +46,16 @@ func writeOutput(res *service.MutationResult, done, doneMsg string) MemoryWriteO
 		out.Status = statusPendingReview
 		out.ReviewID = res.Review.ID
 		out.Message = "The change was queued for human review (review " + res.Review.ID + "); the memory stays as it is until a person approves it."
+	}
+	return withRedactionNote(out, res)
+}
+
+// withRedactionNote tells the writer that secrets were removed.
+func withRedactionNote(out MemoryWriteOutput, res *service.MutationResult) MemoryWriteOutput {
+	if len(res.Redacted) > 0 {
+		out.Redacted = res.Redacted
+		out.Message += " Secrets were found and stored as [REDACTED:<type>] markers (" + strings.Join(res.Redacted, ", ") +
+			"); never put credentials in memories."
 	}
 	return out
 }

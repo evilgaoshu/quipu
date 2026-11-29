@@ -83,6 +83,8 @@ If an identical memory already exists, nothing is written and status is "duplica
 		if res.Queued() {
 			out.Message = "Memory " + res.Memory.ID + " was saved as pending: project " + ref.Name +
 				" requires a person to approve agent writes (review " + res.Review.ID + ")."
+			out.Redacted = nil
+			out = withRedactionNote(out, res)
 		}
 		out.Project = ref
 		return out, nil

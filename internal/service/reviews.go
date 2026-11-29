@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -217,7 +218,9 @@ type proposal struct {
 func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id string, in ApproveInput) (*Decision, error) {
 	var edited *string
 	if in.EditedContent != nil {
-		c, err := domain.NormalizeContent(*in.EditedContent)
+		raw := *in.EditedContent
+		secrets.RedactAll(&raw)
+		c, err := domain.NormalizeContent(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -288,6 +291,7 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 			m.Content = *edited
 		}
 		m.ContentHash = domain.ContentHash(m.Content)
+		m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
 		m.Trust = domain.TrustHuman
 		return op, nil
 	}, domain.ReviewApproved, in.Note)

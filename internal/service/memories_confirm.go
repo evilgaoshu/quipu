@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 )
 
 // Confirm marks a memory as confirmed by a person (trust=human) without
@@ -50,6 +51,8 @@ func (s *MemoryService) FindDuplicate(ctx context.Context, p *domain.Principal, 
 	if err := requirePrincipal(p); err != nil {
 		return nil, err
 	}
+	// Compare with what Create would store (secrets redacted).
+	content, _ = secrets.Redact(content)
 	content, err := domain.NormalizeContent(content)
 	if err != nil {
 		return nil, err

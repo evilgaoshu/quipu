@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/textseg"
 )
 
@@ -37,6 +38,7 @@ func scanMemory(sc interface{ Scan(...any) error }) (*domain.Memory, error) {
 	}
 	m.LastUsedAt, m.ExpiresAt, m.DeletedAt = parseNullTS(lastUsed), parseNullTS(expires), parseNullTS(deleted)
 	m.CreatedAt, m.UpdatedAt = parseTS(created), parseTS(updated)
+	m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
 	return &m, nil
 }
 
