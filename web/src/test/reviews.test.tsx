@@ -21,7 +21,8 @@ describe('review queue', () => {
     expect(await screen.findByText('Approved')).toBeInTheDocument()
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
     expect(testDB.memories[0]!.content).toBe('Builds, tests and benchmarks run remotely.')
-    expect(testDB.versions.filter((v) => v.memory_id === testDB.memories[0]!.id).at(-1)).toMatchObject({ op: 'approve', reason: 'tightened' })
+    expect(testDB.versions.filter((v) => v.memory_id === testDB.memories[0]!.id).at(-1)).toMatchObject({ reason: 'tightened' })
+    expect(testDB.reviews[0]).toMatchObject({ status: 'approved', decision_note: 'tightened' })
   })
 
   it('approves a new memory as proposed', async () => {
@@ -29,8 +30,25 @@ describe('review queue', () => {
     const cards = await screen.findAllByRole('article')
     const card = cards.find((c) => within(c).queryByText(/make web/))!
     expect(within(card).getByRole('heading')).toHaveTextContent('New memory')
+    expect(within(card).getByText('Procedure')).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(testDB.memories.some((m) => m.content.includes('make web'))).toBe(true))
+    await waitFor(() => expect(testDB.memories[8]).toMatchObject({ status: 'active', trust: 'human' }))
+  })
+
+  it('rejecting a new memory soft-deletes it', async () => {
+    const { user } = renderApp('/reviews')
+    const cards = await screen.findAllByRole('article')
+    const card = cards.find((c) => within(c).queryByText(/make web/))!
+    await user.click(within(card).getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(testDB.memories[8]!.status).toBe('deleted'))
+  })
+
+  it('warns when the memory changed after the proposal', async () => {
+    testDB.memories[0]!.version += 1
+    renderApp('/reviews')
+    const cards = await screen.findAllByRole('article')
+    const card = cards.find((c) => within(c).queryByText(/benchmarks also go/))!
+    expect(within(card).getByText(/The memory changed after this was proposed/)).toBeInTheDocument()
   })
 
   it('rejects a proposal', async () => {

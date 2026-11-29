@@ -22,7 +22,8 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   const me = useMe()
   const noteId = useId()
   const editId = useId()
-  const current = review.current ?? null
+  // For `add`, current is the pending memory itself; show it as new content.
+  const current = review.action === 'add' ? null : (review.current ?? null)
   const proposedContent = review.proposed?.content ?? current?.content ?? ''
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
@@ -65,7 +66,7 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
           <span>{projectName}</span>
         </h2>
         <div className="muted small review-meta">
-          <span>{t('review.proposedBy', { actor: actorLabel(t, review.proposed_by, agents.data, me.data?.principal.user_id) })}</span>
+          <span>{t('review.proposedBy', { actor: review.proposer_name || actorLabel(t, review.proposed_by, agents.data, me.data?.principal.user_id) })}</span>
           <span aria-hidden="true">·</span>
           <Time iso={review.created_at} />
           {review.memory_id ? (
@@ -78,6 +79,11 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
       </header>
 
       <p className="review-reason">{review.reason ? `“${review.reason}”` : <span className="muted">{t('review.noReason')}</span>}</p>
+      {review.stale ? (
+        <p className="alert alert-warn small" role="note">
+          {t('review.stale')}
+        </p>
+      ) : null}
 
       {(p.kind && current && p.kind !== current.kind) || (p.mode && current && p.mode !== current.mode) ? (
         <ul className="field-changes">

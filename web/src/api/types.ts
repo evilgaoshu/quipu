@@ -40,10 +40,14 @@ export interface LoginRequest {
 export interface LoginResponse {
   user: User
   csrf_token: string
+  expires_at?: ISODate
 }
 export interface MeResponse {
   principal: Principal
+  user?: User
+  agent?: Agent
   csrf_token?: string
+  session_expires_at?: ISODate
 }
 
 // ---- common ---------------------------------------------------------------
@@ -65,6 +69,10 @@ export type ErrorCode =
   | 'invalid_argument'
   | 'invalid_json'
   | 'conflict'
+  | 'csrf_failed'
+  | 'rate_limited'
+  | 'method_not_allowed'
+  | 'payload_too_large'
   | 'internal'
   | 'network'
   | (string & {})
@@ -92,15 +100,24 @@ export interface Project {
   archived_at?: ISODate
 }
 
-/** A project as listed for the current principal, with its effective perms. */
+/** Wire shape of every project response: GET/POST/PATCH, archive, unarchive. */
+export interface ProjectAccess {
+  project: Project
+  perms: Perm[]
+  can_manage: boolean
+}
+
+/** ProjectAccess flattened for the UI. */
 export interface ProjectWithPerms extends Project {
   perms: Perm[]
+  can_manage: boolean
 }
 
 export interface CreateProjectRequest {
   name: string
-  kind: 'personal'
+  kind?: 'personal'
   description?: string
+  bindings?: BindingRequest[]
 }
 export interface UpdateProjectRequest {
   name?: string
@@ -109,19 +126,27 @@ export interface UpdateProjectRequest {
 
 export type ExtractionMode = 'on' | 'review' | 'off'
 export type InjectTrust = 'any' | 'human'
+/** Effective settings. PUT replaces the whole object; omitted fields reset to defaults. */
 export interface ProjectSettings {
   inject_budget_tokens: number
+  prompt_budget_tokens: number
   auto_inject_limit: number
   extraction: ExtractionMode
+  agent_write_review: boolean
   inject_trust: InjectTrust
 }
 
-export type BindingType = 'repo' | 'path' | 'default'
+export type BindingType = 'git_remote' | 'path'
 export interface Binding {
+  id: string
+  project_id: string
   type: BindingType
-  value: string
-  /** Not in docs/api.md; used for keys when the server provides it. */
-  id?: string
+  pattern: string
+  created_at: ISODate
+}
+export interface BindingRequest {
+  type: BindingType
+  pattern: string
 }
 
 // ---- memories -------------------------------------------------------------
@@ -172,7 +197,7 @@ export interface Memory {
   deleted_at?: ISODate
 }
 
-export type VersionOp = 'create' | 'update' | 'archive' | 'restore' | 'delete' | 'approve'
+export type VersionOp = 'create' | 'update' | 'archive' | 'restore' | 'delete' | 'approve' | 'confirm' | 'reject'
 export interface MemoryVersion {
   id: string
   memory_id: string
@@ -188,7 +213,8 @@ export interface MemoryFilters {
   kind?: MemoryKind
   mode?: MemoryMode
   trust?: Trust
-  status?: MemoryStatus
+  /** Server default is active; `all` lists every status. */
+  status?: MemoryStatus | 'all'
   q?: string
 }
 
@@ -197,6 +223,7 @@ export interface CreateMemoryRequest {
   kind: MemoryKind
   mode: MemoryMode
   scope?: Scope
+  reason?: string
 }
 
 export interface UpdateMemoryRequest {
@@ -204,12 +231,27 @@ export interface UpdateMemoryRequest {
   kind?: MemoryKind
   mode?: MemoryMode
   scope?: Scope
-  reason: string
+  reason?: string
   expected_version?: number
 }
 
-/** PATCH /v1/memories/{id} answers 200 Memory, or 202 {review} for agents. */
-export type UpdateMemoryResult = { kind: 'updated'; memory: Memory } | { kind: 'review'; review: Review }
+/** internal/domain.Review, as returned inside 202 responses. */
+export interface DomainReview {
+  id: string
+  project_id: string
+  memory_id?: string
+  op: ReviewAction
+  proposer: Actor
+  reason: string
+  status: ReviewStatus
+  created_at: ISODate
+}
+
+/**
+ * Memory writes answer 200/201 Memory, or 202 {memory, review} when the
+ * change needs review (agent writes; agent_write_review projects).
+ */
+export type MemoryWriteResult = { kind: 'applied'; memory: Memory } | { kind: 'review'; memory: Memory; review: DomainReview }
 
 // ---- reviews --------------------------------------------------------------
 
@@ -221,19 +263,35 @@ export interface ProposedChange {
   kind?: MemoryKind
   mode?: MemoryMode
   scope?: Scope
+  status?: MemoryStatus
+  version?: number
 }
 
+/** ReviewView from GET /v1/reviews and /v1/reviews/{id}. */
 export interface Review {
   id: string
-  memory_id?: string
   project_id: string
+  memory_id?: string
   action: ReviewAction
   proposed: ProposedChange
+  base_version?: number
   current?: Memory | null
+  /** The memory changed after the proposal was made. */
+  stale?: boolean
   proposed_by: Actor
+  proposer_name?: string
+  session_id?: string
   reason: string
   status: ReviewStatus
+  decided_by?: string
+  decided_at?: ISODate
+  decision_note?: string
   created_at: ISODate
+}
+
+export interface ReviewDecision {
+  review: Review
+  memory: Memory
 }
 
 export interface ApproveReviewRequest {
@@ -264,6 +322,7 @@ export interface CreateAgentRequest {
 export interface UpdateAgentRequest {
   name?: string
   description?: string
+  harness?: string
   disabled?: boolean
 }
 
@@ -277,16 +336,22 @@ export interface APIKey {
   expires_at?: ISODate
   revoked_at?: ISODate
 }
-export interface CreatedKey {
-  /** Plaintext, returned exactly once. */
+/** POST /v1/agents/{id}/keys: the APIKey plus the plaintext, returned exactly once. */
+export interface CreatedKey extends APIKey {
   key: string
-  id: string
-  prefix: string
 }
 
+/** A grant as sent in PUT {"grants":[...]}. */
 export interface GrantEntry {
   project_id: string
   perms: Perm[]
+}
+/** A grant as returned by GET/PUT; effective = perms ∩ the owner's role. */
+export interface Grant extends GrantEntry {
+  agent_id: string
+  effective: Perm[]
+  created_at: ISODate
+  updated_at: ISODate
 }
 
 // ---- search & index -------------------------------------------------------

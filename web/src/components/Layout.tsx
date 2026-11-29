@@ -121,7 +121,7 @@ export function Layout() {
     }
   }
 
-  const name = me.data?.principal.username ?? me.data?.principal.user_id ?? ''
+  const name = me.data?.user?.display_name || me.data?.principal.username || me.data?.principal.user_id || ''
   const count = pending.data?.count ?? 0
   const nav: { to: string; key: MessageKey; badge?: string }[] = [
     { to: '/memories', key: 'nav.memories' },

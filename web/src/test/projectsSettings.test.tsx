@@ -22,16 +22,27 @@ describe('projects', () => {
   it('edits injection settings', async () => {
     const p = testDB.projects[0]!
     const { user } = renderApp(`/projects/${p.id}`)
-    const budget = await screen.findByLabelText('Injection budget (tokens)')
+    const budget = await screen.findByLabelText('Session-start budget (tokens)')
     expect(budget).toHaveValue(1500)
     await user.clear(budget)
     await user.type(budget, '2000')
+    await user.clear(screen.getByLabelText('Per-prompt budget (tokens)'))
+    await user.type(screen.getByLabelText('Per-prompt budget (tokens)'), '600')
     await user.click(screen.getByRole('radio', { name: 'Off' }))
     await user.click(screen.getByRole('radio', { name: 'Only verified (human) memories' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Review memories that agents add' }))
     const section = screen.getByRole('region', { name: 'Injection and extraction' })
     await user.click(within(section).getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Settings saved')).toBeInTheDocument()
-    expect(testDB.settings[p.id]).toEqual({ inject_budget_tokens: 2000, auto_inject_limit: 8, extraction: 'off', inject_trust: 'human' })
+    // PUT is a whole replacement, so every field is sent.
+    expect(testDB.settings[p.id]).toEqual({
+      inject_budget_tokens: 2000,
+      prompt_budget_tokens: 600,
+      auto_inject_limit: 8,
+      extraction: 'off',
+      agent_write_review: true,
+      inject_trust: 'human',
+    })
   })
 
   it('validates numbers', async () => {
@@ -40,7 +51,7 @@ describe('projects', () => {
     const limit = await screen.findByLabelText('Auto-injected memories')
     await user.clear(limit)
     await user.type(limit, '2.5')
-    expect(screen.getByText('Enter a whole number, 0 or more.')).toBeInTheDocument()
+    expect(screen.getByText('Enter a whole number from 1 to 100.')).toBeInTheDocument()
     const section = screen.getByRole('region', { name: 'Injection and extraction' })
     expect(within(section).getByRole('button', { name: 'Save' })).toBeDisabled()
   })
@@ -50,15 +61,32 @@ describe('projects', () => {
     const { user } = renderApp(`/projects/${p.id}`)
     const section = await screen.findByRole('region', { name: 'Binding rules' })
     await within(section).findByText('github.com/evilgaoshu/quipu')
-    await user.selectOptions(within(section).getByLabelText('Type'), 'path')
-    await user.type(within(section).getByLabelText('Value'), '~/work/quipu/**')
+    await user.type(within(section).getByLabelText('Value'), 'git@github.com:example/other.git')
     await user.click(within(section).getByRole('button', { name: 'Add rule' }))
-    expect(await within(section).findByText('~/work/quipu/**')).toBeInTheDocument()
-    expect(testDB.bindings[p.id]!.map((b) => b.value)).toContain('~/work/quipu/**')
+    expect(await within(section).findByText('github.com/example/other')).toBeInTheDocument()
+    await user.selectOptions(within(section).getByLabelText('Type'), 'path')
+    await user.type(within(section).getByLabelText('Value'), 'relative/dir')
+    await user.click(within(section).getByRole('button', { name: 'Add rule' }))
+    expect(await within(section).findByRole('alert')).toHaveTextContent('path pattern must be absolute')
+    await user.clear(within(section).getByLabelText('Value'))
+    await user.type(within(section).getByLabelText('Value'), '/home/dev/work')
+    await user.click(within(section).getByRole('button', { name: 'Add rule' }))
+    expect(await within(section).findByText('/home/dev/work')).toBeInTheDocument()
+    expect(testDB.bindings[p.id]!.map((b) => b.pattern)).toContain('/home/dev/work')
 
     await user.click(within(section).getByRole('button', { name: 'Remove rule github.com/evilgaoshu/quipu' }))
     await waitFor(() => expect(within(section).queryByText('github.com/evilgaoshu/quipu')).toBeNull())
-    expect(testDB.bindings[p.id]!.some((b) => b.value === 'github.com/evilgaoshu/quipu')).toBe(false)
+    expect(testDB.bindings[p.id]!.some((b) => b.pattern === 'github.com/evilgaoshu/quipu')).toBe(false)
+  })
+
+  it('is read-only when the user cannot manage the project', async () => {
+    const p = testDB.projects[0]!
+    p.can_manage = false
+    renderApp(`/projects/${p.id}`)
+    expect(await screen.findByText('Only the owner of this project can change it.')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Session-start budget (tokens)')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Archive project' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add rule' })).toBeNull()
   })
 
   it('archives a project after confirmation', async () => {

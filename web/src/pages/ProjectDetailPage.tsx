@@ -5,6 +5,7 @@ import { isApiError } from '../api/client'
 import { projects as api } from '../api/endpoints'
 import { qk } from '../api/queries'
 import type { Binding, BindingType, ExtractionMode, InjectTrust, ProjectSettings, ProjectWithPerms } from '../api/types'
+import type { MessageKey } from '../i18n'
 import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Section } from '../components/ui'
@@ -40,6 +41,8 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
   const navigate = useNavigate()
   const { setProjectId } = useCurrentProject()
   const archived = Boolean(project.archived_at)
+  // Settings, bindings and lifecycle need manage rights (can_manage).
+  const readOnly = archived || !project.can_manage
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description)
   const [confirmArchive, setConfirmArchive] = useState(false)
@@ -99,12 +102,16 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
         <p className="alert alert-info" role="note">
           {t('project.archivedBanner')}
         </p>
+      ) : !project.can_manage ? (
+        <p className="alert alert-info" role="note">
+          {t('project.cannotManage')}
+        </p>
       ) : null}
 
       <div className="stack-lg">
         <Section title={t('project.details')}>
           <form onSubmit={submit}>
-            <fieldset disabled={archived} className="plain">
+            <fieldset disabled={readOnly} className="plain">
               <div className="row-2">
                 <Field label={t('common.name')}>{({ id }) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />}</Field>
                 <Field label={t('common.description')} optional>
@@ -121,9 +128,10 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
           </form>
         </Section>
 
-        <SettingsSection projectId={project.id} disabled={archived} />
-        <BindingsSection projectId={project.id} disabled={archived} />
+        <SettingsSection projectId={project.id} disabled={readOnly} />
+        <BindingsSection projectId={project.id} disabled={readOnly} />
 
+        {project.can_manage ? (
         <Section title={t('project.lifecycle')}>
           {archived ? (
             <button type="button" className="btn" onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
@@ -138,6 +146,7 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
             </>
           )}
         </Section>
+        ) : null}
       </div>
 
       <ConfirmDialog
@@ -157,6 +166,17 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
   )
 }
 
+const LIMITS = {
+  inject_budget_tokens: [1, 100000],
+  prompt_budget_tokens: [1, 100000],
+  auto_inject_limit: [1, 100],
+} as const
+type NumberField = keyof typeof LIMITS
+
+function inRange(v: number, [min, max]: readonly [number, number]) {
+  return Number.isInteger(v) && v >= min && v <= max
+}
+
 function SettingsSection({ projectId, disabled }: { projectId: string; disabled: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
@@ -168,6 +188,7 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
   }, [settings.data])
 
   const save = useMutation({
+    // PUT replaces the whole object, so always send every field.
     mutationFn: (s: ProjectSettings) => api.putSettings(projectId, s),
     onSuccess: (s) => {
       qc.setQueryData(qk.projectSettings(projectId), s)
@@ -175,9 +196,30 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
     },
   })
 
-  const budgetOk = form ? Number.isInteger(form.inject_budget_tokens) && form.inject_budget_tokens >= 0 : true
-  const limitOk = form ? Number.isInteger(form.auto_inject_limit) && form.auto_inject_limit >= 0 : true
+  const valid = form ? (Object.keys(LIMITS) as NumberField[]).every((k) => inRange(form[k], LIMITS[k])) : true
   const dirty = form && settings.data ? JSON.stringify(form) !== JSON.stringify(settings.data) : false
+
+  const numberField = (k: NumberField, label: MessageKey, help: MessageKey, step: number) => {
+    const ok = form ? inRange(form[k], LIMITS[k]) : true
+    return (
+      <Field label={t(label)} help={t(help)} error={ok ? undefined : t('common.range', { min: LIMITS[k][0], max: LIMITS[k][1] })}>
+        {({ id, describedBy, invalid }) => (
+          <input
+            id={id}
+            type="number"
+            inputMode="numeric"
+            min={LIMITS[k][0]}
+            max={LIMITS[k][1]}
+            step={step}
+            value={form && !Number.isNaN(form[k]) ? form[k] : ''}
+            onChange={(e) => form && setForm({ ...form, [k]: e.target.valueAsNumber })}
+            aria-describedby={describedBy}
+            aria-invalid={invalid || undefined}
+          />
+        )}
+      </Field>
+    )
+  }
 
   return (
     <Section title={t('project.settings')}>
@@ -189,43 +231,17 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
         )
       ) : (
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault()
-            if (budgetOk && limitOk) save.mutate(form)
+            if (valid) save.mutate(form)
           }}
         >
           <fieldset disabled={disabled} className="plain">
-            <div className="row-2">
-              <Field label={t('project.injectBudget')} help={t('project.injectBudgetHelp')} error={budgetOk ? undefined : t('common.wholeNumber')}>
-                {({ id, describedBy, invalid }) => (
-                  <input
-                    id={id}
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    step={50}
-                    value={Number.isNaN(form.inject_budget_tokens) ? '' : form.inject_budget_tokens}
-                    onChange={(e) => setForm({ ...form, inject_budget_tokens: e.target.valueAsNumber })}
-                    aria-describedby={describedBy}
-                    aria-invalid={invalid || undefined}
-                  />
-                )}
-              </Field>
-              <Field label={t('project.autoLimit')} help={t('project.autoLimitHelp')} error={limitOk ? undefined : t('common.wholeNumber')}>
-                {({ id, describedBy, invalid }) => (
-                  <input
-                    id={id}
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    step={1}
-                    value={Number.isNaN(form.auto_inject_limit) ? '' : form.auto_inject_limit}
-                    onChange={(e) => setForm({ ...form, auto_inject_limit: e.target.valueAsNumber })}
-                    aria-describedby={describedBy}
-                    aria-invalid={invalid || undefined}
-                  />
-                )}
-              </Field>
+            <div className="row-3">
+              {numberField('inject_budget_tokens', 'project.injectBudget', 'project.injectBudgetHelp', 1)}
+              {numberField('prompt_budget_tokens', 'project.promptBudget', 'project.promptBudgetHelp', 1)}
+              {numberField('auto_inject_limit', 'project.autoLimit', 'project.autoLimitHelp', 1)}
             </div>
             <div className="row-2">
               <fieldset className="field">
@@ -247,12 +263,26 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
                 ))}
               </fieldset>
             </div>
+            <div className="field">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.agent_write_review}
+                  onChange={(e) => setForm({ ...form, agent_write_review: e.target.checked })}
+                  aria-describedby={`awr-help-${projectId}`}
+                />
+                {t('project.agentWriteReview')}
+              </label>
+              <p className="help" id={`awr-help-${projectId}`}>
+                {t('project.agentWriteReviewHelp')}
+              </p>
+            </div>
             <div className="form-actions">
               {save.isError ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
               <button type="button" className="btn btn-ghost" disabled={!dirty} onClick={() => setForm(settings.data ?? null)}>
                 {t('common.reset')}
               </button>
-              <button type="submit" className="btn btn-primary" disabled={!dirty || !budgetOk || !limitOk || save.isPending}>
+              <button type="submit" className="btn btn-primary" disabled={!dirty || !valid || save.isPending}>
                 {save.isPending ? t('common.saving') : t('common.save')}
               </button>
             </div>
@@ -268,20 +298,20 @@ function BindingsSection({ projectId, disabled }: { projectId: string; disabled:
   const qc = useQueryClient()
   const toast = useToast()
   const bindings = useQuery({ queryKey: qk.bindings(projectId), queryFn: () => api.listBindings(projectId) })
-  const [type, setType] = useState<BindingType>('repo')
-  const [value, setValue] = useState('')
-  const hasDefault = (bindings.data ?? []).some((b) => b.type === 'default')
+  const [type, setType] = useState<BindingType>('git_remote')
+  const [pattern, setPattern] = useState('')
 
   const add = useMutation({
-    mutationFn: (b: Binding) => api.addBinding(projectId, b),
+    mutationFn: () => api.addBinding(projectId, { type, pattern: pattern.trim() }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.bindings(projectId) })
-      setValue('')
+      void qc.invalidateQueries({ queryKey: qk.projects })
+      setPattern('')
       toast(t('binding.added'))
     },
   })
   const remove = useMutation({
-    mutationFn: (b: Binding) => api.deleteBinding(projectId, b),
+    mutationFn: (b: Binding) => api.deleteBinding(projectId, b.id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.bindings(projectId) })
       toast(t('binding.removed'))
@@ -291,8 +321,7 @@ function BindingsSection({ projectId, disabled }: { projectId: string; disabled:
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (type === 'default') add.mutate({ type, value: '' })
-    else if (value.trim()) add.mutate({ type, value: value.trim() })
+    if (pattern.trim()) add.mutate()
   }
 
   return (
@@ -306,16 +335,16 @@ function BindingsSection({ projectId, disabled }: { projectId: string; disabled:
       ) : (
         <ul className="bindings">
           {bindings.data.map((b) => (
-            <li key={b.id ?? `${b.type}:${b.value}`}>
-              <Badge tone={b.type === 'repo' ? 'indigo' : b.type === 'path' ? 'ochre' : 'brown'}>{t(`binding.type.${b.type}`)}</Badge>
-              <span className="mono">{b.type === 'default' ? <span className="muted">{t('binding.defaultValue')}</span> : b.value}</span>
+            <li key={b.id}>
+              <Badge tone={b.type === 'git_remote' ? 'indigo' : 'ochre'}>{t(`binding.type.${b.type}`)}</Badge>
+              <span className="mono">{b.pattern}</span>
               {!disabled ? (
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
                   onClick={() => remove.mutate(b)}
                   disabled={remove.isPending}
-                  aria-label={t('binding.removeLabel', { value: b.type === 'default' ? t('binding.type.default') : b.value })}
+                  aria-label={t('binding.removeLabel', { value: b.pattern })}
                 >
                   {t('binding.remove')}
                 </button>
@@ -329,29 +358,22 @@ function BindingsSection({ projectId, disabled }: { projectId: string; disabled:
           <div className="field">
             <label htmlFor={`btype-${projectId}`}>{t('binding.type')}</label>
             <select id={`btype-${projectId}`} value={type} onChange={(e) => setType(e.target.value as BindingType)}>
-              <option value="repo">{t('binding.type.repo')}</option>
+              <option value="git_remote">{t('binding.type.git_remote')}</option>
               <option value="path">{t('binding.type.path')}</option>
-              <option value="default" disabled={hasDefault}>
-                {t('binding.type.default')}
-              </option>
             </select>
           </div>
-          {type !== 'default' ? (
-            <div className="field grow">
-              <label htmlFor={`bvalue-${projectId}`}>{t('binding.value')}</label>
-              <input
-                id={`bvalue-${projectId}`}
-                className="mono"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                placeholder={type === 'repo' ? t('binding.repoPlaceholder') : t('binding.pathPlaceholder')}
-                spellCheck={false}
-              />
-            </div>
-          ) : (
-            <p className="muted small grow">{t('binding.defaultValue')}</p>
-          )}
-          <button type="submit" className="btn" disabled={add.isPending || (type !== 'default' && !value.trim())}>
+          <div className="field grow">
+            <label htmlFor={`bvalue-${projectId}`}>{t('binding.value')}</label>
+            <input
+              id={`bvalue-${projectId}`}
+              className="mono"
+              value={pattern}
+              onChange={(e) => setPattern(e.target.value)}
+              placeholder={type === 'git_remote' ? t('binding.repoPlaceholder') : t('binding.pathPlaceholder')}
+              spellCheck={false}
+            />
+          </div>
+          <button type="submit" className="btn" disabled={add.isPending || !pattern.trim()}>
             {t('binding.add')}
           </button>
           {add.isError ? (

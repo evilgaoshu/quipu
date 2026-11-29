@@ -6,7 +6,7 @@ import type {
   Agent,
   APIKey,
   Binding,
-  GrantEntry,
+  Grant,
   IndexStatus,
   Memory,
   MemoryKind,
@@ -30,16 +30,17 @@ export interface MockDB {
   seq: number
   session: { loggedIn: boolean; csrf: string }
   password: string
+  failedLogins: number
   user: User
   projects: ProjectWithPerms[]
   settings: Record<string, ProjectSettings>
-  bindings: Record<string, (Binding & { id: string })[]>
+  bindings: Record<string, Binding[]>
   memories: Memory[]
   versions: MemoryVersion[]
   reviews: Review[]
   agents: Agent[]
   keys: APIKey[]
-  grants: Record<string, GrantEntry[]>
+  grants: Record<string, Grant[]>
   providers: ProviderSettings
   index: IndexStatus
 }
@@ -134,8 +135,8 @@ const SEED: SeedMemory[] = [
     history: [{ content: 'gemini-4-hydrogen is a thinking model: give it max_tokens of at least 4096 or answers get cut off.', by: 0, ago: 60 * 70 }],
   },
   {
-    project: 0, kind: 'fact', mode: 'auto', trust: 'agent', status: 'pending', agent: 2, repo: REPO, branch: 'main', uses: 0, ago: 40,
-    history: [{ content: 'The Web UI is embedded with go:embed from internal/webui/dist.', by: 2, ago: 40 }],
+    project: 0, kind: 'procedure', mode: 'auto', trust: 'agent', status: 'pending', agent: 0, repo: REPO, branch: 'main', uses: 0, ago: 50,
+    history: [{ content: 'Run `make web` to build the UI and copy it into internal/webui/dist before go build.', by: 0, ago: 50 }],
   },
   {
     project: 0, kind: 'fact', mode: 'auto', trust: 'human', status: 'archived', uses: 12, ago: 60 * 24,
@@ -168,6 +169,7 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     seq: 0,
     session: { loggedIn: opts.loggedIn ?? false, csrf: 'csrf-mock-token' },
     password: 'quipu',
+    failedLogins: 0,
     user: undefined as unknown as User,
     projects: [],
     settings: {},
@@ -199,23 +201,20 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
   for (const [name, description, archivedAgo] of projectSeed) {
     const id = nextId(db)
     db.projects.push({
-      id, kind: 'personal', owner_user_id: userId, name, description, perms: [...ALL],
+      id, kind: 'personal', owner_user_id: userId, name, description, perms: archivedAgo ? ['read'] : [...ALL], can_manage: true,
       created_at: isoAgo(db, 60 * 24 * 28), updated_at: isoAgo(db, 60 * 24 * 2),
       ...(archivedAgo ? { archived_at: isoAgo(db, archivedAgo) } : {}),
     })
   }
   const [p0, p1, p2] = db.projects.map((p) => p.id) as [string, string, string]
-  db.settings[p0] = { inject_budget_tokens: 1500, auto_inject_limit: 8, extraction: 'review', inject_trust: 'any' }
-  db.settings[p1] = { inject_budget_tokens: 1200, auto_inject_limit: 6, extraction: 'on', inject_trust: 'any' }
-  db.settings[p2] = { inject_budget_tokens: 1500, auto_inject_limit: 8, extraction: 'off', inject_trust: 'human' }
-  db.bindings[p0] = [
-    { id: nextId(db), type: 'repo', value: REPO },
-    { id: nextId(db), type: 'path', value: '~/src/quipu/**' },
-  ]
-  db.bindings[p1] = [
-    { id: nextId(db), type: 'repo', value: 'github.com/example/dotfiles' },
-    { id: nextId(db), type: 'default', value: '' },
-  ]
+  db.settings[p0] = { ...defaultSettings(), extraction: 'review' }
+  db.settings[p1] = { ...defaultSettings(), inject_budget_tokens: 1200, auto_inject_limit: 6 }
+  db.settings[p2] = { ...defaultSettings(), extraction: 'off', inject_trust: 'human' }
+  const binding = (project_id: string, type: Binding['type'], pattern: string): Binding => ({
+    id: nextId(db), project_id, type, pattern, created_at: isoAgo(db, 60 * 24 * 20),
+  })
+  db.bindings[p0] = [binding(p0, 'git_remote', REPO), binding(p0, 'path', '/home/dev/src/quipu')]
+  db.bindings[p1] = [binding(p1, 'git_remote', 'github.com/example/dotfiles')]
   db.bindings[p2] = []
 
   const agentSeed: [string, string, string, boolean][] = [
@@ -236,12 +235,12 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     { id: nextId(db), agent_id: a0, name: 'old laptop', prefix: 'qp_c91x', created_at: isoAgo(db, 60 * 24 * 40), last_used_at: isoAgo(db, 60 * 24 * 22), revoked_at: isoAgo(db, 60 * 24 * 21) },
     { id: nextId(db), agent_id: a1, name: 'build-box', prefix: 'qp_Mz4q', created_at: isoAgo(db, 60 * 24 * 20), last_used_at: isoAgo(db, 60 * 2) },
   )
-  db.grants[a0] = [
-    { project_id: p0, perms: [...ALL] },
-    { project_id: p1, perms: ['read', 'inject'] },
-  ]
-  db.grants[a1] = [{ project_id: p0, perms: ['read', 'inject', 'write'] }]
-  db.grants[a2] = [{ project_id: p0, perms: ['read'] }]
+  const grant = (agent_id: string, project_id: string, perms: Grant['perms']): Grant => ({
+    agent_id, project_id, perms, effective: perms, created_at: isoAgo(db, 60 * 24 * 20), updated_at: isoAgo(db, 60 * 24 * 20),
+  })
+  db.grants[a0] = [grant(a0, p0, [...ALL]), grant(a0, p1, ['read', 'inject'])]
+  db.grants[a1] = [grant(a1, p0, ['read', 'inject', 'write'])]
+  db.grants[a2] = [grant(a2, p0, ['read'])]
 
   const agentIds = [a0, a1, a2]
   const projectIds = [p0, p1, p2]
@@ -276,26 +275,31 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
   }
 
   const m = (i: number) => db.memories[i]!
+  const names = (id: string) => db.agents.find((a) => a.id === id)!.name
+  const review = (r: Omit<Review, 'id' | 'project_id' | 'status' | 'stale' | 'proposer_name' | 'base_version'>): Review => ({
+    id: nextId(db), project_id: p0, status: 'pending', stale: false, proposer_name: names(r.proposed_by.id),
+    base_version: r.memory_id ? db.memories.find((x) => x.id === r.memory_id)!.version : 0, ...r,
+  })
+  const pending = m(8)
   db.reviews.push(
-    {
-      id: nextId(db), memory_id: m(0).id, project_id: p0, action: 'update',
+    review({
+      memory_id: m(0).id, action: 'update',
       proposed: { content: 'Heavy work (builds, tests, benchmarks, npm install, docker build) runs on the remote build machine over SSH; the laptop only edits code and runs git.' },
-      current: m(0), proposed_by: { type: 'agent', id: a1 }, reason: 'The user said benchmarks also go to the remote machine.', status: 'pending', created_at: isoAgo(db, 25),
-    },
-    {
-      id: nextId(db), project_id: p0, action: 'add',
-      proposed: { content: 'Run `make web` to build the UI and copy it into internal/webui/dist before go build.', kind: 'procedure', mode: 'auto' },
-      current: null, proposed_by: { type: 'agent', id: a0 }, reason: 'Extracted from session', status: 'pending', created_at: isoAgo(db, 50),
-    },
-    {
-      id: nextId(db), memory_id: m(6).id, project_id: p0, action: 'update',
-      proposed: { mode: 'auto' },
-      current: m(6), proposed_by: { type: 'agent', id: a0 }, reason: 'Only relevant when writing docs, no need to pin it.', status: 'pending', created_at: isoAgo(db, 60 * 4),
-    },
-    {
-      id: nextId(db), memory_id: m(3).id, project_id: p0, action: 'archive',
-      proposed: {}, current: m(3), proposed_by: { type: 'agent', id: a1 }, reason: 'Superseded by the package docs in internal/api.', status: 'pending', created_at: isoAgo(db, 60 * 9),
-    },
+      proposed_by: { type: 'agent', id: a1 }, reason: 'The user said benchmarks also go to the remote machine.', created_at: isoAgo(db, 25),
+    }),
+    review({
+      memory_id: pending.id, action: 'add',
+      proposed: { content: pending.content, kind: pending.kind, mode: pending.mode, scope: {} },
+      proposed_by: { type: 'agent', id: a0 }, reason: 'Extracted from session', created_at: isoAgo(db, 50),
+    }),
+    review({
+      memory_id: m(6).id, action: 'update', proposed: { mode: 'auto' },
+      proposed_by: { type: 'agent', id: a0 }, reason: 'Only relevant when writing docs, no need to pin it.', created_at: isoAgo(db, 60 * 4),
+    }),
+    review({
+      memory_id: m(3).id, action: 'archive', proposed: { status: 'archived' },
+      proposed_by: { type: 'agent', id: a1 }, reason: 'Superseded by the package docs in internal/api.', created_at: isoAgo(db, 60 * 9),
+    }),
   )
 
   refreshIndex(db)
@@ -303,6 +307,10 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
   db.index.pending = 1
   db.index.failed = 1
   return db
+}
+
+export function defaultSettings(): ProjectSettings {
+  return { inject_budget_tokens: 1500, prompt_budget_tokens: 800, auto_inject_limit: 8, extraction: 'on', agent_write_review: false, inject_trust: 'any' }
 }
 
 export function refreshIndex(db: MockDB): void {

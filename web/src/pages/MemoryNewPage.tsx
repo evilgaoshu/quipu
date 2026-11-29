@@ -31,10 +31,16 @@ export function MemoryNewPage() {
         ...(Object.keys(scope).length ? { scope } : {}),
       })
     },
-    onSuccess: (m) => {
+    onSuccess: (res) => {
+      const m = res.memory
       void qc.invalidateQueries({ queryKey: qk.memoriesAll })
       qc.setQueryData(qk.memory(m.id), m)
-      toast(t('memoryNew.created'))
+      if (res.kind === 'review') {
+        void qc.invalidateQueries({ queryKey: qk.reviewsAll })
+        toast(t('memoryNew.pendingReview'), 'info')
+      } else {
+        toast(t('memoryNew.created'))
+      }
       navigate(`/memories/${m.id}`)
     },
   })

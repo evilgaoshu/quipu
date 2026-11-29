@@ -94,6 +94,26 @@ describe('memory detail', () => {
     expect(testDB.memories[1]!.status).toBe('active')
   })
 
+  it('soft-deletes and restores', async () => {
+    const m = testDB.memories[1]!
+    const { user } = renderApp(`/memories/${m.id}`)
+    await user.click(await screen.findByRole('button', { name: 'Delete (recoverable)' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this memory?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete (recoverable)' }))
+    expect(await screen.findByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    expect(testDB.memories[1]!.status).toBe('deleted')
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByText('Memory restored')).toBeInTheDocument()
+    expect(testDB.memories[1]!.status).toBe('active')
+  })
+
+  it('shows that a pending memory waits for review', async () => {
+    renderApp(`/memories/${testDB.memories[8]!.id}`)
+    expect(await screen.findByText('This memory is waiting for review.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the review queue' })).toHaveAttribute('href', '/reviews')
+    expect(screen.queryByRole('button', { name: /Mark as verified/ })).toBeNull()
+  })
+
   it('marks an agent memory as verified', async () => {
     const m = testDB.memories[2]!
     const { user } = renderApp(`/memories/${m.id}`)

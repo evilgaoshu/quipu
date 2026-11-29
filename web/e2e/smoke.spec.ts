@@ -79,7 +79,7 @@ test('walks every page in mock mode', async ({ page }) => {
 
   await page.getByRole('link', { name: 'Projects' }).click()
   await page.getByRole('link', { name: 'quipu' }).click()
-  await expect(page.getByLabel('Injection budget (tokens)')).toHaveValue('1500')
+  await expect(page.getByLabel('Session-start budget (tokens)')).toHaveValue('1500')
   await shot(page, '10-project')
 
   await page.getByRole('link', { name: 'Settings' }).click()

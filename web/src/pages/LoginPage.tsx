@@ -43,7 +43,13 @@ export function LoginPage() {
       await qc.fetchQuery({ queryKey: qk.me, queryFn: auth.me, staleTime: 0 })
       navigate(next, { replace: true })
     } catch (err) {
-      setError(isApiError(err) && (err.status === 401 || err.status === 400) ? t('login.failed') : errorMessage(t, err))
+      if (isApiError(err) && err.isRateLimited) {
+        setError(err.retryAfter ? t('login.rateLimited', { s: err.retryAfter }) : t('login.rateLimitedLater'))
+      } else if (isApiError(err) && (err.status === 401 || err.status === 400)) {
+        setError(t('login.failed'))
+      } else {
+        setError(errorMessage(t, err))
+      }
       setPassword('')
       userRef.current?.focus()
     } finally {

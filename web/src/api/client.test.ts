@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { server, testDB } from '../test/server'
-import { ApiError, buildURL, getAll, request, setCsrfToken, setUnauthenticatedHandler, toPage } from './client'
+import { ApiError, buildURL, getAll, getCsrfToken, request, setCsrfToken, setUnauthenticatedHandler, toPage } from './client'
 import { auth, memories, normalizeProject, projects } from './endpoints'
 
 describe('api client', () => {
@@ -23,9 +23,29 @@ describe('api client', () => {
     server.events.removeAllListeners()
   })
 
-  it('rejects mutations without CSRF (server-side check works)', async () => {
-    setCsrfToken(null)
-    await expect(memories.confirm(testDB.memories[2]!.id)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+  it('recovers from csrf_failed by refreshing the token once', async () => {
+    setCsrfToken('stale-token')
+    const seen: (string | null)[] = []
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.endsWith('/confirm')) seen.push(request.headers.get('X-CSRF-Token'))
+    })
+    await expect(memories.confirm(testDB.memories[2]!.id)).resolves.toMatchObject({ trust: 'human' })
+    expect(seen).toEqual(['stale-token', 'csrf-mock-token'])
+    expect(getCsrfToken()).toBe('csrf-mock-token')
+    server.events.removeAllListeners()
+  })
+
+  it('surfaces csrf_failed when the token cannot be refreshed', async () => {
+    setCsrfToken('stale-token')
+    server.use(http.get('/v1/auth/me', () => HttpResponse.json({ principal: {} })))
+    await expect(memories.confirm(testDB.memories[2]!.id)).rejects.toMatchObject({ status: 403, code: 'csrf_failed' })
+  })
+
+  it('parses Retry-After on 429', async () => {
+    server.use(http.post('/v1/auth/login', () => HttpResponse.json({ error: { code: 'rate_limited', message: 'slow down' } }, { status: 429, headers: { 'Retry-After': '12' } })))
+    const err = (await auth.login({ username: 'a', password: 'b' }).catch((e: unknown) => e)) as ApiError
+    expect(err.isRateLimited).toBe(true)
+    expect(err.retryAfter).toBe(12)
   })
 
   it('maps the error envelope to ApiError', async () => {
@@ -64,14 +84,25 @@ describe('api client', () => {
     expect(calls).toBe(2)
   })
 
-  it('normalises list envelopes and project shapes', () => {
-    expect(toPage([1, 2])).toEqual({ items: [1, 2] })
+  it('normalises list envelopes and flattens ProjectAccess', async () => {
     expect(toPage({ items: [1], next_cursor: 'x' })).toEqual({ items: [1], next_cursor: 'x' })
-    expect(toPage({ projects: [1] }, 'projects')).toEqual({ items: [1] })
-    const flat = normalizeProject({ id: 'p', name: 'n', perms: ['read'] })
-    const nested = normalizeProject({ project: { id: 'p', name: 'n' }, perms: ['read'] })
-    expect(flat).toMatchObject({ id: 'p', name: 'n', perms: ['read'] })
-    expect(nested).toMatchObject({ id: 'p', name: 'n', perms: ['read'] })
+    expect(toPage({ items: [1] })).toEqual({ items: [1] })
+    expect(normalizeProject({ project: { id: 'p', name: 'n' } as never, perms: ['read'], can_manage: false })).toMatchObject({
+      id: 'p',
+      name: 'n',
+      perms: ['read'],
+      can_manage: false,
+    })
+    const list = await projects.list()
+    expect(list[0]).toMatchObject({ name: 'quipu', can_manage: true })
+  })
+
+  it('reports 202 writes as pending review', async () => {
+    setCsrfToken('csrf-mock-token')
+    const m = testDB.memories[0]!
+    const review = { id: 'r1', project_id: m.project_id, op: 'update', proposer: { type: 'agent', id: 'a' }, reason: '', status: 'pending', created_at: '' }
+    server.use(http.patch('/v1/memories/:id', () => HttpResponse.json({ memory: m, review }, { status: 202 })))
+    await expect(memories.update(m.id, { content: 'x' })).resolves.toMatchObject({ kind: 'review', memory: { id: m.id }, review: { id: 'r1' } })
   })
 
   it('reports 409 on a stale expected_version', async () => {

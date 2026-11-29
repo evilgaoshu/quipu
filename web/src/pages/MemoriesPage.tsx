@@ -24,6 +24,8 @@ import { useCurrentProject } from '../lib/currentProject'
 import { summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
+const STATUS_FILTER = [...STATUSES, 'all'] as const
+
 function pick<T extends string>(v: string | null, allowed: readonly T[]): T | undefined {
   return v && (allowed as readonly string[]).includes(v) ? (v as T) : undefined
 }
@@ -184,7 +186,7 @@ export function MemoriesPage() {
     kind: pick<MemoryKind>(params.get('kind'), KINDS),
     mode: pick<MemoryMode>(params.get('mode'), MODES),
     trust: pick<Trust>(params.get('trust'), TRUSTS),
-    status: pick<MemoryStatus>(params.get('status'), STATUSES),
+    status: pick<MemoryStatus | 'all'>(params.get('status'), STATUS_FILTER),
   }
   const q = (params.get('q') ?? '').trim()
   const [draft, setDraft] = useState(q)
@@ -249,7 +251,7 @@ export function MemoriesPage() {
         (h) =>
           (!filters.mode || h.memory.mode === filters.mode) &&
           (!filters.trust || h.memory.trust === filters.trust) &&
-          (!filters.status || h.memory.status === filters.status),
+          (!filters.status || filters.status === 'all' || h.memory.status === filters.status),
       )
       body = (
         <>
@@ -366,7 +368,7 @@ export function MemoriesPage() {
           <FilterSelect
             label={t('filter.status')}
             value={filters.status ?? (q ? undefined : 'active')}
-            values={STATUSES}
+            values={q ? STATUSES : STATUS_FILTER}
             prefix="status"
             {...(q ? { anyLabel: t('common.any') } : {})}
             onChange={(v) => setParam('status', v === 'active' ? undefined : v)}

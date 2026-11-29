@@ -2,7 +2,8 @@
 // `request`, which:
 //   - sends cookies (session auth) and JSON bodies,
 //   - adds X-CSRF-Token to non-GET requests once a token is known,
-//   - turns {"error":{code,message}} into ApiError,
+//   - turns {"error":{code,message}} into ApiError (with Retry-After on 429),
+//   - on 403 csrf_failed refreshes the token from /v1/auth/me and retries once,
 //   - calls the registered unauthenticated handler on 401 (redirect to login).
 
 import type { ErrorBody, ErrorCode, Page, PageParams } from './types'
@@ -12,13 +13,16 @@ export class ApiError extends Error {
   readonly code: ErrorCode
   /** Parsed response body, when there was one. */
   readonly body: unknown
+  /** Seconds from Retry-After (429 rate_limited). */
+  readonly retryAfter: number | undefined
 
-  constructor(status: number, code: ErrorCode, message: string, body?: unknown) {
+  constructor(status: number, code: ErrorCode, message: string, body?: unknown, retryAfter?: number) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.body = body
+    this.retryAfter = retryAfter
   }
 
   get isConflict(): boolean {
@@ -29,6 +33,9 @@ export class ApiError extends Error {
   }
   get isForbidden(): boolean {
     return this.status === 403 || this.code === 'forbidden'
+  }
+  get isRateLimited(): boolean {
+    return this.status === 429 || this.code === 'rate_limited'
   }
   get isUnauthenticated(): boolean {
     return this.status === 401 || this.code === 'unauthenticated'
@@ -104,8 +111,34 @@ function isErrorBody(v: unknown): v is ErrorBody {
   )
 }
 
+async function refreshCsrf(): Promise<boolean> {
+  try {
+    const res = await fetch(new URL('/v1/auth/me', window.location.href).toString(), {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) return false
+    const me = (await res.json()) as { csrf_token?: string }
+    setCsrfToken(me.csrf_token)
+    return Boolean(me.csrf_token)
+  } catch {
+    return false
+  }
+}
+
 /** Sends a request and returns status + parsed body. Throws ApiError on non-2xx. */
 export async function requestRaw<T>(method: string, path: string, opts: RequestOptions = {}): Promise<RawResponse<T>> {
+  try {
+    return await send<T>(method, path, opts)
+  } catch (e) {
+    // The session's CSRF token is per-session; after a re-login in another tab
+    // ours may be stale. Refresh it once and retry.
+    if (e instanceof ApiError && e.code === 'csrf_failed' && (await refreshCsrf())) return send<T>(method, path, opts)
+    throw e
+  }
+}
+
+async function send<T>(method: string, path: string, opts: RequestOptions): Promise<RawResponse<T>> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   const init: RequestInit = { method, headers, credentials: 'same-origin', signal: opts.signal ?? null }
   if (opts.body !== undefined) {
@@ -130,7 +163,8 @@ export async function requestRaw<T>(method: string, path: string, opts: RequestO
   if (!res.ok) {
     const code: ErrorCode = isErrorBody(body) ? body.error.code : statusCode(res.status)
     const message = isErrorBody(body) ? body.error.message : res.statusText || `HTTP ${res.status}`
-    const err = new ApiError(res.status, code, message, body)
+    const ra = Number(res.headers.get('Retry-After'))
+    const err = new ApiError(res.status, code, message, body, Number.isFinite(ra) && ra > 0 ? ra : undefined)
     if (res.status === 401 && !opts.skipAuthRedirect) {
       setCsrfToken(null)
       onUnauthenticated?.()
@@ -156,34 +190,35 @@ function statusCode(status: number): ErrorCode {
       return 'not_found'
     case 409:
       return 'conflict'
+    case 429:
+      return 'rate_limited'
     default:
       return status >= 500 ? 'internal' : 'invalid'
   }
 }
 
-/** Normalises a list response to Page<T>. Accepts {items}, a bare array, or {<key>: [...]}. */
-export function toPage<T>(data: unknown, legacyKey?: string): Page<T> {
+/** Normalises a list response ({"items":[...],"next_cursor?"}) to Page<T>. */
+export function toPage<T>(data: unknown): Page<T> {
   if (Array.isArray(data)) return { items: data as T[] }
   if (data && typeof data === 'object') {
     const o = data as Record<string, unknown>
-    const items = Array.isArray(o.items) ? o.items : legacyKey && Array.isArray(o[legacyKey]) ? o[legacyKey] : []
+    const items = Array.isArray(o.items) ? o.items : []
     const next = typeof o.next_cursor === 'string' && o.next_cursor ? o.next_cursor : undefined
     return next ? { items: items as T[], next_cursor: next } : { items: items as T[] }
   }
   return { items: [] }
 }
 
-export async function getPage<T>(path: string, params: PageParams & Query = {}, legacyKey?: string): Promise<Page<T>> {
-  const data = await request<unknown>('GET', path, { query: params })
-  return toPage<T>(data, legacyKey)
+export async function getPage<T>(path: string, params: PageParams & Query = {}): Promise<Page<T>> {
+  return toPage<T>(await request<unknown>('GET', path, { query: params }))
 }
 
 /** Follows next_cursor until exhausted (bounded, for small collections). */
-export async function getAll<T>(path: string, params: Query = {}, legacyKey?: string, maxPages = 20): Promise<T[]> {
+export async function getAll<T>(path: string, params: Query = {}, maxPages = 20): Promise<T[]> {
   const out: T[] = []
   let cursor: string | undefined
   for (let i = 0; i < maxPages; i++) {
-    const page: Page<T> = await getPage<T>(path, { ...params, limit: 200, cursor }, legacyKey)
+    const page: Page<T> = await getPage<T>(path, { ...params, limit: 200, cursor })
     out.push(...page.items)
     if (!page.next_cursor) break
     cursor = page.next_cursor

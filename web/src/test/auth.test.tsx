@@ -24,6 +24,16 @@ describe('login', () => {
     expect(currentLocation).toBe('/memories?kind=decision')
   })
 
+  it('shows the rate-limit message with Retry-After', async () => {
+    resetDB({ loggedIn: false })
+    testDB.failedLogins = 5
+    const { user } = renderApp('/login')
+    await user.type(await screen.findByLabelText('Username'), 'admin')
+    await user.type(screen.getByLabelText('Password'), 'quipu')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many failed attempts. Try again in 30 seconds.')
+  })
+
   it('ignores off-site next parameters', async () => {
     resetDB({ loggedIn: false })
     const { user } = renderApp('/login?next=//evil.example/x')

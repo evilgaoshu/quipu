@@ -337,6 +337,8 @@ function GrantsSection({ agent }: { agent: Agent }) {
   const { projects } = useCurrentProject()
   const grants = useQuery({ queryKey: qk.grants(agent.id), queryFn: () => api.getGrants(agent.id) })
   const saved = useMemo(() => toMatrix(grants.data ?? []), [grants.data])
+  // effective = grant ∩ the owner's role; show it when it is narrower.
+  const effective = useMemo(() => new Map((grants.data ?? []).map((g) => [g.project_id, g.effective ?? g.perms])), [grants.data])
   const [matrix, setMatrix] = useState<Matrix>({})
   useEffect(() => setMatrix(toMatrix(grants.data ?? [])), [grants.data])
   const dirty = !sameMatrix(matrix, saved)
@@ -421,6 +423,16 @@ function GrantsSection({ agent }: { agent: Agent }) {
                     <th scope="row">
                       {proj.name}
                       {proj.archived_at ? <span className="muted small"> ({t('grants.archived')})</span> : null}
+                      {(() => {
+                        const eff = effective.get(proj.id)
+                        const granted = saved[proj.id]
+                        if (!eff || !granted || eff.length >= granted.size) return null
+                        return (
+                          <span className="th-help warn">
+                            {t('grants.effective', { perms: eff.map((p) => t(`perm.${p}`)).join(', ') || t('grants.none') })}
+                          </span>
+                        )
+                      })()}
                     </th>
                     {PERMS.map((p) => (
                       <td key={p} className="center">

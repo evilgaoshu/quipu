@@ -74,10 +74,17 @@ describe('agents', () => {
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save access' }))
     expect(await screen.findByText('Access saved')).toBeInTheDocument()
-    expect(testDB.grants[a.id]).toEqual([
+    expect(testDB.grants[a.id]!.map((g) => ({ project_id: g.project_id, perms: g.perms }))).toEqual([
       { project_id: p0!.id, perms: ['read', 'inject', 'write', 'update'] },
       { project_id: p1!.id, perms: ['read', 'inject', 'write'] },
     ])
+  })
+
+  it('shows effective permissions when narrower than the grant', async () => {
+    const a = testDB.agents[0]!
+    testDB.grants[a.id]![1]!.effective = ['read']
+    renderApp(`/agents/${a.id}`)
+    expect(await screen.findByText('Effective: Read')).toBeInTheDocument()
   })
 
   it('toggles all permissions of a project', async () => {

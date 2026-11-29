@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { memories } from '../api/endpoints'
 import { qk, useAgents, useMe, useMemory, useVersions } from '../api/queries'
-import type { Memory, MemoryVersion, UpdateMemoryRequest } from '../api/types'
+import type { Memory, MemoryVersion, MemoryWriteResult, UpdateMemoryRequest } from '../api/types'
 import { ConfirmDialog } from '../components/Dialog'
 import { DiffView } from '../components/DiffView'
 import { draftFrom, MemoryFields, validateDraft, type MemoryDraft } from '../components/MemoryFields'
@@ -98,7 +98,8 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   }, [memory, dirty, base.version])
 
   const save = useMutation({
-    mutationFn: (expected: number) => memories.update(memory.id, { ...pending!, reason: reason.trim(), expected_version: expected }),
+    mutationFn: (expected: number) =>
+      memories.update(memory.id, { ...pending!, ...(reason.trim() ? { reason: reason.trim() } : {}), expected_version: expected }),
     onSuccess: (res) => {
       setConflict(null)
       setShowConflictDiff(false)
@@ -151,14 +152,18 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   }
 
   // ---- actions ------------------------------------------------------------
-  const [dialog, setDialog] = useState<null | 'archive' | 'delete'>(null)
+  const [dialog, setDialog] = useState<null | 'archive' | 'softDelete' | 'delete'>(null)
   const [archiveReason, setArchiveReason] = useState('')
   const [deleteAck, setDeleteAck] = useState(false)
 
-  const apply = (m: Memory, msg: string) => {
+  const apply = (res: Memory | MemoryWriteResult, msg: string) => {
+    const m = 'kind' in res && 'memory' in res ? res.memory : (res as Memory)
     qc.setQueryData(qk.memory(memory.id), m)
     invalidateMemory(qc, memory.id)
-    toast(msg)
+    if ('review' in res) {
+      void qc.invalidateQueries({ queryKey: qk.reviewsAll })
+      toast(t('memory.submittedForReview'), 'info')
+    } else toast(msg)
   }
   const confirm = useMutation({
     mutationFn: () => memories.confirm(memory.id),
@@ -167,7 +172,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   })
   const unarchive = useMutation({
     mutationFn: () => memories.restore(memory.id, 0),
-    onSuccess: (m) => apply(m, t('memory.unarchived')),
+    onSuccess: (m) => apply(m, memory.status === 'deleted' ? t('memory.undeleted') : t('memory.unarchived')),
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
 
@@ -182,6 +187,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   ]
   const hasSource = sourceRows.some(([, v]) => v) || Boolean(source.excerpt)
   const archived = memory.status === 'archived' || memory.status === 'deleted'
+  const pendingReview = memory.status === 'pending'
 
   return (
     <>
@@ -201,6 +207,11 @@ function MemoryDetail({ memory }: { memory: Memory }) {
 
       <div className="detail-grid">
         <div className="detail-main">
+          {pendingReview ? (
+            <p className="alert alert-info" role="note">
+              {t('memory.pendingNote')} <Link to="/reviews">{t('memory.openReviews')}</Link>
+            </p>
+          ) : null}
           {conflict ? (
             <div className="alert alert-warn" role="alert">
               <p className="alert-title">{t('memory.conflict.title')}</p>
@@ -264,7 +275,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
           <section className="card" aria-labelledby="mem-actions">
             <h2 id="mem-actions">{t('memory.actions')}</h2>
             <div className="stack">
-              {memory.trust === 'agent' && !archived ? (
+              {memory.trust === 'agent' && memory.status === 'active' ? (
                 <div>
                   <button type="button" className="btn btn-block" onClick={() => confirm.mutate()} disabled={confirm.isPending || !canEdit}>
                     ✓ {t('memory.confirm')}
@@ -274,12 +285,17 @@ function MemoryDetail({ memory }: { memory: Memory }) {
               ) : null}
               {archived ? (
                 <button type="button" className="btn btn-block" onClick={() => unarchive.mutate()} disabled={unarchive.isPending || !canEdit}>
-                  {t('memory.unarchive')}
+                  {memory.status === 'deleted' ? t('memory.undelete') : t('memory.unarchive')}
                 </button>
               ) : (
-                <button type="button" className="btn btn-block" onClick={() => setDialog('archive')} disabled={!canEdit}>
-                  {t('memory.archive')}
-                </button>
+                <>
+                  <button type="button" className="btn btn-block" onClick={() => setDialog('archive')} disabled={!canEdit || pendingReview}>
+                    {t('memory.archive')}
+                  </button>
+                  <button type="button" className="btn btn-block" onClick={() => setDialog('softDelete')} disabled={!canEdit || pendingReview}>
+                    {t('memory.softDelete')}
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -361,9 +377,9 @@ function MemoryDetail({ memory }: { memory: Memory }) {
         body={t('memory.archiveBody')}
         confirmLabel={t('memory.archive')}
         onConfirm={async () => {
-          const m = await memories.archive(memory.id, archiveReason.trim())
+          const res = await memories.archive(memory.id, archiveReason.trim())
           setArchiveReason('')
-          apply(m, t('memory.archived'))
+          apply(res, t('memory.archived'))
         }}
       >
         <div className="field">
@@ -373,6 +389,16 @@ function MemoryDetail({ memory }: { memory: Memory }) {
           <input id="archive-reason" value={archiveReason} onChange={(e) => setArchiveReason(e.target.value)} placeholder={t('common.reasonPlaceholder')} />
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dialog === 'softDelete'}
+        onOpenChange={(o) => setDialog(o ? 'softDelete' : null)}
+        title={t('memory.softDeleteTitle')}
+        body={t('memory.softDeleteBody')}
+        confirmLabel={t('memory.softDelete')}
+        danger
+        onConfirm={async () => apply(await memories.softDelete(memory.id), t('memory.softDeleted'))}
+      />
 
       <ConfirmDialog
         open={dialog === 'delete'}
@@ -445,7 +471,7 @@ function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }
                 <div className="tl-body">
                   <div className="tl-head">
                     <strong>{t('memory.version', { n: v.version })}</strong>
-                    <Badge tone={v.op === 'archive' || v.op === 'delete' ? 'muted' : v.op === 'restore' ? 'indigo' : v.op === 'approve' ? 'green' : 'brown'}>
+                    <Badge tone={v.op === 'archive' || v.op === 'delete' ? 'muted' : v.op === 'restore' ? 'indigo' : v.op === 'approve' || v.op === 'confirm' ? 'green' : v.op === 'reject' ? 'red' : 'brown'}>
                       {t(`op.${v.op}`)}
                     </Badge>
                     {v.version === memory.version ? <Badge tone="green">{t('history.current')}</Badge> : null}
@@ -509,7 +535,7 @@ function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }
         confirmLabel={t('history.restore')}
         onConfirm={async () => {
           const v = restoring!.version
-          const m = await memories.restore(memory.id, v)
+          const m = (await memories.restore(memory.id, v)).memory
           qc.setQueryData(qk.memory(memory.id), m)
           invalidateMemory(qc, memory.id)
           setFrom(null)
