@@ -1,0 +1,117 @@
+# GoReleaser configuration for Quipu (https://goreleaser.com).
+#
+#   goreleaser release --snapshot --clean --skip=sign   local dry run (make snapshot)
+#   git tag v0.1.0 && git push origin v0.1.0            real release (.github/workflows/release.yml)
+#
+# The Web UI is built first and embedded into every binary (internal/webui/dist).
+version: 2
+
+project_name: quipu
+
+before:
+  hooks:
+    - go mod download
+    # Build the React UI into internal/webui/dist so that go:embed picks it up.
+    - make web
+    # Refuse to release a binary that only serves the placeholder page.
+    - sh -c 'test -f internal/webui/dist/index.html || { echo "web UI was not built" >&2; exit 1; }'
+
+builds:
+  - id: quipu
+    main: ./cmd/quipu
+    binary: quipu
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/evilgaoshu/quipu/internal/buildinfo.Version={{ .Version }}
+      - -X github.com/evilgaoshu/quipu/internal/buildinfo.Commit={{ .ShortCommit }}
+      - -X github.com/evilgaoshu/quipu/internal/buildinfo.Date={{ .Date }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: quipu
+    ids: [quipu]
+    # quipu_0.1.0_linux_amd64.tar.gz, quipu_0.1.0_windows_arm64.zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# One SPDX SBOM per archive (needs syft on PATH).
+sboms:
+  - artifacts: archive
+
+# Keyless (Sigstore) signature of checksums.txt; the workflow grants id-token: write.
+# Verify with:
+#   cosign verify-blob --bundle checksums.txt.sigstore.json \
+#     --certificate-identity-regexp '^https://github.com/evilgaoshu/quipu/' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --bundle=${signature}
+      - --yes
+      - ${artifact}
+    artifacts: checksum
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: git
+  sort: asc
+  abbrev: 7
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]./-]+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\([[:word:]./-]+\))??!?:.+$'
+      order: 1
+    - title: Performance
+      regexp: '^.*?perf(\([[:word:]./-]+\))??!?:.+$'
+      order: 2
+    - title: Documentation
+      regexp: '^.*?docs(\([[:word:]./-]+\))??!?:.+$'
+      order: 3
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - '^.*?(test|chore|ci|build|style)(\([[:word:]./-]+\))??!?:.+$'
+      - "^Merge "
+
+release:
+  github:
+    owner: evilgaoshu
+    name: quipu
+  draft: false
+  # Tags like v0.2.0-rc.1 become pre-releases.
+  prerelease: auto
+  mode: replace
+  header: |
+    Quipu {{ .Tag }}. Install or upgrade:
+
+    ```sh
+    curl -fsSL https://quipumem.com/install.sh | sh
+    ```
+
+    or download an archive below and check it against `checksums.txt`. See the [README](https://github.com/evilgaoshu/quipu#quickstart) to get started.
+  footer: |
+    {{ if .PreviousTag }}**Full changelog**: https://github.com/evilgaoshu/quipu/compare/{{ .PreviousTag }}...{{ .Tag }}{{ end }}

@@ -3,7 +3,8 @@
 
 GO        ?= go
 PKG       := github.com/evilgaoshu/quipu
-VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# Version without the leading "v" (the same form as GoReleaser's {{.Version}}).
+VERSION   ?= $(shell v=$$(git describe --tags --dirty 2>/dev/null); v=$${v\#v}; echo $${v:-dev})
 COMMIT    ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 DATE      ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS   := -s -w \
@@ -14,7 +15,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 win
 
 export CGO_ENABLED ?= 0
 
-.PHONY: all build test race lint fmt vet web web-test web-e2e cross release clean
+.PHONY: all build test race lint fmt vet web web-test web-e2e cross snapshot release-check clean
 
 all: lint test build
 
@@ -62,9 +63,15 @@ cross:
 		GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/quipu-$$os-$$arch$$ext ./cmd/quipu || exit 1; \
 	done
 
-## release: web + cross builds (archives, checksums and signing: TODO for v0.1 M6)
-release: web cross
-	@echo "release artifacts in dist/ (packaging not implemented yet)"
+## snapshot: full release build without publishing (GoReleaser: web UI, archives, checksums, SBOMs)
+snapshot:
+	goreleaser release --snapshot --clean --skip=sign
+
+## release-check: validate .goreleaser.yaml
+release-check:
+	goreleaser check
+
+# Real releases are cut by pushing a v* tag: .github/workflows/release.yml runs GoReleaser.
 
 clean:
 	rm -rf bin dist
