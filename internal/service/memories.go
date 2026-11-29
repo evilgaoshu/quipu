@@ -1,0 +1,588 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/store"
+)
+
+// MemoryService implements memory CRUD with versioning, soft delete, restore,
+// and the trust rules of design §3.3.
+type MemoryService struct {
+	base
+	mu    sync.RWMutex
+	hooks []MemoryHook
+}
+
+// MemoryEvent describes a committed-in-transaction change to a memory.
+type MemoryEvent struct {
+	Op       domain.VersionOp // create, update, archive, delete, restore; "purge" for hard delete
+	Memory   *domain.Memory   // state after the change (before, for purge)
+	Previous *domain.Memory   // state before the change (nil for create)
+	Actor    domain.Actor
+}
+
+// OpPurge is the MemoryEvent op for hard deletes (not a version op).
+const OpPurge domain.VersionOp = "purge"
+
+// MemoryHook runs inside the transaction that changes a memory. Returning an
+// error aborts the change. This is the outbox extension point: the retrieval
+// milestone registers a hook that enqueues an index job with q.
+type MemoryHook func(ctx context.Context, q *store.Q, ev MemoryEvent) error
+
+// AddHook registers a hook. Call during application wiring, before serving.
+func (s *MemoryService) AddHook(h MemoryHook) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hooks = append(s.hooks, h)
+}
+
+func (s *MemoryService) runHooks(ctx context.Context, q *store.Q, ev MemoryEvent) error {
+	s.mu.RLock()
+	hooks := s.hooks
+	s.mu.RUnlock()
+	for _, h := range hooks {
+		if err := h(ctx, q, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CreateMemoryInput describes a new memory.
+type CreateMemoryInput struct {
+	ProjectID string            `json:"project_id"`
+	Content   string            `json:"content"`
+	Kind      domain.MemoryKind `json:"kind"`
+	Mode      domain.MemoryMode `json:"mode,omitempty"` // default auto
+	Scope     domain.Scope      `json:"scope"`
+	// Source is provenance supplied by the caller. For agent principals
+	// Source.AgentID is always overwritten with the calling agent.
+	Source    domain.Source `json:"source"`
+	ExpiresAt *time.Time    `json:"expires_at,omitempty"`
+	// AutoCaptured marks memories produced by automatic extraction; they go
+	// to review when the project's auto_capture_review policy is on.
+	AutoCaptured bool   `json:"-"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// MutationResult is the outcome of a change. When Review is non-nil the
+// change was not applied but queued for human review, and Memory is the
+// unchanged current state.
+type MutationResult struct {
+	Memory *domain.Memory `json:"memory"`
+	Review *domain.Review `json:"review,omitempty"`
+}
+
+// Queued reports whether the change went to the review queue.
+func (r *MutationResult) Queued() bool { return r.Review != nil }
+
+// Create stores a new memory (version 1). Requires write.
+func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in CreateMemoryInput) (*MutationResult, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	content, err := domain.NormalizeContent(in.Content)
+	if err != nil {
+		return nil, err
+	}
+	if !in.Kind.Valid() {
+		return nil, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", in.Kind)
+	}
+	if in.Mode == "" {
+		in.Mode = domain.ModeAuto
+	}
+	if !in.Mode.Valid() {
+		return nil, domain.Invalidf("mode %q: want pinned|auto|manual", in.Mode)
+	}
+	proj, err := s.st.GetProject(ctx, in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.az.Require(ctx, p, proj, domain.PermWrite); err != nil {
+		return nil, err
+	}
+	now := domain.Now()
+	src := in.Source
+	src.Excerpt = domain.TruncateRunes(strings.TrimSpace(src.Excerpt), domain.ExcerptLimit)
+	if src.Repo != "" {
+		src.Repo = domain.NormalizeGitRemote(src.Repo)
+	}
+	trust := domain.TrustHuman
+	if p.IsAgent() {
+		src.AgentID = p.AgentID
+		trust = domain.TrustAgent
+	} else if p.Type == domain.ActorSystem && in.AutoCaptured {
+		trust = domain.TrustAgent
+	}
+	policy := proj.Settings.Policy(proj.Kind)
+	status := domain.StatusActive
+	needsReview := (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview)
+	if needsReview {
+		status = domain.StatusPending
+	}
+	m := &domain.Memory{
+		ID:          domain.NewID(),
+		ProjectID:   proj.ID,
+		Content:     content,
+		ContentHash: domain.ContentHash(content),
+		Kind:        in.Kind,
+		Mode:        in.Mode,
+		Status:      status,
+		Trust:       trust,
+		Scope:       in.Scope.Normalize(),
+		Source:      src,
+		CreatedBy:   p.Actor(),
+		Version:     1,
+		ExpiresAt:   in.ExpiresAt,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	res := &MutationResult{Memory: m}
+	err = s.st.InTx(ctx, func(q *store.Q) error {
+		if err := q.InsertMemory(ctx, m); err != nil {
+			return err
+		}
+		if err := s.insertVersion(ctx, q, m, domain.OpCreate, p, in.Reason); err != nil {
+			return err
+		}
+		if needsReview {
+			rv, err := s.queueReview(ctx, q, p, m, "add", nil, in.Reason, src.SessionID)
+			if err != nil {
+				return err
+			}
+			res.Review = rv
+		}
+		return s.runHooks(ctx, q, MemoryEvent{Op: domain.OpCreate, Memory: m, Actor: p.Actor()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// Get returns a memory. Requires read on its project. Agents never see
+// deleted memories.
+func (s *MemoryService) Get(ctx context.Context, p *domain.Principal, id string) (*domain.Memory, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	m, err := s.st.GetMemory(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.IsAgent() && m.Status == domain.StatusDeleted {
+		return nil, domain.NotFoundf("memory not found")
+	}
+	if err := s.requireOnMemory(ctx, p, m, domain.PermRead); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// requireOnMemory checks perm on the memory's project, reporting invisible
+// memories as not found.
+func (s *MemoryService) requireOnMemory(ctx context.Context, p *domain.Principal, m *domain.Memory, perm domain.Perm) error {
+	proj, err := s.st.GetProject(ctx, m.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := s.az.Require(ctx, p, proj, perm); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.NotFoundf("memory not found")
+		}
+		return err
+	}
+	return nil
+}
+
+// ListMemoriesInput filters List. ProjectIDs empty means every project the
+// principal can read.
+type ListMemoriesInput struct {
+	ProjectIDs []string
+	Statuses   []domain.MemoryStatus
+	Kinds      []domain.MemoryKind
+	Modes      []domain.MemoryMode
+	Trust      domain.Trust
+	Limit      int
+	Offset     int
+}
+
+// List returns memories in projects the principal can read.
+func (s *MemoryService) List(ctx context.Context, p *domain.Principal, in ListMemoriesInput) ([]*domain.Memory, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	readable, err := s.az.Accessible(ctx, p, domain.PermRead)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{}
+	for _, pa := range readable {
+		allowed[pa.Project.ID] = true
+	}
+	var ids []string
+	if len(in.ProjectIDs) == 0 {
+		for id := range allowed {
+			ids = append(ids, id)
+		}
+	} else {
+		for _, id := range in.ProjectIDs {
+			if !allowed[id] {
+				return nil, domain.NotFoundf("project %s not found", id)
+			}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return []*domain.Memory{}, nil
+	}
+	statuses := in.Statuses
+	if p.IsAgent() {
+		var keep []domain.MemoryStatus
+		for _, st := range statuses {
+			if st != domain.StatusDeleted {
+				keep = append(keep, st)
+			}
+		}
+		if len(statuses) > 0 && len(keep) == 0 {
+			return []*domain.Memory{}, nil
+		}
+		statuses = keep
+	}
+	out, err := s.st.ListMemories(ctx, store.MemoryFilter{
+		ProjectIDs: ids, Statuses: statuses, Kinds: in.Kinds, Modes: in.Modes,
+		Trust: in.Trust, Limit: in.Limit, Offset: in.Offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []*domain.Memory{}
+	}
+	return out, nil
+}
+
+// UpdateMemoryInput holds optional changes (nil = unchanged).
+type UpdateMemoryInput struct {
+	Content   *string            `json:"content,omitempty"`
+	Kind      *domain.MemoryKind `json:"kind,omitempty"`
+	Mode      *domain.MemoryMode `json:"mode,omitempty"`
+	Scope     *domain.Scope      `json:"scope,omitempty"`
+	ExpiresAt **time.Time        `json:"-"`
+	// ExpectedVersion, when > 0, makes the update fail with ErrConflict if
+	// the memory has changed since.
+	ExpectedVersion int    `json:"expected_version,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+// Update edits a memory. Requires update. An agent editing a trust=human
+// memory produces a review item instead of a change.
+func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id string, in UpdateMemoryInput) (*MutationResult, error) {
+	if in.Content != nil {
+		c, err := domain.NormalizeContent(*in.Content)
+		if err != nil {
+			return nil, err
+		}
+		in.Content = &c
+	}
+	if in.Kind != nil && !in.Kind.Valid() {
+		return nil, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", *in.Kind)
+	}
+	if in.Mode != nil && !in.Mode.Valid() {
+		return nil, domain.Invalidf("mode %q: want pinned|auto|manual", *in.Mode)
+	}
+	if in.Scope != nil {
+		sc := in.Scope.Normalize()
+		in.Scope = &sc
+	}
+	proposed := map[string]any{}
+	if in.Content != nil {
+		proposed["content"] = *in.Content
+	}
+	if in.Kind != nil {
+		proposed["kind"] = *in.Kind
+	}
+	if in.Mode != nil {
+		proposed["mode"] = *in.Mode
+	}
+	if in.Scope != nil {
+		proposed["scope"] = *in.Scope
+	}
+	if in.ExpiresAt != nil {
+		proposed["expires_at"] = *in.ExpiresAt
+	}
+	if len(proposed) == 0 {
+		return nil, domain.Invalidf("nothing to update")
+	}
+	return s.mutate(ctx, p, id, mutation{
+		op:              domain.OpUpdate,
+		reviewOp:        "update",
+		perm:            domain.PermUpdate,
+		expectedVersion: in.ExpectedVersion,
+		reason:          in.Reason,
+		proposed:        proposed,
+		apply: func(m *domain.Memory) error {
+			if m.Status == domain.StatusDeleted {
+				return domain.Conflictf("memory is deleted; restore it first")
+			}
+			if in.Content != nil {
+				m.Content = *in.Content
+				m.ContentHash = domain.ContentHash(m.Content)
+			}
+			if in.Kind != nil {
+				m.Kind = *in.Kind
+			}
+			if in.Mode != nil {
+				m.Mode = *in.Mode
+			}
+			if in.Scope != nil {
+				m.Scope = *in.Scope
+			}
+			if in.ExpiresAt != nil {
+				m.ExpiresAt = *in.ExpiresAt
+			}
+			return nil
+		},
+	})
+}
+
+// Archive archives a memory (it stops being injected or returned by
+// default). Requires update.
+func (s *MemoryService) Archive(ctx context.Context, p *domain.Principal, id, reason string) (*MutationResult, error) {
+	return s.mutate(ctx, p, id, mutation{
+		op: domain.OpArchive, reviewOp: "archive", perm: domain.PermUpdate, reason: reason,
+		proposed: map[string]any{"status": domain.StatusArchived},
+		apply: func(m *domain.Memory) error {
+			switch m.Status {
+			case domain.StatusDeleted:
+				return domain.Conflictf("memory is deleted")
+			case domain.StatusArchived:
+				return domain.Conflictf("memory is already archived")
+			}
+			m.Status = domain.StatusArchived
+			return nil
+		},
+	})
+}
+
+// Delete soft-deletes a memory. Requires delete. Versions are kept and the
+// memory can be restored.
+func (s *MemoryService) Delete(ctx context.Context, p *domain.Principal, id, reason string) (*MutationResult, error) {
+	return s.mutate(ctx, p, id, mutation{
+		op: domain.OpDelete, reviewOp: "delete", perm: domain.PermDelete, reason: reason,
+		proposed: map[string]any{"status": domain.StatusDeleted},
+		apply: func(m *domain.Memory) error {
+			if m.Status == domain.StatusDeleted {
+				return domain.Conflictf("memory is already deleted")
+			}
+			now := domain.Now()
+			m.Status = domain.StatusDeleted
+			m.DeletedAt = &now
+			return nil
+		},
+	})
+}
+
+// Restore makes the memory match a historical version (content, kind, mode,
+// scope, expiry and status; a deleted status is restored as active). Restoring
+// creates a new version. version = 0 restores the latest version that was not
+// deleted, i.e. undeletes. Requires update (and delete to undelete).
+func (s *MemoryService) Restore(ctx context.Context, p *domain.Principal, id string, version int, reason string) (*MutationResult, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	target, err := s.findRestoreTarget(ctx, id, version)
+	if err != nil {
+		return nil, err
+	}
+	snap := target.Snapshot
+	status := snap.Status
+	if status == domain.StatusDeleted {
+		status = domain.StatusActive
+	}
+	cur, err := s.st.GetMemory(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	perm := domain.PermUpdate
+	if cur.Status == domain.StatusDeleted {
+		perm |= domain.PermDelete
+	}
+	return s.mutate(ctx, p, id, mutation{
+		op: domain.OpRestore, reviewOp: "restore", perm: perm, reason: reason,
+		proposed: map[string]any{"version": target.Version},
+		apply: func(m *domain.Memory) error {
+			m.Content = snap.Content
+			m.ContentHash = domain.ContentHash(snap.Content)
+			m.Kind, m.Mode, m.Scope, m.ExpiresAt = snap.Kind, snap.Mode, snap.Scope, snap.ExpiresAt
+			m.Status = status
+			if status != domain.StatusDeleted {
+				m.DeletedAt = nil
+			}
+			return nil
+		},
+	})
+}
+
+func (s *MemoryService) findRestoreTarget(ctx context.Context, id string, version int) (*domain.MemoryVersion, error) {
+	if version > 0 {
+		return s.st.GetVersion(ctx, id, version)
+	}
+	vs, err := s.st.ListVersions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(vs) - 1; i >= 0; i-- {
+		if vs[i].Snapshot.Status != domain.StatusDeleted {
+			return vs[i], nil
+		}
+	}
+	return nil, domain.NotFoundf("no restorable version")
+}
+
+// Versions returns the version history, oldest first. Requires read.
+func (s *MemoryService) Versions(ctx context.Context, p *domain.Principal, id string) ([]*domain.MemoryVersion, error) {
+	if _, err := s.Get(ctx, p, id); err != nil {
+		return nil, err
+	}
+	return s.st.ListVersions(ctx, id)
+}
+
+// Purge permanently deletes a memory, its versions and reviews. Only users
+// (never agents) with delete permission can purge. The audit log keeps a
+// record without content.
+func (s *MemoryService) Purge(ctx context.Context, p *domain.Principal, id, reason string) error {
+	if err := requireUser(p); err != nil {
+		return err
+	}
+	return s.st.InTx(ctx, func(q *store.Q) error {
+		m, err := q.GetMemory(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.requireOnMemory(ctx, p, m, domain.PermDelete); err != nil {
+			return err
+		}
+		if err := s.runHooks(ctx, q, MemoryEvent{Op: OpPurge, Memory: m, Actor: p.Actor()}); err != nil {
+			return err
+		}
+		if err := q.PurgeMemory(ctx, id); err != nil {
+			return err
+		}
+		return s.audit(ctx, q, p, "memory.purge", "memory", id, m.ProjectID,
+			map[string]any{"version": m.Version, "reason": reason, "content_hash": m.ContentHash})
+	})
+}
+
+type mutation struct {
+	op              domain.VersionOp
+	reviewOp        string
+	perm            domain.Perm
+	expectedVersion int
+	reason          string
+	proposed        map[string]any
+	apply           func(*domain.Memory) error
+}
+
+// mutate is the single path for changing an existing memory: permission
+// check, trust rule, optimistic concurrency, version snapshot and hooks.
+func (s *MemoryService) mutate(ctx context.Context, p *domain.Principal, id string, mu mutation) (*MutationResult, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	res := &MutationResult{}
+	err := s.st.InTx(ctx, func(q *store.Q) error {
+		m, err := q.GetMemory(ctx, id)
+		if err != nil {
+			return err
+		}
+		if p.IsAgent() && m.Status == domain.StatusDeleted && mu.op != domain.OpRestore {
+			return domain.NotFoundf("memory not found")
+		}
+		if err := s.requireOnMemory(ctx, p, m, mu.perm); err != nil {
+			return err
+		}
+		if mu.expectedVersion > 0 && m.Version != mu.expectedVersion {
+			return domain.Conflictf("memory is at version %d, expected %d", m.Version, mu.expectedVersion)
+		}
+		// Agents cannot silently overwrite human-confirmed memories.
+		if p.IsAgent() && m.Trust == domain.TrustHuman {
+			rv, err := s.queueReview(ctx, q, p, m, mu.reviewOp, mu.proposed, mu.reason, "")
+			if err != nil {
+				return err
+			}
+			res.Memory, res.Review = m, rv
+			return nil
+		}
+		prev := *m
+		if err := mu.apply(m); err != nil {
+			return err
+		}
+		if p.IsUser() {
+			// A person editing a memory confirms it.
+			m.Trust = domain.TrustHuman
+		}
+		m.Version = prev.Version + 1
+		m.UpdatedAt = domain.Now()
+		if err := q.UpdateMemoryRow(ctx, m, prev.Version); err != nil {
+			return err
+		}
+		if err := s.insertVersion(ctx, q, m, mu.op, p, mu.reason); err != nil {
+			return err
+		}
+		res.Memory = m
+		return s.runHooks(ctx, q, MemoryEvent{Op: mu.op, Memory: m, Previous: &prev, Actor: p.Actor()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (s *MemoryService) insertVersion(ctx context.Context, q *store.Q, m *domain.Memory, op domain.VersionOp, p *domain.Principal, reason string) error {
+	return q.InsertVersion(ctx, &domain.MemoryVersion{
+		ID:        domain.NewID(),
+		MemoryID:  m.ID,
+		Version:   m.Version,
+		Op:        op,
+		Snapshot:  *m,
+		Actor:     p.Actor(),
+		Reason:    strings.TrimSpace(reason),
+		CreatedAt: m.UpdatedAt,
+	})
+}
+
+func (s *MemoryService) queueReview(ctx context.Context, q *store.Q, p *domain.Principal, m *domain.Memory, op string, proposed map[string]any, reason, sessionID string) (*domain.Review, error) {
+	raw := json.RawMessage("{}")
+	if len(proposed) > 0 {
+		b, err := json.Marshal(proposed)
+		if err != nil {
+			return nil, err
+		}
+		raw = b
+	}
+	rv := &domain.Review{
+		ID:          domain.NewID(),
+		ProjectID:   m.ProjectID,
+		MemoryID:    m.ID,
+		Op:          op,
+		Proposed:    raw,
+		BaseVersion: m.Version,
+		Proposer:    p.Actor(),
+		SessionID:   sessionID,
+		Reason:      strings.TrimSpace(reason),
+		Status:      domain.ReviewPending,
+		CreatedAt:   domain.Now(),
+	}
+	if err := q.InsertReview(ctx, rv); err != nil {
+		return nil, err
+	}
+	return rv, nil
+}
