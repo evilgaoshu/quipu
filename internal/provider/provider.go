@@ -1,13 +1,42 @@
-// Package provider defines the LLM and embedding provider interfaces.
+// Package provider implements the LLM and embedding providers.
 //
-// Owned by the retrieval milestone (M2): implementations for "openai"
-// (OpenAI-compatible /v1/chat/completions, /v1/embeddings) and "gemini"
-// (native generateContent / batchEmbedContents) go in subpackages, built from
-// config.ProviderConfig / config.EmbeddingConfig. These interfaces are a
-// starting point and may be changed by that milestone.
+// Two wire formats are supported, both with a configurable base URL:
+//
+//   - "openai": OpenAI-compatible /v1/chat/completions and /v1/embeddings
+//     (OpenAI, DeepSeek, Ollama, vLLM, OpenRouter, gateways ...).
+//   - "gemini": Gemini native /v1beta/models/{m}:generateContent and
+//     :batchEmbedContents with the x-goog-api-key header.
+//
+// Clients retry 429 and 5xx responses with capped exponential backoff and
+// classify failures (see Error). Embeddings are always L2-normalised and
+// truncated to the configured dimension when the model returns more
+// (Matryoshka models only), so a model produces identical vectors through
+// either wire format.
+//
+// Registry builds the active providers from config.toml / QUIPU_* variables
+// and the provider_configs table (Web UI settings, which take precedence),
+// and swaps them at runtime when settings change. A nil LLM or Embedder means
+// "not configured": callers must degrade gracefully (no extraction, keyword
+// search only).
 package provider
 
-import "context"
+import (
+	"context"
+	"strconv"
+	"time"
+)
+
+// Kinds of provider.
+const (
+	KindLLM       = "llm"
+	KindEmbedding = "embedding"
+)
+
+// Wire formats.
+const (
+	OpenAI = "openai"
+	Gemini = "gemini"
+)
 
 // Message is a chat message.
 type Message struct {
@@ -17,17 +46,31 @@ type Message struct {
 
 // ChatRequest is a provider-neutral chat completion request.
 type ChatRequest struct {
-	Messages  []Message
+	// System is the system prompt (optional). Messages with role "system"
+	// are appended to it.
+	System   string
+	Messages []Message
+	// MaxTokens bounds the output, including the hidden reasoning of
+	// thinking models. 0 uses the provider default (>= 4096).
 	MaxTokens int
-	// JSONSchema, when set, asks for structured output matching the schema.
+	// Temperature, when non-nil, overrides the model default.
+	Temperature *float64
+	// JSON asks for a JSON object response.
+	JSON bool
+	// JSONSchema, when set, asks for structured output matching the schema
+	// (implies JSON).
 	JSONSchema map[string]any
+	// Timeout overrides the provider's per-attempt timeout.
+	Timeout time.Duration
 }
 
 // ChatResponse is the completion result.
 type ChatResponse struct {
 	Content      string
+	Model        string
 	InputTokens  int
-	OutputTokens int
+	OutputTokens int // includes reasoning tokens when the provider reports them
+	FinishReason string
 }
 
 // LLM generates text.
@@ -44,7 +87,12 @@ type EmbeddingModel struct {
 	Dim      int    `json:"dim"`
 }
 
-// Embedder turns texts into vectors.
+// String formats the model as provider/model@dim.
+func (m EmbeddingModel) String() string {
+	return m.Provider + "/" + m.Model + "@" + strconv.Itoa(m.Dim)
+}
+
+// Embedder turns texts into L2-normalised vectors of Model().Dim dimensions.
 type Embedder interface {
 	Model() EmbeddingModel
 	Embed(ctx context.Context, texts []string) ([][]float32, error)
