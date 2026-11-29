@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "quipu": {
+      "type": "http",
+      "url": "${QUIPU_URL:-http://127.0.0.1:7737}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${QUIPU_API_KEY}"
+      }
+    }
+  }
+}

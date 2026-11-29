@@ -1,6 +1,6 @@
 # Quipu REST API（v1 契约）
 
-> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
+> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
 > 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Binding、Agent、APIKey 等）。curl 示例见 [`api-examples.md`](api-examples.md)。
 
 ## 通用
@@ -178,8 +178,61 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 - 数据库中的 API Key 用 AES-256-GCM 加密，主密钥来自 `QUIPU_SECRET_KEY`（32 字节，base64 或 hex），否则为数据目录下的 `secret.key`（首次保存 key 时生成，权限 0600）。每次修改写一条审计日志（`settings.provider.update`，不含 key）。
 - 修改 embedding 模型（provider、model 或 dim 任一变化）后，新模型的向量写到新的空间，后台重建完成后原子切换；重建期间旧模型继续服务检索。旧向量保留到 `quipu reindex --prune`。
 
+## Hooks 与会话（M4）
+
+### `POST /v1/hooks/{harness}`
+
+`harness` = `claude-code` | `codex` | `gemini-cli`。**只接受 Agent API Key**（用户主体 403）。请求体就是 harness 原样的 hook 输入 JSON（`session_id`、`transcript_path`、`cwd`、`hook_event_name`、`prompt`、`last_assistant_message` / `prompt_response`、`source`、`reason`、Codex 的 `turn_id`、`model` …，未知字段忽略），上限 4 MiB。所以 Claude Code 的 `type: http` hook 可以直接 POST 到这里。`quipu hook` 客户端会再附加一个 `quipu` 字段：
+
+```json
+"quipu": {"client": "quipu-hook/0.1.0", "repo": "github.com/org/repo", "branch": "main", "root": "/abs/repo",
+          "transcript": true, "offset_from": 1200, "offset_to": 5310,
+          "messages": [{"role": "user|assistant|tool", "content": "…（已在本地脱敏）", "at": "…"}],
+          "redactions": ["aws_access_key"]}
+```
+
+按 `hook_event_name` 分派到内部事件：
+
+| 内部事件 | Claude Code / Codex | Gemini CLI | 服务端动作 |
+|---|---|---|---|
+| `session-start` | `SessionStart` | `SessionStart` | 建/更新会话并绑定 project，返回会话开始注入 |
+| `prompt` | `UserPromptSubmit` | `BeforeAgent` | 记下 prompt（无 transcript 时兜底用），返回 prompt 注入 |
+| `turn-end` | `Stop` | `AfterAgent`、`PreCompress` | 存片段；未提炼量 ≥ `[capture] extract_tokens`（默认 8000）才入队提炼（去抖） |
+| `pre-compact` | `PreCompact` | — | 存片段并入队提炼 |
+| `session-end` | `SessionEnd` | `SessionEnd` | 存片段、结束会话、入队提炼 |
+
+其他事件（`PreToolUse` 等）返回 200 `{}`。会话以 (agent, harness, `session_id`) 为键；repo/branch 取 `quipu` 字段，没有时如果请求来自本机回环地址，服务端自己从 `cwd` 读 `.git`。片段来源：`quipu.transcript=true` 时用 `messages`（按 `offset_to` 去重，重发的片段不会存两次）；否则用记下的 prompt + `last_assistant_message` / `prompt_response`。所有片段落库前在服务端再脱敏一次；会话绑定的 project 都关闭了提炼（`extraction=off`）时不存原文。
+
+**响应**：
+
+- 没有 `quipu` 字段（http hook）：直接是 harness 能识别的 JSON。有注入内容时 `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<quipu-memories …>…"}}`，否则 `{}`。
+- 有 `quipu` 字段或 `?client=1`：`{"output": <上面的 JSON 或 null>, "session_id", "last_event_offset", "appended", "extract_queued", "injected", "server_ms"}`，客户端把 `output` 原样打到 stdout。
+
+注入失败时服务端只记日志、返回空注入（fail open）；认证或参数错误照常返回 4xx（客户端静默放行）。
+
+### `GET /v1/sessions`
+
+用户看自己名下所有 agent 的会话，agent 只看自己的。`?agent_id=&limit=&cursor=`，按 `last_seen_at` 倒序，keyset 分页 → `{"items":[SessionView],"next_cursor?"}`。
+
+**SessionView**：`{"id","agent_id","agent_name","harness","external_id","repo","branch","cwd","project_id?","personal_project_id?","meta","started_at","last_seen_at","ended_at?","last_event_offset","extracted_seq","last_extracted_at?","events":{"count","max_seq","tokens","unextracted_count","unextracted_tokens","unextracted_user_messages"},"injections":N}`。`project_id` 接收仓库知识，`personal_project_id` 接收用户偏好（可能是同一个）。
+
+### `GET /v1/sessions/{id}`
+
+SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在前），`?events=true` 时加 `fragments`（已脱敏的片段，`[{"seq","role","content","tokens","created_at"}]`；`retain="none"` 或过了保留期就没有了）。看不到的会话 404。
+
+**ExtractionRun**：`{"id","session_id","agent_id","status":"ok|failed|skipped","from_seq","to_seq","chunks","llm_calls","model","input_tokens","output_tokens","duration_ms","proposed","results":[Outcome],"error?","created_at"}`。`Outcome`：`{"op":"add|update|archive","action":"created|pending_review|update_proposed|archive_proposed|duplicate|skipped","memory_id?","review_id?","project_id?","kind?","mode?","content","reason","note?","redactions?"}`，`note` 说明跳过、重复或强制审核的原因（如 `suggested pinned`、`possible conflict with m:… (similarity 0.87)`）。
+
+### `GET /v1/injections`
+
+`?session_id=&limit=`（默认 100，最大 500），新的在前 → `{"items":[Injection]}`。不带 `session_id` 时返回调用者可见的全部 agent 的注入。
+
+**Injection**：`{"id","session_id","agent_id","event":"session-start|prompt","query","memory_ids":[…],"tokens","created_at","details":{"budget","tokens","chars","mode?","skipped?","pinned_over_budget?","items":[{"id","project_id","mode","tokens","score","reason","signals":{…}}]}}`。`signals` 是排名依据：会话开始为 `bound_project`、`scope_repo`、`source_repo`、`context_rank`、`use_count`、`human`、`score`；prompt 为 `rank`、`vector_score`、`fts_rank`。只有真正注入了内容才写日志；每条注入的记忆 `use_count` +1、更新 `last_used_at`。
+
+### 记忆的秘钥标记
+
+所有写入路径（REST、MCP、提炼、审核时的 `edited_content`）落库前过 `internal/secrets`：命中的值替换为 `[REDACTED:<type>]`，照常保存，不拒绝。Memory 多一个派生字段 `redactions`（如 `["aws_access_key"]`，从正文和 `source.excerpt` 里的标记算出）；REST 写接口另带响应头 `X-Quipu-Redacted: aws_access_key,…`，MCP 写工具的输出带 `redacted` 并在 `message` 里提示。
+
 ## 后续版本（占位，届时补充）
 
-- hooks（`/v1/hooks/*`）、会话（`/v1/sessions/*`）、注入日志（`/v1/injections`）：hooks agent。
 - 团队、成员、邀请、审计（`/v1/teams/*`、`/v1/audit`）：团队 agent。
 - 用户管理（`/v1/users`）、导入导出（`/v1/import`、`/v1/export`）、统计（`/v1/stats/*`）。

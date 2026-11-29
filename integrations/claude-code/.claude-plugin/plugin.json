@@ -1,0 +1,7 @@
+{
+  "name": "quipu",
+  "version": "0.1.0",
+  "description": "Quipu memory for Claude Code: injects relevant memories at session start and per prompt, reports the session for automatic extraction, and adds the Quipu MCP tools.",
+  "homepage": "https://quipumem.com",
+  "repository": "https://github.com/evilgaoshu/quipu"
+}
