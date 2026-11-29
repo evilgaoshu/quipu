@@ -4,7 +4,7 @@
 
 > A *quipu* is the Inca knotted-string record: a main cord, pendant cords, and knots that encode information, kept by record keepers for the whole community. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
-> **Status:** design phase. See the [design document (Chinese)](docs/design.md). Nothing is usable yet.
+> **Status:** design phase. See the [design document](docs/design.md) and [roadmap](docs/roadmap.md) (Chinese). Nothing is usable yet.
 
 ## Why
 

@@ -449,6 +449,8 @@ quipu doctor                       检查配置、连通性、索引一致性
 
 ## 15. 路线图
 
+任务拆分、验收标准和风险见 [项目规划](roadmap.md)。
+
 | 版本 | 范围 |
 |---|---|
 | **v0.1** | 单用户；Personal Project 和绑定；Agent、Key、Grant；记忆增删改查和版本；混合检索；MCP；Claude Code 插件（注入和提炼）；秘钥扫描；Web：记忆、审核、Agent、设置 |
