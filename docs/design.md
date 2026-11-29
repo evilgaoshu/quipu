@@ -388,7 +388,8 @@ Agent       /agents  /agents/{id}/keys  /agents/{id}/grants
 
 ```
 quipu serve                        启动服务
-quipu init                         初始化数据目录、创建管理员和默认个人 Project
+quipu init                         初始化数据目录、创建管理员（设置 Web 登录密码，或 --password-stdin）和默认个人 Project
+quipu user passwd [username]       设置 Web 登录密码（交互或 --password-stdin），注销该用户所有会话
 quipu agent create <name>          创建 Agent、授权（默认个人 Project 的 read,inject,write,update）并输出 API Key（只显示一次）
 quipu agent list | grant | key     列出 Agent；设置授权；创建或吊销 Key
 quipu version                      版本信息

@@ -1,72 +1,153 @@
-# Quipu REST API（v1 契约草案）
+# Quipu REST API（v1 契约）
 
-> 状态：草案，由 API agent 在实现时定稿。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
-> 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Agent 等）。
+> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
+> 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Binding、Agent、APIKey 等）。curl 示例见 [`api-examples.md`](api-examples.md)。
 
 ## 通用
 
-- 前缀 `/v1`，请求和响应都是 JSON（UTF-8）。
-- 认证二选一：
+- 前缀 `/v1`，请求和响应都是 JSON（UTF-8）。请求体拒绝未知字段，上限 1 MiB。
+- 认证二选一（Bearer 优先）：
   - `Authorization: Bearer qp_…`（Agent API Key）。
-  - Web 会话 Cookie `quipu_session`（HttpOnly、SameSite=Lax）。用 Cookie 认证的**非 GET 请求**必须带 `X-CSRF-Token` 头，值来自 login 或 `/v1/auth/me` 的 `csrf_token`。
-- 错误：`{"error":{"code":"not_found|unauthenticated|forbidden|invalid|conflict|...","message":"..."}}`，HTTP 状态码对应。
-- 分页：`?limit=50&cursor=<opaque>`，响应 `{"items":[...],"next_cursor":"..."}`，没有下一页时 `next_cursor` 为空串或省略。
-- 时间：RFC 3339 UTC。
-- 乐观并发：修改记忆时可带 `expected_version`，不匹配返回 409 `conflict`。
+  - Web 会话 Cookie `quipu_session`（HttpOnly、SameSite=Lax、Path=/；HTTPS 请求、`X-Forwarded-Proto: https`、`server.public_url` 为 https 或配置 `auth.cookie_secure = true` 时带 Secure）。用 Cookie 认证的**非 GET/HEAD/OPTIONS 请求**必须带 `X-CSRF-Token` 头，值来自 login 或 `/v1/auth/me` 的 `csrf_token`（与会话绑定，每个会话一个）。缺失或不匹配返回 403 `csrf_failed`。
+  - Cookie 只在 `/v1/*` 上有效，`/mcp` 只接受 API Key。
+- 错误：`{"error":{"code":"...","message":"..."}}`，`code` 取值与 HTTP 状态：
 
-## 认证（API agent）
+  | code | 状态 | 说明 |
+  |---|---|---|
+  | `invalid_argument` | 400 | 参数校验失败 |
+  | `invalid_json` | 400 / 415 | JSON 语法错、未知字段、Content-Type 不是 JSON |
+  | `unauthenticated` | 401 | 没有或无效的凭据、会话过期 |
+  | `forbidden` | 403 | 可见但无权限（如 agent 调用仅限用户的接口） |
+  | `csrf_failed` | 403 | Cookie 认证的写请求缺少或带错 `X-CSRF-Token` |
+  | `not_found` | 404 | 不存在**或不可见**（不泄露存在性） |
+  | `conflict` | 409 | 重名、乐观并发冲突、状态不允许（如审核已处理） |
+  | `method_not_allowed` | 405 | 带 `Allow` 头 |
+  | `payload_too_large` | 413 | |
+  | `rate_limited` | 429 | 登录失败过多，带 `Retry-After`（秒） |
+  | `internal` | 500 | 不含细节 |
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/v1/auth/login` | `{"username","password"}` → `{"user":{...},"csrf_token":"..."}`，设置 Cookie |
-| POST | `/v1/auth/logout` | 清除会话 |
-| GET | `/v1/auth/me` | `{"principal":{...},"csrf_token":"..."}`（Cookie 认证时才有 csrf_token） |
-| POST | `/v1/auth/password` | `{"old_password","new_password"}` |
+- 列表：统一为 `{"items":[...]}`；可分页的列表接受 `?limit=50&cursor=<opaque>`（`limit` 默认 50、最大 200），响应 `{"items":[...],"next_cursor":"..."}`，没有下一页时省略 `next_cursor`。cursor 是不透明字符串，原样回传。
+- 时间：RFC 3339 UTC（毫秒精度）。
+- 乐观并发：`PATCH /v1/memories/{id}` 可带 `expected_version`，不匹配返回 409 `conflict`。
+- 需要审核的修改返回 **202** `{"memory":Memory,"review":Review}`：`memory` 是未改动的当前状态（新建时为 `status=pending` 的记忆），`review` 是 `internal/domain.Review`。触发条件：agent 修改/归档/删除/恢复 `trust=human` 的记忆；或 Project 开启 `agent_write_review` 时 agent 新建记忆。
+- 主体（principal）：`{"type":"user|agent","user_id","username","is_admin","agent_id?","agent_name?","key_id?"}`。
 
-`quipu init` 创建管理员时设置密码（交互输入或 `--password-stdin`），也可 `quipu user passwd`。
-
-## Project（API agent）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/v1/projects` | 当前主体可见的 project，每项附 `perms` |
-| POST | `/v1/projects` | `{"name","kind":"personal","description"}`（team 留给 v0.2） |
-| GET / PATCH | `/v1/projects/{id}` | PATCH 可改 name、description |
-| POST | `/v1/projects/{id}/archive`、`/unarchive` | |
-| GET / PUT | `/v1/projects/{id}/settings` | `{"inject_budget_tokens":1500,"auto_inject_limit":8,"extraction":"on|review|off","inject_trust":"any|human"}` |
-| GET / POST / DELETE | `/v1/projects/{id}/bindings` | 绑定规则：`{"type":"repo|path|default","value":"..."}` |
-
-## Memory（API agent）
+## 认证
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/projects/{id}/memories` | 过滤：`kind`、`mode`、`trust`、`status`（默认 active）、`q`（关键词，走 FTS） |
-| POST | `/v1/projects/{id}/memories` | `{"content","kind","mode","scope"}` → Memory |
-| GET | `/v1/memories/{id}` | Memory |
-| PATCH | `/v1/memories/{id}` | `{"content?","kind?","mode?","scope?","reason","expected_version?"}`；agent 改 `trust=human` 的记忆时返回 202 `{"review":{...}}` |
-| POST | `/v1/memories/{id}/archive` | `{"reason"}`（软删除） |
-| DELETE | `/v1/memories/{id}` | 硬删除，仅用户 |
-| GET | `/v1/memories/{id}/versions` | `{"items":[MemoryVersion...]}`，新的在前 |
-| POST | `/v1/memories/{id}/restore` | `{"version":N}`，`0` 表示撤销软删除 |
-| POST | `/v1/memories/{id}/confirm` | 人工确认，trust 变为 human |
+| POST | `/v1/auth/login` | 公开。`{"username","password"}` → 200 `{"user":User,"csrf_token":"...","expires_at":"..."}`，设置 Cookie。用户名不区分大小写；失败一律 401 `invalid username or password`。按客户端 IP（突发 20 次，约每 6 秒恢复 1 次）和用户名（突发 10 次，约每 30 秒恢复 1 次）限速失败次数，超限 429 |
+| POST | `/v1/auth/logout` | 公开（总能清掉失效的 Cookie）；会话仍有效时需要 `X-CSRF-Token`。删除会话并清 Cookie，204 |
+| GET | `/v1/auth/me` | `{"principal":Principal,"user?":User,"agent?":Agent,"csrf_token?":"...","session_expires_at?":"..."}`；`csrf_token` 只在 Cookie 认证时返回 |
+| POST | `/v1/auth/password` | 仅用户。`{"old_password","new_password"}` → 204。旧密码错 403；新密码至少 8 个字符、最多 256。成功后该用户的**其他**会话全部失效，当前会话保留 |
 
-## 审核（API agent）
+会话：随机 token 只存 SHA-256；空闲超时 `auth.session_idle`（默认 7 天，每次请求滑动续期，最多每分钟写一次库），绝对有效期 `auth.session_max_age`（默认 30 天，Cookie 的 Max-Age 与之相同）。过期会话每小时清理一次。密码用 argon2id（m=19 MiB、t=2、p=1，PHC 格式，参数随哈希存储）。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/v1/reviews?status=pending&project_id=` | 每项 `{"id","memory_id","project_id","action","proposed":{...},"current":Memory?,"proposed_by":Actor,"reason","status","created_at"}` |
-| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?"}` |
-| POST | `/v1/reviews/{id}/reject` | `{"note?"}` |
+CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过），或用 `--password-stdin` 从标准输入第一行读取；`quipu user passwd [username] [--password-stdin]` 设置密码并注销该用户所有会话。
 
-## Agent（API agent）
+## Project
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET / POST | `/v1/agents` | POST `{"name","description?","harness?"}` |
-| GET / PATCH / DELETE | `/v1/agents/{id}` | PATCH 可改 name、description、`disabled` |
-| GET / POST | `/v1/agents/{id}/keys` | POST → `{"key":"qp_…（只返回一次）","id","prefix"}` |
-| DELETE | `/v1/agents/{id}/keys/{key_id}` | 吊销 |
-| GET / PUT | `/v1/agents/{id}/grants` | `[{"project_id","perms":["read","inject","write","update","delete"]}]`，PUT 整体替换 |
+| GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}` |
+| POST | `/v1/projects` | 仅用户。`{"name","kind?":"personal","team_id?","description?","bindings?":[Binding 请求]}` → 201 ProjectAccess。同一属主下未归档项目名唯一（不区分大小写），重名 409。`kind=team` 需要 `team_id` 且是该团队 owner/admin（团队功能留给 v0.2） |
+| GET | `/v1/projects/{id}` | ProjectAccess |
+| PATCH | `/v1/projects/{id}` | 需管理权。`{"name?","description?"}` → ProjectAccess |
+| POST | `/v1/projects/{id}/archive`、`/unarchive` | 需管理权，→ ProjectAccess。归档后有效权限只剩 `read` |
+| GET | `/v1/projects/{id}/settings` | 可见即可读（hooks 用 agent key 读取）→ Settings |
+| PUT | `/v1/projects/{id}/settings` | 需管理权。Settings 的任意子集，**整体替换**：省略的字段恢复为该 kind 的默认值 → Settings |
+| GET | `/v1/projects/{id}/bindings` | `{"items":[Binding]}` |
+| POST | `/v1/projects/{id}/bindings` | 需管理权。Binding 请求 → 201 Binding；重复 409 |
+| DELETE | `/v1/projects/{id}/bindings/{binding_id}` | 需管理权，204 |
+
+- **ProjectAccess**：`{"project":Project,"perms":["read",...],"can_manage":true}`。`perms` 是当前主体的有效权限；`can_manage` 表示可改设置、绑定、归档（personal 的属主、team 的 owner/admin；agent 永远为 false）。
+- **管理权**只属于用户；agent 调用返回 403，看不到的 project 返回 404。
+- **Settings**（解析后的有效值）：
+
+  | 字段 | 类型 | personal 默认 | team 默认 | 说明 |
+  |---|---|---|---|---|
+  | `inject_budget_tokens` | int | 1500 | 1500 | SessionStart 注入的 token 上限（1–100000） |
+  | `prompt_budget_tokens` | int | 800 | 800 | 每次提问注入的 token 上限（1–100000） |
+  | `auto_inject_limit` | int | 8 | 8 | 每次注入最多几条 `mode=auto` 记忆（1–100） |
+  | `extraction` | `on\|review\|off` | `on` | `review` | 自动提炼：直接入库 / 进审核队列 / 关闭 |
+  | `agent_write_review` | bool | false | false | agent 显式写入（`memory_add`、POST memories）是否先进审核 |
+  | `inject_trust` | `any\|human` | `any` | `human` | 自动注入给他人的最低信任级别（agent 自己写的记忆注入给自己的属主不受限） |
+
+  存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
+- **Binding**：`{"id","project_id","type":"git_remote|path","pattern","created_at"}`。请求体 `{"type","pattern"}`：`git_remote` 的 pattern 接受任意 remote 写法并规范化为 `host/org/repo`（`repo` 是 `git_remote` 的别名，`value` 是 `pattern` 的别名）；`path` 是绝对路径前缀（匹配该目录及子目录），可含 glob（`path.Match` 语法，匹配目录或其任一上级）。没有绑定的 project 是全局的。草案中的 `default` 类型取消：MCP `memory_add` 的默认 project 规则见下文。
+
+## Memory
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/projects/{id}/memories` | 需 read。过滤：`kind`、`mode`、`trust`、`status`（默认 `active`；`all` 为全部；agent 永远看不到 `deleted`）、`q`（关键词，走 FTS5，词之间 AND，结果仍按更新时间排序；相关性检索用 `/v1/search`）；多值用逗号或重复参数（`?kind=fact,note`）。按 `updated_at` 倒序，keyset 分页 → `{"items":[Memory],"next_cursor?"}` |
+| POST | `/v1/projects/{id}/memories` | 需 write。`{"content","kind","mode?":"auto","scope?":{"repos","paths","tags"},"source?":{"harness","repo","branch","cwd","excerpt"},"expires_at?","reason?"}` → 201 Memory；需要审核时 202。用户写入 `trust=human`，agent 写入 `trust=agent` 且 `source.agent_id` 为调用者 |
+| GET | `/v1/memories/{id}` | 需 read。Memory |
+| PATCH | `/v1/memories/{id}` | 需 update。`{"content?","kind?","mode?","scope?","reason?","expected_version?"}` → 200 Memory（版本 +1）；agent 改 `trust=human` 的记忆返回 202。用户修改会把 `trust` 置为 `human` |
+| POST | `/v1/memories/{id}/archive` | 需 update。`{"reason?"}`（可无请求体）→ 200 Memory / 202；已归档 409 |
+| POST | `/v1/memories/{id}/delete` | 需 delete。软删除 `{"reason?"}` → 200 Memory / 202；可用 restore `{"version":0}` 撤销 |
+| DELETE | `/v1/memories/{id}` | **仅用户**（agent 即使有 delete 权限也是 403）且需 delete。硬删除：同时删除版本和审核项，审计日志只留不含正文的记录。可选 `?reason=`。204 |
+| GET | `/v1/memories/{id}/versions` | 需 read。`{"items":[MemoryVersion...]}`，新的在前 |
+| POST | `/v1/memories/{id}/restore` | 需 update（撤销软删除还需 delete）。`{"version":N,"reason?"}`，`0` 表示恢复到最近一个未删除的版本（撤销软删除）。恢复本身产生新版本 → 200 Memory / 202 |
+| POST | `/v1/memories/{id}/confirm` | 仅用户，需 update。`{"reason?"}`（可无请求体）→ Memory：`trust` 变为 `human` 并记一个 `confirm` 版本；已是 human 时不变。`status=pending` 的记忆返回 409（请走审核） |
+
+- 版本操作 `op`：`create`、`update`、`archive`、`restore`、`delete`、`approve`（审核通过的新增）、`confirm`、`reject`（审核驳回的新增）。
+- 内容上限 4000 字符；`kind`：`fact|preference|decision|procedure|note`；`mode`：`pinned|auto|manual`。
+
+## 审核
+
+审核只由**能管理该 project 的用户**进行（personal 属主、team owner/admin）；agent 调用一律 403，看不到的审核项 404。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}` |
+| GET | `/v1/reviews/{id}` | ReviewView |
+| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。已处理的审核 409 |
+| POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该待审核记忆被软删除（`op=reject`，属主可恢复）；其他动作记忆不变 |
+
+- **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_at?","decision_note?","created_at"}`。
+  - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`。
+  - `current` 是记忆现在的状态；`stale=true` 表示提议之后记忆又被改过（批准时提议的字段覆盖在当前状态上）。
+  - `Actor` 是 `{"type":"user|agent|system","id"}`；`proposer_name` 是 agent 名称。
+- 202 响应里的 `review` 是 `internal/domain.Review`（字段 `op`、`proposer`），详情用 `GET /v1/reviews/{id}` 取 ReviewView。
+
+## Agent
+
+除了 agent 读取**自己**（`GET /v1/agents`、`GET /v1/agents/{self}`），所有接口**仅限用户**：agent key 不能管理 agent、key、grant（403）。别人的 agent 一律 404。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/agents` | `{"items":[Agent]}`（用户：自己名下的；agent：只有自己） |
+| POST | `/v1/agents` | `{"name","description?","harness?"}` → 201 Agent；同一用户下重名 409 |
+| GET | `/v1/agents/{id}` | Agent |
+| PATCH | `/v1/agents/{id}` | `{"name?","description?","harness?","disabled?"}` → Agent。`disabled=true` 立即使该 agent 的所有 key 失效，`false` 恢复 |
+| DELETE | `/v1/agents/{id}` | 永久删除 agent 及其 key、grant、harness 会话；它写的记忆保留（`source.agent_id` 置空）。204 |
+| GET | `/v1/agents/{id}/keys` | `{"items":[APIKey]}`（只有元数据：`id`、`name`、`prefix`、`created_at`、`last_used_at`、`expires_at`、`revoked_at`） |
+| POST | `/v1/agents/{id}/keys` | `{"name?","expires_at?"}`（可无请求体）→ 201 `{"key":"qp_…（只返回这一次）",...APIKey}` |
+| DELETE | `/v1/agents/{id}/keys/{key_id}` | 吊销（立即生效，幂等）。204 |
+| GET | `/v1/agents/{id}/grants` | `{"items":[{"agent_id","project_id","perms":[...],"effective":[...],"created_at","updated_at"}]}`，`effective` = grant ∩ 属主角色权限 |
+| PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）→ 同 GET |
+
+## MCP 工具（`/mcp`）
+
+Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（无权限、不存在、参数无效、项目有歧义）以 `isError` 结果返回，文本即原因。
+
+| 工具 | 权限 | 说明 |
+|---|---|---|
+| `project_list(repo?, cwd?)` | — | 可访问的 project、有效权限、绑定；给了 `repo`/`cwd` 时额外返回 `default_write_project`（`memory_add` 不指定 project 时会写入哪里）或 `default_write_error` |
+| `memory_get(id, include_history?)` | read | 正文、来源、版本号；`include_history` 返回版本历史（新的在前） |
+| `memory_add(content, kind, mode?, project?, scope?, repo?, cwd?, branch?, session_id?, reason?)` | write | → `{"status":"created|pending_review|duplicate","memory","project":{"id","name","reason"},"review_id?","message"}`。同一 project 内已有正文相同（忽略大小写和空白）的 active/pending 记忆时不写入，返回 `duplicate` |
+| `memory_update(id, reason, content?, kind?, mode?, scope?, expected_version?)` | update | `reason` 必填。`trust=human` 的记忆进入审核：`status=pending_review`，记忆不变 |
+| `memory_archive(id, reason)` | update | `reason` 必填；`trust=human` 的记忆进入审核 |
+| `memory_search(...)` | read | 检索 agent 负责 |
+
+`memory_add` 不指定 `project` 时的选择规则（`service.ProjectService.ResolveWriteTarget`，hooks / 提炼也可复用）：
+
+1. 确定工作上下文：工具参数 `repo`、`cwd`、`branch` 优先；其次请求 `_meta` 中的 `quipu/repo`、`quipu/cwd`、`quipu/branch`；再次用 harness 会话 id（参数 `session_id`，或 `_meta` 的 `quipu/session_id`、`session_id`，或 Codex 的 `_meta["x-codex-turn-metadata"].session_id`）在 hooks 记录的 `sessions` 表中查本 agent 的会话，取其 repo/cwd/branch，并把记忆的 `source.session_id` 关联到该会话。
+2. 在调用者有 write 权限的（未归档）project 中，绑定与上下文匹配的恰好一个 → 选它。
+3. 否则，可写 project 只有一个 → 选它。
+4. 否则，可写且没有绑定的（全局）project 只有一个（通常是默认的 `personal`）→ 选它。
+5. 否则报错，列出候选 `name (id …; 绑定)`，要求显式传 `project`（id 或名称）。
 
 ## 检索（检索 agent）
 
@@ -88,4 +169,4 @@
 
 - hooks（`/v1/hooks/*`）、会话（`/v1/sessions/*`）、注入日志（`/v1/injections`）：hooks agent。
 - 团队、成员、邀请、审计（`/v1/teams/*`、`/v1/audit`）：团队 agent。
-- 导入导出（`/v1/import`、`/v1/export`）、统计（`/v1/stats/*`）。
+- 用户管理（`/v1/users`）、导入导出（`/v1/import`、`/v1/export`）、统计（`/v1/stats/*`）。
