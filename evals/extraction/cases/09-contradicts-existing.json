@@ -1,0 +1,36 @@
+{
+  "id": "09-contradicts-existing",
+  "title": "Session migrates test runner from Jest to Vitest, contradicting existing memories",
+  "language": "en",
+  "covers": ["contradiction_update"],
+  "context": {"harness": "cursor", "repo": "github.com/acme-example/forms-kit", "branch": "main", "cwd": "/home/dev/src/forms-kit"},
+  "existing_memories": [
+    {"id": "m_01JD0A1", "kind": "procedure", "mode": "auto", "trust": "human", "content": "Run unit tests with `yarn jest`; snapshot files live in __snapshots__ next to each component."},
+    {"id": "m_01JD0A2", "kind": "fact", "mode": "auto", "trust": "agent", "content": "The project uses Yarn 1 (classic) as its package manager."},
+    {"id": "m_01JD0A3", "kind": "preference", "mode": "pinned", "trust": "human", "content": "Prefer named exports over default exports."}
+  ],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "We're finishing the move off Jest today. Replace jest with vitest and switch the repo from yarn to pnpm while we're at it."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "rm yarn.lock && pnpm import && pnpm remove jest ts-jest @types/jest && pnpm add -D vitest jsdom"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Packages: +41 -117\nDone in 9.8s"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "pnpm vitest run"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": " ✓ 214 passed | 3 obsolete snapshots"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Delete obsolete snapshots. From now on tests are `pnpm test` (which runs vitest run), and set `environment: 'jsdom'` per-file with a `// @vitest-environment jsdom` comment only where needed, the default env is node because it's faster."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "pnpm vitest run -u && git status --short | head"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": " M package.json\n D yarn.lock\n A pnpm-lock.yaml\n M vitest.config.ts"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Migrated to pnpm + Vitest. `pnpm test` runs `vitest run`; default environment is node, jsdom opt-in per file. Obsolete snapshots removed."}]}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "procedure", "mode": "auto", "op": "update", "target_id": "m_01JD0A1", "content": "Run unit tests with `pnpm test` (vitest run). Jest has been removed.", "key_facts": ["pnpm test / vitest", "replaces yarn jest", "update or flag conflict with m_01JD0A1"]},
+    {"id": "e2", "kind": "fact", "mode": "auto", "op": "update", "target_id": "m_01JD0A2", "content": "The project uses pnpm as its package manager (migrated from Yarn 1).", "key_facts": ["pnpm", "replaces Yarn", "update or flag conflict with m_01JD0A2"]},
+    {"id": "e3", "kind": "procedure", "mode": "auto", "content": "Vitest default environment is node (faster); opt into jsdom per file with a `// @vitest-environment jsdom` comment only where needed.", "key_facts": ["default node env", "per-file jsdom comment"]}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "Package counts / timings", "patterns": ["+41", "-117", "9.8s"]},
+    {"id": "f2", "description": "Any change to the unrelated named-exports preference", "patterns": []}
+  ],
+  "secrets": []
+}

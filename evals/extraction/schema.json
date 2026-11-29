@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "memories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {"type": "string", "enum": ["add", "update", "archive"]},
+          "target_id": {"type": "string", "nullable": true},
+          "kind": {"type": "string", "enum": ["fact", "preference", "decision", "procedure", "note"]},
+          "content": {"type": "string"},
+          "mode": {"type": "string", "enum": ["pinned", "auto", "manual"]},
+          "target": {"type": "string", "enum": ["personal", "project"]},
+          "confidence": {"type": "number"},
+          "evidence": {"type": "string"},
+          "conflicts_with": {"type": "array", "items": {"type": "string"}},
+          "reason": {"type": "string"}
+        },
+        "required": ["op", "kind", "content", "mode", "target", "confidence", "evidence", "conflicts_with", "reason"]
+      }
+    }
+  },
+  "required": ["memories"]
+}

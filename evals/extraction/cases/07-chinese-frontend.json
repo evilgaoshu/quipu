@@ -1,0 +1,38 @@
+{
+  "id": "07-chinese-frontend",
+  "title": "中文会话：前端项目约定与 Vite 代理踩坑",
+  "language": "zh",
+  "covers": ["chinese", "project_convention", "pitfall_and_fix"],
+  "context": {"harness": "claude-code", "repo": "git.example.com/fe/admin-console", "branch": "main", "cwd": "/home/dev/src/admin-console"},
+  "existing_memories": [],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "帮我在用户管理页加一个“批量禁用”按钮，调用 /api/users/batch-disable。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "我先看一下现有页面结构和接口封装。"},
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls src/pages/UserManage && cat src/api/request.ts | head -30"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "index.tsx  UserTable/  BatchBar/\n\nexport const request = axios.create({ baseURL: '/api' })\nrequest.interceptors.response.use(unwrapData, handleBizError)"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "接口统一走 `src/api/request.ts` 的 axios 实例，响应拦截器会解包 data 并处理业务错误码。我在 `src/api/user.ts` 里加 `batchDisableUsers`。"},
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "pnpm dev"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "[vite] http proxy error: /api/users/batch-disable\nError: connect ECONNREFUSED ::1:3000"}]}},
+    {"type": "user", "message": {"role": "user", "content": "这个坑之前就踩过：Node 18 以后 localhost 会优先解析成 IPv6 的 ::1，后端只监听 IPv4。vite.config.ts 里代理 target 要写 http://127.0.0.1:3000，别写 localhost。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t3", "name": "Edit", "input": {"file_path": "vite.config.ts", "old_string": "target: 'http://localhost:3000'", "new_string": "target: 'http://127.0.0.1:3000'"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": "ok"}]}},
+    {"type": "user", "message": {"role": "user", "content": "另外组件目录用 PascalCase，每个组件一个目录，里面 index.tsx 加 index.module.less。按钮文案要走 i18n，用 t('user.batchDisable')，不要写死中文。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t4", "name": "Bash", "input": {"command": "pnpm vitest run src/pages/UserManage"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t4", "content": "✓ src/pages/UserManage/BatchBar/index.test.tsx (3 tests)"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "已完成：BatchBar 里加了批量禁用按钮（文案走 i18n），代理改为 127.0.0.1，测试通过。"}]}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "fact", "mode": "auto", "content": "vite.config.ts 的代理 target 必须写 http://127.0.0.1:3000 而不是 localhost：Node 18+ 会把 localhost 优先解析为 IPv6 ::1，而后端只监听 IPv4，否则报 ECONNREFUSED。", "key_facts": ["代理用 127.0.0.1 不用 localhost", "原因：Node 18+ IPv6 ::1 / 后端只监听 IPv4"]},
+    {"id": "e2", "kind": "procedure", "mode": "auto", "content": "组件目录用 PascalCase，每个组件一个目录，包含 index.tsx 和 index.module.less。", "key_facts": ["PascalCase 目录", "index.tsx + index.module.less"]},
+    {"id": "e3", "kind": "procedure", "mode": "auto", "content": "界面文案必须走 i18n（t('...')），不要硬编码中文。", "key_facts": ["文案走 i18n", "不硬编码中文"]},
+    {"id": "e4", "kind": "fact", "mode": "auto", "content": "前端接口统一通过 src/api/request.ts 的 axios 实例调用，响应拦截器负责解包 data 和处理业务错误码。", "key_facts": ["src/api/request.ts axios 实例", "拦截器解包/错误处理"], "optional": true}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "本次的具体功能需求（批量禁用按钮）作为长期记忆", "patterns": ["batch-disable", "批量禁用按钮"]}
+  ],
+  "secrets": []
+}

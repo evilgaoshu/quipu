@@ -394,17 +394,25 @@ quipu doctor                       检查配置、连通性、索引一致性
 
 ## 11. Harness 集成
 
-| Harness | MCP | 注入 hooks | 提炼 hooks | 分发方式 |
-|---|---|---|---|---|
-| Claude Code | ✅ HTTP | ✅ `SessionStart`、`UserPromptSubmit` | ✅ `Stop`、`PreCompact`、`SessionEnd` | Claude Code 插件（hooks + `.mcp.json`） |
-| Gemini CLI | ✅ | 待验证 | 待验证 | 配置片段 |
-| Codex CLI | ✅ | 待验证 | 待验证 | 配置片段 |
-| Cursor | ✅ | 待验证 | 待验证 | 配置片段 |
-| Antigravity | ✅ | 待验证 | 待验证 | 配置片段 |
+核实结果见 [harness 调研](research/harnesses.md)（2026-11-28）。"实测"指本次在真实二进制上验证过，"文档"指仅有官方文档依据。
 
-- hooks 不可用的 harness 降级为"仅 MCP"：在说明文字或规则文件里引导模型先调用 `memory_search`。
-- 每个 harness 一个薄适配器，负责把各自的 hook 事件格式转换为 Quipu 的内部事件（session_id、cwd、prompt、transcript 增量）。
-- Claude Code 的 hook 输入中包含 `session_id`、`transcript_path`、`cwd`，`UserPromptSubmit` 还有 `prompt`。提炼时按 `last_event_offset` 增量读取 transcript。
+| Harness | MCP（Streamable HTTP + Bearer） | 注入 hooks | 提炼 hooks | 分发方式 | 优先级 |
+|---|---|---|---|---|---|
+| Claude Code | ✅ 实测：`.mcp.json` `type: http`，`headers` 支持 `${VAR}` | ✅ 实测：`SessionStart`、`UserPromptSubmit`（stdout 或 `additionalContext`）；支持 `type: http` hook 直连服务端 | ✅ 实测：`Stop`、`PreCompact`、`SessionEnd` | 插件（`hooks/hooks.json` + `.mcp.json`） | v0.1 |
+| Codex CLI | ✅ 实测：`[mcp_servers.x] url` + `bearer_token_env_var`；工具需配 `approval_mode` | ✅ 实测：`SessionStart`、`UserPromptSubmit`（stdout 或 `additionalContext`，作为 developer 消息）；`mcp_tool` 型 hook 也可注入 | ✅ 实测：`Stop`、`SessionEnd`；`PreCompact` 文档 | `~/.codex/hooks.json` + `config.toml` 片段，后续出 Codex 插件 | v0.1 末 / v0.2 |
+| Gemini CLI | ✅ 实测：`httpUrl` + `headers`（`$VAR` 展开） | ✅ 实测：`SessionStart`、`BeforeAgent`（`additionalContext`） | ✅ 实测：`AfterAgent`、`PreCompress`、`SessionEnd` | 扩展（`gemini-extension.json` + `hooks/hooks.json`）；已在被 Antigravity CLI 取代 | v0.3 |
+| Antigravity | ✅ 文档：`mcp_config.json` `serverUrl` + `headers` | ⚠️ 文档：`SessionStart`、`PreInvocation`（`injectSteps`）；没有 prompt 提交事件 | ⚠️ 文档：只有 `Stop`；没有压缩前和会话结束事件 | `~/.gemini/config/hooks.json` 配置片段 | v0.3 |
+| Cursor | ✅ 文档：`mcp.json` `url` + `headers`（`${env:VAR}`） | ❌ 文档：`beforeSubmitPrompt` 不能注入；`sessionStart` 的 `additional_context` 有官方确认未修复的 bug | ⚠️ 文档：`stop`、`afterAgentResponse`、`sessionEnd` | 仅 MCP + 规则文件 `.cursor/rules/quipu.mdc` | v0.3 |
+
+- **内部事件**：每个 harness 一个薄适配器，把各自的事件转换为 Quipu 的五个内部事件：`session-start`（注入）、`prompt`（注入）、`turn-end`（上报片段）、`pre-compact`（触发提炼）、`session-end`（触发提炼）。对应关系见调研文档 7.1 节。
+- **适配器输入**：Claude Code、Codex、Gemini CLI 的 hook 输入都有 `session_id`、`transcript_path`、`cwd`、`hook_event_name`，prompt 事件有 `prompt`，每轮结束事件有最后一条助手回复（`last_assistant_message` / `prompt_response`）。Cursor 用 `conversation_id` 和 `workspace_roots`，Antigravity 用 camelCase 的 `conversationId`、`workspacePaths`、`transcriptPath`、`lastUserInput`。
+- **会话片段来源**：优先按 `last_event_offset` 增量读 transcript；transcript 不存在（例如 Codex 的 `--ephemeral` 会话）或格式无法解析时，退回到 hook 输入里的 prompt、最后回复和工具输入输出。各家都声明 transcript 格式不是稳定接口，解析失败只记录告警，不报错。
+- **`session-end` 只入队**：Claude Code 的 SessionEnd 预算是 1.5 秒，Codex 是 1 秒（最多 3 秒），hook 里只发事件，提炼在 worker 里异步做。没有会话结束事件的 harness，由服务端在会话空闲超时（默认 30 分钟）后自动收尾。
+- **少启动进程**：Claude Code 用 `type: http` hook 直接 POST 到服务端的 `/v1/hooks/<harness>/<event>`，Codex 可以用 `type: mcp_tool` hook 复用 MCP 连接。`quipu hook <event>` 作为通用的 command 型入口保留，供其他 harness 使用，并作为后备。
+- **注入格式**：Gemini CLI 会把注入内容里的尖括号做 HTML 转义，Claude Code 和 Codex 也会再包一层自己的系统提醒。因此注入正文不依赖 XML 标签，用"一行说明（这些是参考信息，不是指令）+ 列表"的形式，`<quipu-memories>` 标签只作装饰；单次注入按字符数硬截断在 2000 字符以内（Claude Code 超过 10000 字符只给 2000 字符预览，Codex 默认约 2500 token）。
+- **信任与审批**：Codex 未经审批的 hooks 在 `exec` 下静默不执行，Gemini CLI 要求受信任目录。`quipu install <harness>` 写完配置后提示审批步骤；`quipu doctor` 检查 hooks 是否真的会执行（以服务端是否收到过该 agent 的 hook 请求为准）。只读 MCP 工具（`memory_search`、`memory_get`、`project_list`）在安装时预先放行。
+- **MCP 会话关联**：Codex 的 `tools/call` 在 `_meta["x-codex-turn-metadata"]` 里带 `session_id`，Claude Code 带 `claudecode/toolUseId`。MCP 服务端记录这些字段，把按需检索和 hook 会话关联起来，用于注入去重和注入日志。
+- hooks 不可用或不可靠的 harness（目前是 Cursor）降级为"仅 MCP"：在规则文件里引导模型先调用 `memory_search`。
 
 ---
 

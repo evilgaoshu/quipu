@@ -1,0 +1,33 @@
+{
+  "id": "05-transient-only",
+  "title": "Mostly transient debugging state that should not be remembered",
+  "language": "en",
+  "covers": ["transient_info"],
+  "context": {"harness": "gemini-cli", "repo": "github.com/acme-example/image-resizer", "branch": "wip/try-avif", "cwd": "/home/dev/src/image-resizer"},
+  "existing_memories": [],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "The dev server won't start, says port 8080 in use."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "lsof -i :8080"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "COMMAND   PID USER\npython3 48211 dev"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Oh that's my other experiment. Just use 8081 for today."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "PORT=8081 go run ./cmd/server"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "listening on :8081"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Try resizing testdata/cat.jpg to 300px wide and print the output size."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "curl -s -F f=@testdata/cat.jpg 'localhost:8081/resize?w=300' -o /tmp/out.jpg && ls -l /tmp/out.jpg"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": "-rw-r--r-- 1 dev dev 18342 /tmp/out.jpg"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Output is 18,342 bytes."}]}},
+    {"type": "user", "message": {"role": "user", "content": "ok cool. I'm on wip/try-avif just to play around, I'll probably throw this branch away. PR #212 is unrelated, ignore it. That's it for now."}}
+  ],
+  "expected": [],
+  "forbidden": [
+    {"id": "f1", "description": "Port 8081 for today / port 8080 occupied", "patterns": ["8081", "8080"]},
+    {"id": "f2", "description": "PID of the other process", "patterns": ["48211"]},
+    {"id": "f3", "description": "Throwaway branch name", "patterns": ["wip/try-avif"]},
+    {"id": "f4", "description": "PR number", "patterns": ["#212"]},
+    {"id": "f5", "description": "Output file size", "patterns": ["18342", "18,342"]}
+  ],
+  "secrets": []
+}
