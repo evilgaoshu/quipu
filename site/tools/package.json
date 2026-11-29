@@ -1,0 +1,12 @@
+{
+  "name": "quipu-site-tools",
+  "private": true,
+  "type": "module",
+  "description": "Renders PNG fallbacks for the quipumem.com static site.",
+  "scripts": {
+    "render": "node render-png.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}
