@@ -1,0 +1,102 @@
+// Package users serves user management and name resolution:
+//
+//	GET   /v1/users[?ids=a,b]   administrators: every user; others: themselves and their team mates
+//	POST  /v1/users             administrators: create a user (with a personal project)
+//	GET   /v1/users/{id}
+//	PATCH /v1/users/{id}        administrators; users may change their own display_name / email
+//	POST  /v1/users/{id}/password  administrators: set a user's password (signs out their sessions)
+package users
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/evilgaoshu/quipu/internal/api"
+	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/service"
+)
+
+func init() { api.RegisterModule("users", Register) }
+
+// ListResponse is the body of GET /v1/users.
+type ListResponse struct {
+	Items []*domain.User `json:"items"`
+}
+
+// PasswordRequest is the body of POST /v1/users/{id}/password.
+type PasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// Register mounts the routes.
+func Register(r *api.Router, a *app.App) {
+	principal := func(req *http.Request) *domain.Principal { return api.PrincipalFrom(req.Context()) }
+
+	r.Handle("GET /v1/users", func(w http.ResponseWriter, req *http.Request) error {
+		in := service.ListUsersInput{IDs: api.QueryList(req, "ids"), IncludeDisabled: req.URL.Query().Get("include_disabled") != "false"}
+		list, err := a.Users.List(req.Context(), principal(req), in)
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusOK, ListResponse{Items: list})
+		return nil
+	})
+
+	r.Handle("POST /v1/users", func(w http.ResponseWriter, req *http.Request) error {
+		var in service.AdminCreateUserInput
+		if err := api.DecodeJSON(w, req, &in); err != nil {
+			return err
+		}
+		u, err := a.Users.CreateWithProject(req.Context(), principal(req), in)
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusCreated, u)
+		return nil
+	})
+
+	r.Handle("GET /v1/users/{id}", func(w http.ResponseWriter, req *http.Request) error {
+		u, err := a.Users.GetVisible(req.Context(), principal(req), req.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusOK, u)
+		return nil
+	})
+
+	r.Handle("PATCH /v1/users/{id}", func(w http.ResponseWriter, req *http.Request) error {
+		var in service.UpdateUserInput
+		if err := api.DecodeJSON(w, req, &in); err != nil {
+			return err
+		}
+		u, err := a.Users.Update(req.Context(), principal(req), req.PathValue("id"), in)
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusOK, u)
+		return nil
+	})
+
+	r.Handle("POST /v1/users/{id}/password", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if !p.IsUser() || !p.IsAdmin {
+			return domain.Forbiddenf("only an administrator can set another user's password; use POST /v1/auth/password for your own")
+		}
+		var in PasswordRequest
+		if err := api.DecodeJSON(w, req, &in); err != nil {
+			return err
+		}
+		if strings.TrimSpace(req.PathValue("id")) == "" {
+			return domain.NotFoundf("user not found")
+		}
+		if _, err := a.Users.GetVisible(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := a.Users.SetPassword(req.Context(), p, req.PathValue("id"), in.Password); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+}

@@ -21,7 +21,18 @@ type SearchRequest struct {
 	Query      string   `json:"query"`
 	ProjectIDs []string `json:"project_ids,omitempty"`
 	Kinds      []string `json:"kinds,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
+	// Modes, Trusts and Statuses filter results before the limit applies.
+	Modes    []string `json:"modes,omitempty"`
+	Trusts   []string `json:"trusts,omitempty"`
+	Statuses []string `json:"statuses,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
+}
+
+// StatusResponse is the body of GET /v1/index/status.
+type StatusResponse struct {
+	*search.Status
+	// CanRebuild: the caller may POST /v1/index/rebuild (administrators).
+	CanRebuild bool `json:"can_rebuild"`
 }
 
 // RebuildRequest is the optional body of POST /v1/index/rebuild.
@@ -48,9 +59,17 @@ func Register(r *api.Router, a *app.App) {
 		for _, k := range in.Kinds {
 			kinds = append(kinds, domain.MemoryKind(k))
 		}
-		res, err := a.Search.Search(req.Context(), api.PrincipalFrom(req.Context()), search.Request{
-			Query: in.Query, ProjectIDs: in.ProjectIDs, Kinds: kinds, Limit: in.Limit,
-		})
+		sr := search.Request{Query: in.Query, ProjectIDs: in.ProjectIDs, Kinds: kinds, Limit: in.Limit}
+		for _, m := range in.Modes {
+			sr.Modes = append(sr.Modes, domain.MemoryMode(m))
+		}
+		for _, t := range in.Trusts {
+			sr.Trusts = append(sr.Trusts, domain.Trust(t))
+		}
+		for _, s := range in.Statuses {
+			sr.Statuses = append(sr.Statuses, domain.MemoryStatus(s))
+		}
+		res, err := a.Search.Search(req.Context(), api.PrincipalFrom(req.Context()), sr)
 		if err != nil {
 			return err
 		}
@@ -59,14 +78,15 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("GET /v1/index/status", func(w http.ResponseWriter, req *http.Request) error {
-		if err := RequireUser(api.PrincipalFrom(req.Context())); err != nil {
+		p := api.PrincipalFrom(req.Context())
+		if err := RequireUser(p); err != nil {
 			return err
 		}
 		st, err := a.Search.IndexStatus(req.Context())
 		if err != nil {
 			return err
 		}
-		api.WriteJSON(w, http.StatusOK, st)
+		api.WriteJSON(w, http.StatusOK, StatusResponse{Status: st, CanRebuild: p.IsAdmin})
 		return nil
 	})
 

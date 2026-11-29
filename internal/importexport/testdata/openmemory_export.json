@@ -1,0 +1,16 @@
+{
+  "user": {"id": "3f0c9a1e-0000-0000-0000-000000000000", "user_id": "sample-user", "name": "Sample"},
+  "apps": [
+    {"id": "a0000000-0000-0000-0000-00000000000a", "name": "cursor", "is_active": true},
+    {"id": "a0000000-0000-0000-0000-00000000000b", "name": "claude", "is_active": true}
+  ],
+  "categories": [{"id": "c1", "name": "work"}],
+  "memories": [
+    {"id": "e0000000-0000-0000-0000-000000000001", "app_id": "a0000000-0000-0000-0000-00000000000a", "content": "Keep functions under 50 lines", "metadata_": {"origin": "rules"}, "state": "active", "categories": [{"name": "work"}], "created_at": "2025-02-01T00:00:00Z"},
+    {"id": "e0000000-0000-0000-0000-000000000002", "app_id": "a0000000-0000-0000-0000-00000000000b", "content": "Old CI ran on Travis", "metadata_": {}, "state": "archived", "created_at": "2025-02-02T00:00:00Z"},
+    {"id": "e0000000-0000-0000-0000-000000000003", "app_id": "a0000000-0000-0000-0000-00000000000b", "content": "This one was deleted", "state": "deleted", "created_at": "2025-02-03T00:00:00Z"}
+  ],
+  "memory_categories": [],
+  "status_history": [],
+  "export_meta": {"app_id_filter": null, "export_date": "2025-02-04T00:00:00Z", "version": "1"}
+}

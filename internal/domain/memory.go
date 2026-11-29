@@ -161,6 +161,19 @@ type Memory struct {
 	// or Source.Excerpt before storing ("[REDACTED:<type>]" markers). It is
 	// derived from the stored text, not a column.
 	Redactions []string `json:"redactions,omitempty"`
+	// PromotedFrom is set on a memory created by promoting another memory
+	// into a team project (design §3.4); PromotedTo lists the copies made
+	// from this memory. Both are derived from memory_promotions.
+	PromotedFrom *PromotionRef  `json:"promoted_from,omitempty"`
+	PromotedTo   []PromotionRef `json:"promoted_to,omitempty"`
+}
+
+// PromotionRef points at the other side of a promotion.
+type PromotionRef struct {
+	MemoryID  string    `json:"memory_id"`
+	ProjectID string    `json:"project_id"`
+	At        time.Time `json:"at"`
+	Actor     Actor     `json:"actor"`
 }
 
 // VersionOp is the operation recorded in memory_versions.
@@ -223,13 +236,13 @@ type Review struct {
 func NormalizeContent(s string) (string, error) {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
 	if s == "" {
-		return "", Invalidf("content must not be empty")
+		return "", InvalidFieldf("content", "content must not be empty")
 	}
 	if n := utf8.RuneCountInString(s); n > MemoryHardLimit {
-		return "", Invalidf("content is %d characters; the limit is %d", n, MemoryHardLimit)
+		return "", InvalidFieldf("content", "content is %d characters; the limit is %d", n, MemoryHardLimit)
 	}
 	if !utf8.ValidString(s) {
-		return "", Invalidf("content must be valid UTF-8")
+		return "", InvalidFieldf("content", "content must be valid UTF-8")
 	}
 	return s, nil
 }

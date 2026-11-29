@@ -1,0 +1,38 @@
+{
+  "results": [
+    {
+      "id": "0b8f8e5c-1111-4a5e-9c1e-000000000001",
+      "memory": "Prefers pnpm over npm for JavaScript projects",
+      "hash": "6c1fa8b2c7f0e1d2a3b4c5d6e7f80911",
+      "metadata": {"source": "chat", "confidence": 0.9},
+      "categories": ["preferences", "tooling"],
+      "user_id": "sample-user",
+      "agent_id": null,
+      "run_id": null,
+      "created_at": "2025-03-01T10:15:30.123456-08:00",
+      "updated_at": "2025-03-02T09:00:00.000000-08:00"
+    },
+    {
+      "id": "0b8f8e5c-1111-4a5e-9c1e-000000000002",
+      "memory": "The staging database lives on port 6543",
+      "hash": "a1b2c3",
+      "metadata": null,
+      "user_id": "sample-user",
+      "agent_id": "sample-agent",
+      "created_at": "2025-03-04T12:00:00Z",
+      "updated_at": null
+    },
+    {
+      "id": "0b8f8e5c-1111-4a5e-9c1e-000000000003",
+      "memory": "prefers PNPM over npm for javascript   projects",
+      "user_id": "sample-user",
+      "created_at": "2025-03-05T12:00:00Z"
+    },
+    {
+      "id": "0b8f8e5c-1111-4a5e-9c1e-000000000004",
+      "metadata": {"note": "record without text"},
+      "user_id": "sample-user"
+    }
+  ],
+  "relations": []
+}

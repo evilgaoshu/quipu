@@ -22,9 +22,9 @@ func init() { addCommand(newUserCmd) }
 func newUserCmd(g *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
-		Short: "Manage users (Web login passwords)",
+		Short: "Manage users (accounts and Web login passwords)",
 	}
-	cmd.AddCommand(newUserPasswdCmd(g))
+	cmd.AddCommand(newUserPasswdCmd(g), newUserAddCmd(g), newUserListCmd(g), newUserDisableCmd(g, true), newUserDisableCmd(g, false))
 	return cmd
 }
 

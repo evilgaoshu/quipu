@@ -40,7 +40,7 @@ func (s *UserService) create(ctx context.Context, q *store.Q, in CreateUserInput
 		return nil, err
 	}
 	if strings.ContainsAny(name, " /\\@:") {
-		return nil, domain.Invalidf("username must not contain spaces or any of / \\ @ :")
+		return nil, domain.InvalidFieldf("username", "username must not contain spaces or any of / \\ @ :")
 	}
 	now := domain.Now()
 	u := &domain.User{

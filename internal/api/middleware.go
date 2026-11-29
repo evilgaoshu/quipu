@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/store"
 )
 
 type ctxKey int
@@ -115,7 +117,11 @@ func RequestLogger(logger *slog.Logger) Middleware {
 			w.Header().Set("X-Request-ID", id)
 			ri := &requestInfo{id: id, logger: logger.With("request_id", id)}
 			sw := &statusWriter{ResponseWriter: w}
-			next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), keyRequestInfo, ri)))
+			ctx := context.WithValue(r.Context(), keyRequestInfo, ri)
+			// Audit entries written while serving the request record where it came from.
+			ctx = store.WithRequestMeta(ctx, store.RequestMeta{IP: remoteIP(r), UserAgent: r.UserAgent(),
+				RequestID: id, ForwardedFor: r.Header.Get("X-Forwarded-For")})
+			next.ServeHTTP(sw, r.WithContext(ctx))
 			attrs := []any{
 				"method", r.Method,
 				"path", r.URL.Path,
@@ -138,6 +144,15 @@ func RequestLogger(logger *slog.Logger) Middleware {
 			ri.logger.Log(r.Context(), level, "http request", attrs...)
 		})
 	}
+}
+
+// remoteIP is the TCP peer address (forwarding headers are not trusted).
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func validRequestID(id string) bool {

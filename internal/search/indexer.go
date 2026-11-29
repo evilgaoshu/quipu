@@ -348,6 +348,21 @@ func (e *Engine) Rebuild(ctx context.Context, force bool) (int64, error) {
 	return e.enqueueReindex(ctx, nil, force)
 }
 
+// ActiveRebuildJob returns the id of the queued or running reindex job, or
+// 0 when there is none.
+func (e *Engine) ActiveRebuildJob(ctx context.Context) (int64, error) {
+	for _, key := range []string{"reindex", "reindex:force"} {
+		info, err := e.q.FindActive(ctx, key)
+		if err != nil {
+			return 0, err
+		}
+		if info != nil {
+			return info.ID, nil
+		}
+	}
+	return 0, nil
+}
+
 // EnqueueRebuild queues a reindex without requiring a local embedder (used
 // by the CLI to hand the work to a running server).
 func (e *Engine) EnqueueRebuild(ctx context.Context, force bool) (int64, error) {

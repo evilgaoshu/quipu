@@ -1,0 +1,4 @@
+[
+  {"id": "m-1", "memory": "Uses Go 1.25 for backend services", "user_id": "sample-user", "app_id": "sample-app", "categories": ["work"], "created_at": "2025-01-10T08:00:00Z"},
+  {"id": "m-2", "memory": "Runs integration tests in containers", "user_id": "sample-user", "agent_id": "sample-agent", "created_at": "2025-01-11T08:00:00Z"}
+]

@@ -26,11 +26,14 @@ const (
 	CodeInternal         = "internal"
 )
 
-// Error is an HTTP error with a stable machine-readable code.
+// Error is an HTTP error with a stable machine-readable code. Field names
+// the request field a validation error is about (JSON name, e.g. "content"),
+// when known.
 type Error struct {
 	Status  int    `json:"-"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Field   string `json:"field,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -59,7 +62,7 @@ func toAPIError(err error) (*Error, bool) {
 	}
 	switch {
 	case errors.Is(err, domain.ErrInvalid):
-		return &Error{Status: http.StatusBadRequest, Code: CodeInvalidArgument, Message: msg}, false
+		return &Error{Status: http.StatusBadRequest, Code: CodeInvalidArgument, Message: msg, Field: domain.FieldOf(err)}, false
 	case errors.Is(err, domain.ErrUnauthenticated):
 		return &Error{Status: http.StatusUnauthorized, Code: CodeUnauthenticated, Message: msg}, false
 	case errors.Is(err, domain.ErrForbidden):
@@ -115,11 +118,29 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 		case errors.Is(err, domain.ErrInvalid):
 			return err
 		default:
-			return Errorf(http.StatusBadRequest, CodeInvalidJSON, "invalid JSON: %v", err)
+			ae := Errorf(http.StatusBadRequest, CodeInvalidJSON, "invalid JSON: %v", err)
+			ae.Field = jsonErrorField(err)
+			return ae
 		}
 	}
 	if dec.More() {
 		return Errorf(http.StatusBadRequest, CodeInvalidJSON, "unexpected data after JSON body")
 	}
 	return nil
+}
+
+// jsonErrorField extracts the offending field from a decoding error.
+func jsonErrorField(err error) string {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		return te.Field
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, "unknown field \""); i >= 0 {
+		rest := msg[i+len("unknown field \""):]
+		if j := strings.Index(rest, "\""); j >= 0 {
+			return rest[:j]
+		}
+	}
+	return ""
 }

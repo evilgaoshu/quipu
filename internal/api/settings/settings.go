@@ -8,6 +8,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -24,6 +25,18 @@ func init() { api.RegisterModule("settings", Register) }
 type ProvidersView struct {
 	LLM       provider.View `json:"llm"`
 	Embedding provider.View `json:"embedding"`
+	// ReindexJobID is set in a PUT response when the change of embedding
+	// model queued a background rebuild (poll GET /v1/index/status).
+	ReindexJobID int64 `json:"reindex_job_id,omitempty"`
+}
+
+func embeddingKey(v provider.View) string {
+	b, _ := json.Marshal(struct {
+		P, U, M string
+		D       int
+		E       string
+	}{v.Provider, v.BaseURL, v.Model, v.Dim, v.Error})
+	return string(b)
 }
 
 // KindUpdate is one kind in a PUT body. Read-only fields of the GET shape
@@ -75,6 +88,7 @@ func Register(r *api.Router, a *app.App) {
 		if in.LLM == nil && in.Embedding == nil {
 			return domain.Invalidf("nothing to update: send llm and/or embedding")
 		}
+		before := embeddingKey(a.Providers.Current(provider.KindEmbedding).View())
 		// The change outlives the request: a client disconnect must not
 		// leave one kind updated and the other not.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 30*time.Second)
@@ -89,7 +103,13 @@ func Register(r *api.Router, a *app.App) {
 				return err
 			}
 		}
-		api.WriteJSON(w, http.StatusOK, view(a))
+		out := view(a)
+		if embeddingKey(out.Embedding) != before && a.Search != nil {
+			if id, err := a.Search.ActiveRebuildJob(ctx); err == nil {
+				out.ReindexJobID = id
+			}
+		}
+		api.WriteJSON(w, http.StatusOK, out)
 		return nil
 	})
 

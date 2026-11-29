@@ -40,6 +40,16 @@ func Register(r *api.Router, a *app.App) {
 		return nil
 	})
 
+	// Pending reviews the user can decide: {"pending": N, "by_project": {...}}.
+	r.Handle("GET /v1/reviews/count", func(w http.ResponseWriter, req *http.Request) error {
+		c, err := a.Reviews.Count(req.Context(), principal(req), req.URL.Query().Get("project_id"))
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusOK, c)
+		return nil
+	})
+
 	r.Handle("GET /v1/reviews/{id}", func(w http.ResponseWriter, req *http.Request) error {
 		v, err := a.Reviews.Get(req.Context(), principal(req), req.PathValue("id"))
 		if err != nil {

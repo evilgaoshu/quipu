@@ -62,9 +62,24 @@ type RestoreRequest struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// VersionView is a version with the actor's display name.
+type VersionView struct {
+	*domain.MemoryVersion
+	// ActorName is the username or agent name of the actor, when known.
+	ActorName string `json:"actor_name,omitempty"`
+}
+
 // VersionsResponse is the body of GET /v1/memories/{id}/versions.
 type VersionsResponse struct {
-	Items []*domain.MemoryVersion `json:"items"`
+	Items []VersionView `json:"items"`
+}
+
+// reason returns the reason from the body, falling back to ?reason=.
+func reason(req *http.Request, body string) string {
+	if strings.TrimSpace(body) != "" {
+		return body
+	}
+	return req.URL.Query().Get("reason")
 }
 
 // QueuedResponse is the 202 body when a change went to review.
@@ -87,10 +102,11 @@ func writeResult(w http.ResponseWriter, ok int, res *service.MutationResult) {
 }
 
 // listInput parses the list query: kind, mode, trust, status (default
-// active; "all" for every status), q, limit, cursor.
-func listInput(req *http.Request, projectID string) (service.ListMemoriesInput, error) {
+// active; "all" for every status), q, limit, cursor. projectIDs empty means
+// every readable project.
+func listInput(req *http.Request, projectIDs ...string) (service.ListMemoriesInput, error) {
 	in := service.ListMemoriesInput{
-		ProjectIDs: []string{projectID},
+		ProjectIDs: projectIDs,
 		Trust:      domain.Trust(req.URL.Query().Get("trust")),
 		Query:      req.URL.Query().Get("q"),
 		Cursor:     req.URL.Query().Get("cursor"),
@@ -127,6 +143,21 @@ func Register(r *api.Router, a *app.App) {
 			return err
 		}
 		in, err := listInput(req, pid)
+		if err != nil {
+			return err
+		}
+		page, err := a.Memories.ListPage(req.Context(), principal(req), in)
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusOK, page)
+		return nil
+	})
+
+	// Memories across projects: ?project_id=a,b (default: every readable
+	// project) with the same filters and pagination as the per-project list.
+	r.Handle("GET /v1/memories", func(w http.ResponseWriter, req *http.Request) error {
+		in, err := listInput(req, api.QueryList(req, "project_id")...)
 		if err != nil {
 			return err
 		}
@@ -186,7 +217,7 @@ func Register(r *api.Router, a *app.App) {
 		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
 			return err
 		}
-		res, err := a.Memories.Archive(req.Context(), principal(req), req.PathValue("id"), in.Reason)
+		res, err := a.Memories.Archive(req.Context(), principal(req), req.PathValue("id"), reason(req, in.Reason))
 		if err != nil {
 			return err
 		}
@@ -200,7 +231,7 @@ func Register(r *api.Router, a *app.App) {
 		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
 			return err
 		}
-		res, err := a.Memories.Delete(req.Context(), principal(req), req.PathValue("id"), in.Reason)
+		res, err := a.Memories.Delete(req.Context(), principal(req), req.PathValue("id"), reason(req, in.Reason))
 		if err != nil {
 			return err
 		}
@@ -208,9 +239,15 @@ func Register(r *api.Router, a *app.App) {
 		return nil
 	})
 
-	// Hard delete: users only; removes versions and reviews too.
+	// Hard delete: users only; removes versions and reviews too. The reason
+	// goes in the body like everywhere else ({"reason"}); ?reason= is kept
+	// for compatibility.
 	r.Handle("DELETE /v1/memories/{id}", func(w http.ResponseWriter, req *http.Request) error {
-		if err := a.Memories.Purge(req.Context(), principal(req), req.PathValue("id"), req.URL.Query().Get("reason")); err != nil {
+		var in ReasonRequest
+		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
+			return err
+		}
+		if err := a.Memories.Purge(req.Context(), principal(req), req.PathValue("id"), reason(req, in.Reason)); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -222,9 +259,17 @@ func Register(r *api.Router, a *app.App) {
 		if err != nil {
 			return err
 		}
-		out := make([]*domain.MemoryVersion, 0, len(vs))
+		actors := make([]domain.Actor, 0, len(vs))
+		for _, v := range vs {
+			actors = append(actors, v.Actor)
+		}
+		names, err := a.Users.ActorNames(req.Context(), actors)
+		if err != nil {
+			return err
+		}
+		out := make([]VersionView, 0, len(vs))
 		for i := len(vs) - 1; i >= 0; i-- {
-			out = append(out, vs[i])
+			out = append(out, VersionView{MemoryVersion: vs[i], ActorName: names[vs[i].Actor]})
 		}
 		api.WriteJSON(w, http.StatusOK, VersionsResponse{Items: out})
 		return nil
@@ -243,6 +288,35 @@ func Register(r *api.Router, a *app.App) {
 			return err
 		}
 		writeResult(w, http.StatusOK, res)
+		return nil
+	})
+
+	// Undo an archive (restore {"version":0} only undoes soft deletes).
+	r.Handle("POST /v1/memories/{id}/unarchive", func(w http.ResponseWriter, req *http.Request) error {
+		var in ReasonRequest
+		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
+			return err
+		}
+		res, err := a.Memories.Unarchive(req.Context(), principal(req), req.PathValue("id"), reason(req, in.Reason))
+		if err != nil {
+			return err
+		}
+		writeResult(w, http.StatusOK, res)
+		return nil
+	})
+
+	// Copy a memory into a team project (users only; agents propose with
+	// memory_add instead).
+	r.Handle("POST /v1/memories/{id}/promote", func(w http.ResponseWriter, req *http.Request) error {
+		var in service.PromoteInput
+		if err := api.DecodeJSON(w, req, &in); err != nil {
+			return err
+		}
+		res, err := a.Memories.Promote(req.Context(), principal(req), req.PathValue("id"), in)
+		if err != nil {
+			return err
+		}
+		api.WriteJSON(w, http.StatusCreated, res)
 		return nil
 	})
 

@@ -80,7 +80,7 @@ func (in ProjectSettingsInput) toDomain() (domain.ProjectSettings, error) {
 			return 0, nil
 		}
 		if *v <= 0 {
-			return 0, domain.Invalidf("%s must be > 0", name)
+			return 0, domain.InvalidFieldf(name, "%s must be > 0", name)
 		}
 		return *v, nil
 	}
@@ -103,7 +103,7 @@ func (in ProjectSettingsInput) toDomain() (domain.ProjectSettings, error) {
 		case ExtractionOff:
 			on = false
 		default:
-			return s, domain.Invalidf("extraction %q: want on|review|off", *in.Extraction)
+			return s, domain.InvalidFieldf("extraction", "extraction %q: want on|review|off", *in.Extraction)
 		}
 		s.AutoCapture, s.AutoCaptureReview = &on, &review
 	}
@@ -118,7 +118,7 @@ func (in ProjectSettingsInput) toDomain() (domain.ProjectSettings, error) {
 		case InjectTrustHuman:
 			s.InjectMinTrust = domain.TrustHuman
 		default:
-			return s, domain.Invalidf("inject_trust %q: want any|human", *in.InjectTrust)
+			return s, domain.InvalidFieldf("inject_trust", "inject_trust %q: want any|human", *in.InjectTrust)
 		}
 	}
 	return s, s.Validate()

@@ -68,12 +68,15 @@ const (
 	DefaultPromptBudget = 800
 )
 
-// Policy resolves settings against the defaults for kind.
+// Policy resolves settings against the defaults for kind. Team projects
+// default to the cautious policy of design §3.3: extracted memories and
+// explicit agent writes go to review, and only human-confirmed memories are
+// injected automatically.
 func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	p := Policy{
 		AutoCapture:        true,
 		AutoCaptureReview:  kind == ProjectTeam,
-		AgentWriteReview:   false,
+		AgentWriteReview:   kind == ProjectTeam,
 		InjectMinTrust:     TrustAgent,
 		SessionStartBudget: DefaultStartBudget,
 		PromptBudget:       DefaultPromptBudget,
@@ -106,10 +109,22 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	return p
 }
 
+// Injectable reports whether automatic injection (hooks) may use memory m
+// under this policy: it must be active and not mode=manual, and its trust
+// must reach InjectMinTrust unless ownWrite is true, i.e. it was written by
+// an agent of the user the injection is for (design §3.3). Permission
+// (inject) and scope matching are checked separately.
+func (p Policy) Injectable(m *Memory, ownWrite bool) bool {
+	if m == nil || m.Status != StatusActive || m.Mode == ModeManual {
+		return false
+	}
+	return ownWrite || m.Trust.AtLeast(p.InjectMinTrust)
+}
+
 // Validate checks the settings.
 func (s ProjectSettings) Validate() error {
 	if s.InjectMinTrust != "" && !s.InjectMinTrust.Valid() {
-		return Invalidf("inject_min_trust %q: want human|agent", s.InjectMinTrust)
+		return InvalidFieldf("inject_trust", "inject_min_trust %q: want human|agent", s.InjectMinTrust)
 	}
 	if s.SessionStartBudget < 0 || s.PromptBudget < 0 || s.SessionStartBudget > MaxInjectBudget || s.PromptBudget > MaxInjectBudget {
 		return Invalidf("budgets must be between 0 and %d tokens", MaxInjectBudget)

@@ -18,9 +18,12 @@ var (
 )
 
 // Error is a domain error with a human-readable message and a sentinel kind.
+// Field, when set, names the request field the error is about (validation
+// errors), so clients can highlight it.
 type Error struct {
-	Kind error
-	Msg  string
+	Kind  error
+	Msg   string
+	Field string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -35,6 +38,30 @@ func NotFoundf(format string, args ...any) error { return newErr(ErrNotFound, fo
 
 // Invalidf returns an ErrInvalid error.
 func Invalidf(format string, args ...any) error { return newErr(ErrInvalid, format, args...) }
+
+// InvalidFieldf returns an ErrInvalid error about a request field.
+func InvalidFieldf(field, format string, args ...any) error {
+	return &Error{Kind: ErrInvalid, Msg: fmt.Sprintf(format, args...), Field: field}
+}
+
+// WithField sets the field of a domain error that has none (other errors are
+// returned unchanged).
+func WithField(err error, field string) error {
+	var de *Error
+	if errors.As(err, &de) && de.Field == "" {
+		return &Error{Kind: de.Kind, Msg: de.Msg, Field: field}
+	}
+	return err
+}
+
+// FieldOf returns the field a domain error is about, or "".
+func FieldOf(err error) string {
+	var de *Error
+	if errors.As(err, &de) {
+		return de.Field
+	}
+	return ""
+}
 
 // Conflictf returns an ErrConflict error.
 func Conflictf(format string, args ...any) error { return newErr(ErrConflict, format, args...) }

@@ -61,10 +61,10 @@ func (s *ProjectService) Create(ctx context.Context, p *domain.Principal, in Cre
 		proj.OwnerUserID = p.UserID
 	case domain.ProjectTeam:
 		if in.TeamID == "" {
-			return nil, domain.Invalidf("team_id is required for team projects")
+			return nil, domain.InvalidFieldf("team_id", "team_id is required for team projects")
 		}
 		if _, err := s.st.GetTeam(ctx, in.TeamID); err != nil {
-			return nil, err
+			return nil, domain.WithField(err, "team_id")
 		}
 		if p.Type != domain.ActorSystem {
 			role, ok, err := s.st.TeamRole(ctx, in.TeamID, p.UserID)
@@ -80,7 +80,7 @@ func (s *ProjectService) Create(ctx context.Context, p *domain.Principal, in Cre
 		}
 		proj.TeamID = in.TeamID
 	default:
-		return nil, domain.Invalidf("project kind %q: want personal|team", in.Kind)
+		return nil, domain.InvalidFieldf("kind", "project kind %q: want personal|team", in.Kind)
 	}
 	for _, b := range in.Bindings {
 		pat, err := domain.NormalizeBinding(b.Type, b.Pattern)
@@ -215,6 +215,7 @@ func (s *ProjectService) mutate(ctx context.Context, p *domain.Principal, id, ac
 		if err := s.az.RequireManage(ctx, p, proj); err != nil {
 			return err
 		}
+		before := *proj
 		if err := fn(proj); err != nil {
 			return err
 		}
@@ -223,7 +224,20 @@ func (s *ProjectService) mutate(ctx context.Context, p *domain.Principal, id, ac
 			return err
 		}
 		out = proj
-		return s.audit(ctx, q, p, action, "project", proj.ID, proj.ID, nil)
+		meta := map[string]any{}
+		if before.Name != proj.Name {
+			meta["name"] = []string{before.Name, proj.Name}
+		}
+		if before.Description != proj.Description {
+			meta["description_changed"] = true
+		}
+		if before.Archived() != proj.Archived() {
+			meta["archived"] = []bool{before.Archived(), proj.Archived()}
+		}
+		if d := settingsDiff(SettingsView(before.Settings.Policy(before.Kind)), SettingsView(proj.Settings.Policy(proj.Kind))); len(d) > 0 {
+			meta["settings"] = d
+		}
+		return s.audit(ctx, q, p, action, "project", proj.ID, proj.ID, meta)
 	})
 	return out, err
 }

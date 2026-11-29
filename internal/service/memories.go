@@ -104,13 +104,13 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		return nil, err
 	}
 	if !in.Kind.Valid() {
-		return nil, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", in.Kind)
+		return nil, domain.InvalidFieldf("kind", "kind %q: want fact|preference|decision|procedure|note", in.Kind)
 	}
 	if in.Mode == "" {
 		in.Mode = domain.ModeAuto
 	}
 	if !in.Mode.Valid() {
-		return nil, domain.Invalidf("mode %q: want pinned|auto|manual", in.Mode)
+		return nil, domain.InvalidFieldf("mode", "mode %q: want pinned|auto|manual", in.Mode)
 	}
 	proj, err := s.st.GetProject(ctx, in.ProjectID)
 	if err != nil {
@@ -164,12 +164,24 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		if err := s.insertVersion(ctx, q, m, domain.OpCreate, p, in.Reason); err != nil {
 			return err
 		}
+		meta := map[string]any{"version": m.Version, "content_hash": m.ContentHash, "content_len": len([]rune(m.Content)),
+			"kind": m.Kind, "mode": m.Mode, "status": m.Status, "trust": m.Trust}
 		if needsReview {
 			rv, err := s.queueReview(ctx, q, p, m, "add", nil, in.Reason, src.SessionID)
 			if err != nil {
 				return err
 			}
 			res.Review = rv
+			meta["review_id"] = rv.ID
+		}
+		if in.AutoCaptured {
+			meta["auto_captured"] = true
+		}
+		if r := auditReason(in.Reason); r != "" {
+			meta["reason"] = r
+		}
+		if err := s.audit(ctx, q, p, "memory.create", "memory", m.ID, m.ProjectID, meta); err != nil {
+			return err
 		}
 		return s.runHooks(ctx, q, MemoryEvent{Op: domain.OpCreate, Memory: m, Actor: p.Actor()})
 	})
@@ -201,7 +213,11 @@ func (s *MemoryService) Get(ctx context.Context, p *domain.Principal, id string)
 // requireOnMemory checks perm on the memory's project, reporting invisible
 // memories as not found.
 func (s *MemoryService) requireOnMemory(ctx context.Context, p *domain.Principal, m *domain.Memory, perm domain.Perm) error {
-	proj, err := s.st.GetProject(ctx, m.ProjectID)
+	return s.requireOnMemoryQ(ctx, s.st.Q, p, m, perm)
+}
+
+func (s *MemoryService) requireOnMemoryQ(ctx context.Context, q *store.Q, p *domain.Principal, m *domain.Memory, perm domain.Perm) error {
+	proj, err := q.GetProject(ctx, m.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -379,10 +395,10 @@ func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id stri
 		in.Content = &c
 	}
 	if in.Kind != nil && !in.Kind.Valid() {
-		return nil, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", *in.Kind)
+		return nil, domain.InvalidFieldf("kind", "kind %q: want fact|preference|decision|procedure|note", *in.Kind)
 	}
 	if in.Mode != nil && !in.Mode.Valid() {
-		return nil, domain.Invalidf("mode %q: want pinned|auto|manual", *in.Mode)
+		return nil, domain.InvalidFieldf("mode", "mode %q: want pinned|auto|manual", *in.Mode)
 	}
 	if in.Scope != nil {
 		sc := in.Scope.Normalize()
@@ -558,7 +574,7 @@ func (s *MemoryService) Purge(ctx context.Context, p *domain.Principal, id, reas
 		if err != nil {
 			return err
 		}
-		if err := s.requireOnMemory(ctx, p, m, domain.PermDelete); err != nil {
+		if err := s.requireOnMemoryQ(ctx, q, p, m, domain.PermDelete); err != nil {
 			return err
 		}
 		if err := s.runHooks(ctx, q, MemoryEvent{Op: OpPurge, Memory: m, Actor: p.Actor()}); err != nil {
@@ -568,7 +584,7 @@ func (s *MemoryService) Purge(ctx context.Context, p *domain.Principal, id, reas
 			return err
 		}
 		return s.audit(ctx, q, p, "memory.purge", "memory", id, m.ProjectID,
-			map[string]any{"version": m.Version, "reason": reason, "content_hash": m.ContentHash})
+			map[string]any{"version": m.Version, "reason": auditReason(reason), "content_hash": m.ContentHash, "status": m.Status})
 	})
 }
 
@@ -580,58 +596,91 @@ type mutation struct {
 	reason          string
 	proposed        map[string]any
 	apply           func(*domain.Memory) error
+	// action is the audit action; default "memory.<op>".
+	action string
 }
 
 // mutate is the single path for changing an existing memory: permission
-// check, trust rule, optimistic concurrency, version snapshot and hooks.
+// check, trust rule, optimistic concurrency, version snapshot, audit and
+// hooks.
 func (s *MemoryService) mutate(ctx context.Context, p *domain.Principal, id string, mu mutation) (*MutationResult, error) {
 	if err := requirePrincipal(p); err != nil {
 		return nil, err
 	}
-	res := &MutationResult{}
+	var res *MutationResult
 	err := s.st.InTx(ctx, func(q *store.Q) error {
-		m, err := q.GetMemory(ctx, id)
-		if err != nil {
-			return err
-		}
-		if p.IsAgent() && m.Status == domain.StatusDeleted && mu.op != domain.OpRestore {
-			return domain.NotFoundf("memory not found")
-		}
-		if err := s.requireOnMemory(ctx, p, m, mu.perm); err != nil {
-			return err
-		}
-		if mu.expectedVersion > 0 && m.Version != mu.expectedVersion {
-			return domain.Conflictf("memory is at version %d, expected %d", m.Version, mu.expectedVersion)
-		}
-		// Agents cannot silently overwrite human-confirmed memories.
-		if p.IsAgent() && m.Trust == domain.TrustHuman {
-			rv, err := s.queueReview(ctx, q, p, m, mu.reviewOp, mu.proposed, mu.reason, "")
-			if err != nil {
-				return err
-			}
-			res.Memory, res.Review = m, rv
-			return nil
-		}
-		prev := *m
-		if err := mu.apply(m); err != nil {
-			return err
-		}
-		if p.IsUser() {
-			// A person editing a memory confirms it.
-			m.Trust = domain.TrustHuman
-		}
-		m.Version = prev.Version + 1
-		m.UpdatedAt = domain.Now()
-		if err := q.UpdateMemoryRow(ctx, m, prev.Version); err != nil {
-			return err
-		}
-		if err := s.insertVersion(ctx, q, m, mu.op, p, mu.reason); err != nil {
-			return err
-		}
-		res.Memory = m
-		return s.runHooks(ctx, q, MemoryEvent{Op: mu.op, Memory: m, Previous: &prev, Actor: p.Actor()})
+		var err error
+		res, err = s.mutateQ(ctx, q, p, id, mu)
+		return err
 	})
 	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// mutateQ is mutate inside the caller's transaction.
+func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Principal, id string, mu mutation) (*MutationResult, error) {
+	res := &MutationResult{}
+	m, err := q.GetMemory(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.IsAgent() && m.Status == domain.StatusDeleted && mu.op != domain.OpRestore {
+		return nil, domain.NotFoundf("memory not found")
+	}
+	if err := s.requireOnMemoryQ(ctx, q, p, m, mu.perm); err != nil {
+		return nil, err
+	}
+	if mu.expectedVersion > 0 && m.Version != mu.expectedVersion {
+		return nil, domain.Conflictf("memory is at version %d, expected %d", m.Version, mu.expectedVersion)
+	}
+	action := mu.action
+	if action == "" {
+		action = "memory." + string(mu.op)
+	}
+	// Agents cannot silently overwrite human-confirmed memories.
+	if p.IsAgent() && m.Trust == domain.TrustHuman {
+		rv, err := s.queueReview(ctx, q, p, m, mu.reviewOp, mu.proposed, mu.reason, "")
+		if err != nil {
+			return nil, err
+		}
+		meta := map[string]any{"memory_id": m.ID, "action": mu.reviewOp, "base_version": m.Version, "fields": sortedKeys(mu.proposed)}
+		if r := auditReason(mu.reason); r != "" {
+			meta["reason"] = r
+		}
+		if err := s.audit(ctx, q, p, "review.create", "review", rv.ID, m.ProjectID, meta); err != nil {
+			return nil, err
+		}
+		res.Memory, res.Review = m, rv
+		return res, nil
+	}
+	prev := *m
+	if err := mu.apply(m); err != nil {
+		return nil, err
+	}
+	if p.IsUser() {
+		// A person editing a memory confirms it.
+		m.Trust = domain.TrustHuman
+	}
+	m.Version = prev.Version + 1
+	m.UpdatedAt = domain.Now()
+	if err := q.UpdateMemoryRow(ctx, m, prev.Version); err != nil {
+		return nil, err
+	}
+	if err := s.insertVersion(ctx, q, m, mu.op, p, mu.reason); err != nil {
+		return nil, err
+	}
+	meta := memoryDiff(&prev, m)
+	meta["version"] = m.Version
+	if r := auditReason(mu.reason); r != "" {
+		meta["reason"] = r
+	}
+	if err := s.audit(ctx, q, p, action, "memory", m.ID, m.ProjectID, meta); err != nil {
+		return nil, err
+	}
+	res.Memory = m
+	if err := s.runHooks(ctx, q, MemoryEvent{Op: mu.op, Memory: m, Previous: &prev, Actor: p.Actor()}); err != nil {
 		return nil, err
 	}
 	return res, nil

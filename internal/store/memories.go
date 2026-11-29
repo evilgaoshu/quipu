@@ -66,7 +66,13 @@ const memoryInsertCols = `id, project_id, content, content_fts, content_hash, ki
 // GetMemory returns a memory by id (any status).
 func (q *Q) GetMemory(ctx context.Context, id string) (*domain.Memory, error) {
 	m, err := scanMemory(q.db.QueryRowContext(ctx, `SELECT `+memoryCols+` FROM memories WHERE id = ?`, id))
-	return m, mapErr(err, "memory")
+	if err != nil {
+		return nil, mapErr(err, "memory")
+	}
+	if err := q.attachPromotions(ctx, []*domain.Memory{m}); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // MemoryFilter selects memories. ProjectIDs is required by callers that
@@ -170,7 +176,14 @@ func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory,
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := q.attachPromotions(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // UpdateMemoryRow writes all mutable fields of m, bumping nothing itself.
@@ -354,8 +367,8 @@ type AuditEntry struct {
 // InsertAudit appends to the audit log.
 func (q *Q) InsertAudit(ctx context.Context, e *AuditEntry) error {
 	meta := "{}"
-	if len(e.Meta) > 0 {
-		b, err := json.Marshal(e.Meta)
+	if m := addRequestMeta(ctx, e.Meta); len(m) > 0 {
+		b, err := json.Marshal(m)
 		if err != nil {
 			return err
 		}

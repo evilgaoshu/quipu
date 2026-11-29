@@ -155,14 +155,18 @@ type Grant struct {
 // ValidateName checks a short display name (user, agent, project, team).
 func ValidateName(what, name string) (string, error) {
 	name = strings.TrimSpace(name)
+	field := "name"
+	if what == "user" {
+		field = "username"
+	}
 	if name == "" {
-		return "", Invalidf("%s name must not be empty", what)
+		return "", InvalidFieldf(field, "%s name must not be empty", what)
 	}
 	if utf8.RuneCountInString(name) > 100 {
-		return "", Invalidf("%s name must be at most 100 characters", what)
+		return "", InvalidFieldf(field, "%s name must be at most 100 characters", what)
 	}
 	if strings.ContainsAny(name, "\x00\r\n\t") {
-		return "", Invalidf("%s name must not contain control characters", what)
+		return "", InvalidFieldf(field, "%s name must not contain control characters", what)
 	}
 	return name, nil
 }

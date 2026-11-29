@@ -36,13 +36,13 @@ func ValidatePassword(pw string) error {
 	n := utf8.RuneCountInString(pw)
 	switch {
 	case !utf8.ValidString(pw):
-		return domain.Invalidf("password must be valid UTF-8")
+		return domain.InvalidFieldf("password", "password must be valid UTF-8")
 	case n < MinPasswordLen:
-		return domain.Invalidf("password must be at least %d characters", MinPasswordLen)
+		return domain.InvalidFieldf("password", "password must be at least %d characters", MinPasswordLen)
 	case n > MaxPasswordLen:
-		return domain.Invalidf("password must be at most %d characters", MaxPasswordLen)
+		return domain.InvalidFieldf("password", "password must be at most %d characters", MaxPasswordLen)
 	case strings.TrimSpace(pw) == "":
-		return domain.Invalidf("password must not be blank")
+		return domain.InvalidFieldf("password", "password must not be blank")
 	}
 	return nil
 }

@@ -195,7 +195,7 @@ func (s *AgentService) CreateKey(ctx context.Context, p *domain.Principal, agent
 	}
 	now := domain.Now()
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(now) {
-		return nil, "", domain.Invalidf("expires_at must be in the future")
+		return nil, "", domain.InvalidFieldf("expires_at", "expires_at must be in the future")
 	}
 	k := &domain.APIKey{
 		ID:        domain.NewID(),

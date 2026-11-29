@@ -105,6 +105,9 @@ func (s *SessionService) Login(ctx context.Context, username, password string, m
 	u, err := s.st.GetUserByUsername(ctx, username)
 	if errors.Is(err, domain.ErrNotFound) {
 		VerifyPassword(dummyHash(), password)
+		_ = s.st.InsertAudit(ctx, &store.AuditEntry{Actor: domain.Actor{Type: domain.ActorUser},
+			Action: "auth.login_failed", TargetType: "user",
+			Meta: map[string]any{"ip": meta.IP, "username": domain.TruncateRunes(username, 64), "reason": "unknown_user"}})
 		return nil, errBadLogin
 	}
 	if err != nil {
@@ -116,6 +119,8 @@ func (s *SessionService) Login(ctx context.Context, username, password string, m
 	}
 	if hash == "" {
 		VerifyPassword(dummyHash(), password)
+		_ = s.st.InsertAudit(ctx, &store.AuditEntry{Actor: domain.Actor{Type: domain.ActorUser, ID: u.ID},
+			Action: "auth.login_failed", TargetType: "user", TargetID: u.ID, Meta: map[string]any{"ip": meta.IP, "reason": "no_password"}})
 		return nil, errBadLogin
 	}
 	if !VerifyPassword(hash, password) || u.DisabledAt != nil {

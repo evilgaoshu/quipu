@@ -30,7 +30,14 @@ type Request struct {
 	// ProjectIDs restricts the search; empty means every readable project.
 	ProjectIDs []string            `json:"project_ids,omitempty"`
 	Kinds      []domain.MemoryKind `json:"kinds,omitempty"`
-	Limit      int                 `json:"limit,omitempty"` // default 10
+	// Modes and Trusts filter results (empty: any).
+	Modes  []domain.MemoryMode `json:"modes,omitempty"`
+	Trusts []domain.Trust      `json:"trusts,omitempty"`
+	// Statuses to search (default active). Only active memories are in the
+	// vector index, so other statuses are found by keywords only. Agents
+	// can never search deleted memories.
+	Statuses []domain.MemoryStatus `json:"statuses,omitempty"`
+	Limit    int                   `json:"limit,omitempty"` // default 10
 	// NoTouch skips updating use_count / last_used_at.
 	NoTouch bool `json:"-"`
 }
@@ -85,7 +92,33 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	}
 	for _, k := range req.Kinds {
 		if !k.Valid() {
-			return nil, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", k)
+			return nil, domain.InvalidFieldf("kinds", "kind %q: want fact|preference|decision|procedure|note", k)
+		}
+	}
+	for _, m := range req.Modes {
+		if !m.Valid() {
+			return nil, domain.InvalidFieldf("modes", "mode %q: want pinned|auto|manual", m)
+		}
+	}
+	for _, t := range req.Trusts {
+		if !t.Valid() {
+			return nil, domain.InvalidFieldf("trusts", "trust %q: want human|agent", t)
+		}
+	}
+	statuses := []domain.MemoryStatus{domain.StatusActive}
+	if len(req.Statuses) > 0 {
+		statuses = nil
+		for _, st := range req.Statuses {
+			if !st.Valid() {
+				return nil, domain.InvalidFieldf("statuses", "status %q: want active|pending|archived|deleted", st)
+			}
+			if st == domain.StatusDeleted && p.IsAgent() {
+				continue
+			}
+			statuses = append(statuses, st)
+		}
+		if len(statuses) == 0 {
+			return &Result{Mode: ModeKeyword, Items: []Item{}}, nil
 		}
 	}
 	projects, err := e.readableProjects(ctx, p, req.ProjectIDs)
@@ -111,7 +144,7 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ftsHits, ftsErr = e.st.KeywordSearch(ctx, query, store.KeywordFilter{ProjectIDs: projects, Limit: candidates})
+		ftsHits, ftsErr = e.st.KeywordSearch(ctx, query, store.KeywordFilter{ProjectIDs: projects, Statuses: statuses, Limit: candidates})
 	}()
 	if serving != nil {
 		wg.Add(1)
@@ -151,7 +184,7 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	// matching any term (bigram OR: recall 0.56 vs 0.12 for AND on the eval
 	// set without embeddings). Never used for fusion, where OR hurts.
 	if !vecRan && len(fused) < limit {
-		partial, err := e.keywordAny(ctx, query, projects, candidates, fused)
+		partial, err := e.keywordAny(ctx, query, projects, statuses, candidates, fused)
 		if err != nil {
 			return nil, err
 		}
@@ -167,14 +200,17 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	// Re-check against SQLite: status, project and permissions may have
 	// changed since the index was written.
 	mems, err := e.st.ListMemories(ctx, store.MemoryFilter{
-		IDs: ids, ProjectIDs: projects, Statuses: []domain.MemoryStatus{domain.StatusActive},
-		Kinds: req.Kinds, Limit: len(ids),
+		IDs: ids, ProjectIDs: projects, Statuses: statuses,
+		Kinds: req.Kinds, Modes: req.Modes, Limit: len(ids),
 	})
 	if err != nil {
 		return nil, err
 	}
 	byID := make(map[string]*domain.Memory, len(mems))
 	for _, m := range mems {
+		if len(req.Trusts) > 0 && !trustIn(m.Trust, req.Trusts) {
+			continue
+		}
 		byID[m.ID] = m
 	}
 	var used []string
@@ -231,7 +267,7 @@ func (e *Engine) readableProjects(ctx context.Context, p *domain.Principal, requ
 
 // keywordAny runs an FTS query matching any of the query's terms, ranked by
 // bm25, excluding hits already found.
-func (e *Engine) keywordAny(ctx context.Context, query string, projects []string, limit int, have []fusedHit) ([]fusedHit, error) {
+func (e *Engine) keywordAny(ctx context.Context, query string, projects []string, statuses []domain.MemoryStatus, limit int, have []fusedHit) ([]fusedHit, error) {
 	terms := textseg.Terms(query)
 	if len(terms) < 2 {
 		return nil, nil // a single term was already tried with AND
@@ -244,9 +280,13 @@ func (e *Engine) keywordAny(ctx context.Context, query string, projects []string
 	for _, p := range projects {
 		args = append(args, p)
 	}
+	for _, st := range statuses {
+		args = append(args, string(st))
+	}
 	args = append(args, limit)
 	rows, err := e.st.Query(ctx, `SELECT m.id FROM memories_fts JOIN memories m ON m.seq = memories_fts.rowid
-		WHERE memories_fts MATCH ? AND m.project_id IN (`+placeholders(len(projects))+`) AND m.status = 'active'
+		WHERE memories_fts MATCH ? AND m.project_id IN (`+placeholders(len(projects))+`)
+		  AND m.status IN (`+placeholders(len(statuses))+`)
 		ORDER BY bm25(memories_fts), m.updated_at DESC LIMIT ?`, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "fts5") {
@@ -275,6 +315,15 @@ func (e *Engine) keywordAny(ctx context.Context, query string, projects []string
 			signals: Signals{FTSRank: rank, FTSPartial: true}})
 	}
 	return out, rows.Err()
+}
+
+func trustIn(t domain.Trust, list []domain.Trust) bool {
+	for _, x := range list {
+		if x == t {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) queryVector(ctx context.Context, b *binding, query string) ([]float32, error) {

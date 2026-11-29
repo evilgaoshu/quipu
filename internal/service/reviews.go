@@ -42,9 +42,11 @@ type ReviewView struct {
 	Reason       string              `json:"reason"`
 	Status       domain.ReviewStatus `json:"status"`
 	DecidedBy    string              `json:"decided_by,omitempty"`
-	DecidedAt    *time.Time          `json:"decided_at,omitempty"`
-	DecisionNote string              `json:"decision_note,omitempty"`
-	CreatedAt    time.Time           `json:"created_at"`
+	// DecidedByName is the reviewer's username.
+	DecidedByName string     `json:"decided_by_name,omitempty"`
+	DecidedAt     *time.Time `json:"decided_at,omitempty"`
+	DecisionNote  string     `json:"decision_note,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 // ListReviewsInput filters List.
@@ -136,6 +138,41 @@ func (s *ReviewService) List(ctx context.Context, p *domain.Principal, in ListRe
 	return page, nil
 }
 
+// ReviewCount is the number of pending reviews the user can decide.
+type ReviewCount struct {
+	Pending   int            `json:"pending"`
+	ByProject map[string]int `json:"by_project"`
+}
+
+// Count returns the number of pending reviews in the projects the user can
+// manage (optionally one project).
+func (s *ReviewService) Count(ctx context.Context, p *domain.Principal, projectID string) (*ReviewCount, error) {
+	allowed, err := s.reviewableProjects(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	if projectID != "" {
+		if !allowed[projectID] {
+			return nil, domain.NotFoundf("project not found")
+		}
+		ids = []string{projectID}
+	} else {
+		for id := range allowed {
+			ids = append(ids, id)
+		}
+	}
+	by, err := s.st.CountPendingReviews(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := &ReviewCount{ByProject: by}
+	for _, n := range by {
+		out.Pending += n
+	}
+	return out, nil
+}
+
 // Get returns one review item.
 func (s *ReviewService) Get(ctx context.Context, p *domain.Principal, id string) (*ReviewView, error) {
 	allowed, err := s.reviewableProjects(ctx, p)
@@ -177,15 +214,30 @@ func (s *ReviewService) view(ctx context.Context, q *store.Q, r *domain.Review, 
 	if len(v.Proposed) == 0 {
 		v.Proposed = json.RawMessage("{}")
 	}
-	if r.Proposer.Type == domain.ActorAgent && r.Proposer.ID != "" {
-		name, ok := names[r.Proposer.ID]
-		if !ok {
-			if a, err := q.GetAgent(ctx, r.Proposer.ID); err == nil {
-				name = a.Name
-			}
-			names[r.Proposer.ID] = name
+	lookup := func(a domain.Actor) string {
+		if a.ID == "" || a.Type == domain.ActorSystem {
+			return ""
 		}
-		v.ProposerName = name
+		key := string(a.Type) + ":" + a.ID
+		name, ok := names[key]
+		if !ok {
+			switch a.Type {
+			case domain.ActorAgent:
+				if ag, err := q.GetAgent(ctx, a.ID); err == nil {
+					name = ag.Name
+				}
+			case domain.ActorUser:
+				if u, err := q.GetUser(ctx, a.ID); err == nil {
+					name = u.Username
+				}
+			}
+			names[key] = name
+		}
+		return name
+	}
+	v.ProposerName = lookup(r.Proposer)
+	if r.DecidedBy != "" {
+		v.DecidedByName = lookup(domain.Actor{Type: domain.ActorUser, ID: r.DecidedBy})
 	}
 	return v, nil
 }
@@ -271,6 +323,11 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 		case "delete":
 			now := domain.Now()
 			m.Status, m.DeletedAt, op = domain.StatusDeleted, &now, domain.OpDelete
+		case "unarchive":
+			if m.Status != domain.StatusArchived {
+				return "", domain.Conflictf("memory is not archived (status %s)", m.Status)
+			}
+			m.Status, op = domain.StatusActive, domain.OpRestore
 		case "restore":
 			v, err := q.GetVersion(ctx, m.ID, pr.Version)
 			if err != nil {
@@ -383,8 +440,17 @@ func (s *ReviewService) decide(ctx context.Context, p *domain.Principal, id stri
 				return err
 			}
 		}
-		if err := s.audit(ctx, q, p, "review."+string(status), "review", r.ID, r.ProjectID,
-			map[string]any{"memory_id": m.ID, "action": r.Op}); err != nil {
+		meta := map[string]any{"memory_id": m.ID, "action": r.Op, "proposer": r.Proposer}
+		if op != "" {
+			for k, v := range memoryDiff(&prev, m) {
+				meta[k] = v
+			}
+			meta["version"] = m.Version
+		}
+		if note != "" {
+			meta["note"] = auditReason(note)
+		}
+		if err := s.audit(ctx, q, p, "review."+string(status), "review", r.ID, r.ProjectID, meta); err != nil {
 			return err
 		}
 		r.Status, r.DecidedBy, r.DecidedAt, r.DecisionNote = status, decider, &now, note
