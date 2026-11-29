@@ -8,7 +8,7 @@ import (
 )
 
 func TestPlaceholderWhenNotBuilt(t *testing.T) {
-	h := Handler(fstest.MapFS{".gitkeep": {}})
+	h := Handler(fstest.MapFS{".keep": {}})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "built without the Web UI") {
@@ -49,5 +49,5 @@ func TestSPAFallback(t *testing.T) {
 }
 
 func TestEmbeddedFSLoads(t *testing.T) {
-	_ = FS() // must not panic, even with only .gitkeep
+	_ = FS() // must not panic, even with only .keep
 }

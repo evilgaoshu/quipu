@@ -2,7 +2,7 @@
 //
 // The React app in web/ is built with `make web`, which copies its output to
 // internal/webui/dist before `go build` embeds it. Without a build, dist only
-// holds .gitkeep and a placeholder page is served.
+// holds .keep and a placeholder page is served.
 //
 // Unknown paths without a file extension fall back to index.html so client
 // side routing works.

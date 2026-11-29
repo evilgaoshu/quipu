@@ -39,7 +39,7 @@ fmt:
 web:
 	@if [ -f web/package.json ]; then \
 		cd web && npm ci && npm run build && cd .. && \
-		find internal/webui/dist -mindepth 1 ! -name .gitkeep -delete && \
+		find internal/webui/dist -mindepth 1 ! -name .keep -delete && \
 		cp -R web/dist/. internal/webui/dist/; \
 	else \
 		echo "web/ not present yet; the binary serves a placeholder page"; \
