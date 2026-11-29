@@ -32,6 +32,7 @@ import type {
   ProviderSettings,
   ProviderSettingsUpdate,
   ProviderTestResult,
+  RebuildResponse,
   RejectReviewRequest,
   Review,
   ReviewDecision,
@@ -213,8 +214,9 @@ export const index = {
   status(): Promise<IndexStatus> {
     return request('GET', '/v1/index/status')
   },
-  rebuild(): Promise<unknown> {
-    return request('POST', '/v1/index/rebuild')
+  /** 202 {job_id, queued}. force recomputes every vector instead of only missing/stale ones. */
+  rebuild(force = false): Promise<RebuildResponse> {
+    return request('POST', '/v1/index/rebuild', force ? { body: { force: true } } : {})
   },
 }
 

@@ -334,13 +334,15 @@ export function createHandlers(ctx: Ctx) {
       if (!m) return notFound('memory')
       const { version, reason } = await body<{ version: number; reason?: string }>(request)
       const history = db.versions.filter((x) => x.memory_id === m.id).sort((a, b) => b.version - a.version)
-      const v = version === 0 ? history.find((x) => x.snapshot.status !== 'deleted' && x.snapshot.status !== 'archived') : history.find((x) => x.version === version)
+      // Same semantics as the server: the snapshot's status is restored too
+      // (deleted becomes active); version 0 = latest non-deleted version.
+      const v = version === 0 ? history.find((x) => x.snapshot.status !== 'deleted') : history.find((x) => x.version === version)
       if (!v) return notFound('version')
       m.content = v.snapshot.content
       m.kind = v.snapshot.kind
       m.mode = v.snapshot.mode
       m.scope = v.snapshot.scope
-      m.status = 'active'
+      m.status = v.snapshot.status === 'deleted' ? 'active' : v.snapshot.status
       delete m.deleted_at
       bump(m)
       pushVersion(m, 'restore', reason ?? (version ? `restore v${version}` : ''))
@@ -516,7 +518,11 @@ export function createHandlers(ctx: Ctx) {
           signals: hybrid ? { fts_rank: i + 1, vector_rank: vr, vector_score: Number((0.9 - i * 0.04).toFixed(2)) } : { fts_rank: i + 1 },
         }
       })
-      return HttpResponse.json({ mode: hybrid ? 'hybrid' : 'keyword', items })
+      if (!hybrid) {
+        // Keyword mode: AND results first, then partial matches flagged fts_partial.
+        for (const h of items) if (scored.find((x) => x.m.id === h.memory.id)!.hits < terms.length) h.signals.fts_partial = true
+      }
+      return HttpResponse.json({ mode: hybrid ? 'hybrid' : 'keyword', items, ...(db.searchNotice ? { notice: db.searchNotice } : {}) })
     })),
     http.get('/v1/index/status', route(() => {
       const ix = db.index
@@ -526,30 +532,45 @@ export function createHandlers(ctx: Ctx) {
         if (ix.indexed >= ix.total) {
           ix.rebuilding = false
           ix.failed = 0
+          // The finished space takes over; older ones retire.
+          const spaces = ix.spaces ?? []
+          const target = spaces.find((s) => s.model.provider === ix.provider && s.model.model === ix.model && s.model.dim === ix.dim)
+          for (const s of spaces) s.status = s === target ? 'active' : 'retired'
+          if (target) {
+            target.vectors = ix.total
+            ix.serving = `${ix.provider}/${ix.model}@${ix.dim}`
+          }
         }
       }
       return HttpResponse.json(ix)
     })),
-    http.post('/v1/index/rebuild', route(() => {
+    http.post('/v1/index/rebuild', route(async ({ request }) => {
       if (db.providers.embedding.provider === 'none') return err(409, 'conflict', 'no embedding provider configured')
+      const { force } = await body<{ force?: boolean }>(request)
       refreshIndex(db)
-      db.index = { ...db.index, rebuilding: true, indexed: 0, pending: db.index.total, failed: 0 }
-      return HttpResponse.json({ ok: true }, { status: 202 })
+      db.index = { ...db.index, rebuilding: true, indexed: force ? 0 : db.index.indexed, pending: db.index.total - (force ? 0 : db.index.indexed), failed: 0 }
+      return HttpResponse.json({ job_id: ++db.seq, queued: true }, { status: 202 })
     })),
     http.get('/v1/settings/providers', route(() => HttpResponse.json(db.providers))),
     http.put('/v1/settings/providers', route(async ({ request }) => {
       const b = await body<ProviderSettingsUpdate>(request)
+      // Validate everything first: a 400 changes nothing.
       for (const kind of ['llm', 'embedding'] as const) {
         const s = b[kind]
-        if (!s || !['openai', 'gemini', 'none'].includes(s.provider)) return invalid(`${kind}.provider: want openai|gemini|none`)
+        if (!s) continue
+        if (!['openai', 'gemini', 'none'].includes(s.provider)) return invalid(`${kind}.provider: want openai|gemini|none`)
         if (s.provider !== 'none' && !s.model?.trim()) return invalid(`${kind}.model must not be empty`)
+        if (s.dim !== undefined && !(s.dim > 0)) return invalid('dim must be > 0')
       }
-      if (b.embedding.provider !== 'none' && !(b.embedding.dim > 0)) return invalid('embedding.dim must be > 0')
-      const keySet = (kind: 'llm' | 'embedding') =>
-        b[kind].provider === 'none' ? false : b[kind].api_key !== undefined ? b[kind].api_key !== '' : db.providers[kind].api_key_set
-      db.providers = {
-        llm: { provider: b.llm.provider, base_url: b.llm.base_url ?? '', model: b.llm.model ?? '', api_key_set: keySet('llm') },
-        embedding: { provider: b.embedding.provider, base_url: b.embedding.base_url ?? '', model: b.embedding.model ?? '', dim: b.embedding.dim ?? 0, api_key_set: keySet('embedding') },
+      for (const kind of ['llm', 'embedding'] as const) {
+        const s = b[kind]
+        if (!s) continue
+        const prev = db.providers[kind]
+        // api_key: omitted keeps, "" clears (falls back to config, here: none), else replaces.
+        const keySet = s.provider === 'none' ? false : s.api_key === undefined ? prev.api_key_set : s.api_key !== ''
+        const next = { provider: s.provider, base_url: s.base_url ?? '', model: s.model ?? '', api_key_set: keySet, source: s.provider === 'none' ? 'none' : 'database' } as const
+        if (kind === 'llm') db.providers.llm = { ...next, ...(s.max_tokens ? { max_tokens: s.max_tokens } : {}) }
+        else db.providers.embedding = { ...next, dim: s.dim ?? 768 }
       }
       refreshIndex(db)
       return HttpResponse.json(db.providers)

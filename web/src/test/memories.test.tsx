@@ -51,7 +51,7 @@ describe('memory list', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search memories' }), 'remote build')
     await user.click(screen.getByRole('button', { name: 'Search' }))
     expect(await screen.findByText('Hybrid (keyword + vector)')).toBeInTheDocument()
-    expect(screen.getByText(/results for “remote build”/, { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByText(/Results for “remote build”/, { selector: 'p' })).toBeInTheDocument()
     expect(screen.getAllByText(/^Keyword #1$/)).toHaveLength(1)
     expect(screen.getAllByText(/^Vector #\d+/).length).toBeGreaterThan(0)
     expect(currentLocation).toBe('/memories?q=remote+build')
@@ -66,6 +66,20 @@ describe('memory list', () => {
     expect(await screen.findByText('Keyword only')).toBeInTheDocument()
     expect(screen.getByText(/No embedding provider is configured/)).toBeInTheDocument()
     expect(screen.queryByText(/^Vector #/)).toBeNull()
+  })
+
+  it('shows a keyword fallback notice and partial matches', async () => {
+    testDB.providers.embedding.provider = 'none'
+    testDB.searchNotice = 'embedding timed out'
+    renderApp('/memories?q=remote+build')
+    expect(await screen.findByText('Note: embedding timed out', { exact: false })).toBeInTheDocument()
+    expect(screen.getAllByText('Partial match').length).toBeGreaterThan(0)
+  })
+
+  it('lists every status with status=all', async () => {
+    renderApp('/memories?status=all')
+    expect(await screen.findByRole('link', { name: /0\.0\.0\.0:8080/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /make web/ })).toBeInTheDocument()
   })
 
   it('shows an empty search result', async () => {

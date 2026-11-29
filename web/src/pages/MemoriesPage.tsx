@@ -88,6 +88,7 @@ function Signals({ hit }: { hit: SearchHit }) {
     <div className="signals" aria-label={t('search.mode')}>
       <span className="signal">{t('search.score', { score: hit.score.toFixed(3) })}</span>
       {s.fts_rank != null ? <span className="signal">{t('search.fts', { rank: s.fts_rank })}</span> : null}
+      {s.fts_partial ? <span className="signal">{t('search.partial')}</span> : null}
       {s.vector_rank != null ? (
         <span className="signal">{t('search.vector', { rank: s.vector_rank, score: (s.vector_score ?? 0).toFixed(2) })}</span>
       ) : null}
@@ -165,13 +166,17 @@ function MemoryTable({
   )
 }
 
-function SearchModeNote({ mode }: { mode: SearchMode }) {
+function SearchModeNote({ mode, notice }: { mode: SearchMode; notice?: string | undefined }) {
   const { t } = useI18n()
   return (
     <div className="search-mode" role="status">
       <span className="muted">{t('search.mode')}:</span>{' '}
       <span className={`badge ${mode === 'hybrid' ? 'badge-indigo' : 'badge-muted'}`}>{t(`search.mode.${mode}`)}</span>
-      {mode === 'keyword' ? <span className="muted small"> {t('search.keywordHint')}</span> : null}
+      {notice ? (
+        <span className="warn small"> {t('search.notice', { notice })}</span>
+      ) : mode === 'keyword' ? (
+        <span className="muted small"> {t('search.keywordHint')}</span>
+      ) : null}
     </div>
   )
 }
@@ -255,7 +260,7 @@ export function MemoriesPage() {
       )
       body = (
         <>
-          <SearchModeNote mode={searchQ.data.mode} />
+          <SearchModeNote mode={searchQ.data.mode} notice={searchQ.data.notice} />
           {filters.mode || filters.trust || filters.status ? <p className="muted small">{t('search.localFilter')}</p> : null}
           {hits.length === 0 ? (
             <Empty title={t('search.noResults', { q })} />

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type FormEvent } from 'react'
+import { isApiError } from '../api/client'
 import { index as indexApi, settings as api } from '../api/endpoints'
 import { qk, useIndexStatus, useProviders } from '../api/queries'
 import {
@@ -9,8 +10,8 @@ import {
   type ProviderKind,
   type ProviderName,
   type ProviderSettings,
-  type ProviderSettingsUpdate,
   type ProviderTestResult,
+  type ProviderUpdate,
 } from '../api/types'
 import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
@@ -23,22 +24,29 @@ interface ProviderForm {
   provider: ProviderName
   base_url: string
   model: string
-  dim: number
+  /** dim (embedding) or max_tokens (llm); NaN = empty = server default. */
+  num: number
   api_key: string
 }
 
-function formFrom(s: LLMProviderSettings | EmbeddingProviderSettings): ProviderForm {
-  return { provider: s.provider, base_url: s.base_url ?? '', model: s.model ?? '', dim: 'dim' in s ? s.dim : 0, api_key: '' }
+function formFrom(kind: ProviderKind, s: LLMProviderSettings | EmbeddingProviderSettings): ProviderForm {
+  const n = kind === 'embedding' ? (s as EmbeddingProviderSettings).dim : (s as LLMProviderSettings).max_tokens
+  return { provider: s.provider || 'none', base_url: s.base_url ?? '', model: s.model ?? '', num: n && n > 0 ? n : NaN, api_key: '' }
 }
 
-function toUpdate(current: ProviderSettings, kind: ProviderKind, f: ProviderForm): ProviderSettingsUpdate {
-  // PUT takes the whole structure; the other section is sent unchanged and
-  // without api_key, which means "keep".
-  const llm = { provider: current.llm.provider, base_url: current.llm.base_url, model: current.llm.model }
-  const embedding = { provider: current.embedding.provider, base_url: current.embedding.base_url, model: current.embedding.model, dim: current.embedding.dim }
-  const key = f.api_key.trim() ? { api_key: f.api_key.trim() } : {}
-  if (kind === 'llm') return { llm: { provider: f.provider, base_url: f.base_url.trim(), model: f.model.trim(), ...key }, embedding }
-  return { llm, embedding: { provider: f.provider, base_url: f.base_url.trim(), model: f.model.trim(), dim: f.dim, ...key } }
+function sameNum(a: number, b: number) {
+  return (Number.isNaN(a) && Number.isNaN(b)) || a === b
+}
+
+/** PUT sends only the edited kind; api_key is omitted unless typed (omitted = keep). */
+function toUpdate(kind: ProviderKind, f: ProviderForm): ProviderUpdate {
+  const u: ProviderUpdate = { provider: f.provider, base_url: f.base_url.trim(), model: f.model.trim() }
+  if (!Number.isNaN(f.num) && f.num > 0) {
+    if (kind === 'embedding') u.dim = f.num
+    else u.max_tokens = f.num
+  }
+  if (f.api_key.trim()) u.api_key = f.api_key.trim()
+  return u
 }
 
 function ProviderCard({ kind, current }: { kind: ProviderKind; current: ProviderSettings }) {
@@ -46,29 +54,31 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
   const qc = useQueryClient()
   const toast = useToast()
   const section = current[kind]
-  const [form, setForm] = useState<ProviderForm>(() => formFrom(section))
-  useEffect(() => setForm(formFrom(section)), [section])
+  const [form, setForm] = useState<ProviderForm>(() => formFrom(kind, section))
+  useEffect(() => setForm(formFrom(kind, section)), [kind, section])
   const [test, setTest] = useState<ProviderTestResult | { error: string } | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
   const providerId = useId()
   const label = kind === 'llm' ? t('providers.llm') : t('providers.embedding')
 
-  const saved = formFrom(section)
+  const saved = formFrom(kind, section)
   const dirty =
     form.provider !== saved.provider ||
     form.base_url !== saved.base_url ||
     form.model !== saved.model ||
-    (kind === 'embedding' && form.dim !== saved.dim) ||
+    !sameNum(form.num, saved.num) ||
     form.api_key.trim() !== ''
-  const reindex = kind === 'embedding' && (form.provider !== saved.provider || form.model !== saved.model || form.dim !== saved.dim)
+  const reindex = kind === 'embedding' && (form.provider !== saved.provider || form.model !== saved.model || !sameNum(form.num, saved.num))
 
+  const onSaved = (s: ProviderSettings, msg: string) => {
+    qc.setQueryData(qk.providers, s)
+    void qc.invalidateQueries({ queryKey: qk.indexStatus })
+    setTest(null)
+    toast(msg)
+  }
   const save = useMutation({
-    mutationFn: () => api.putProviders(toUpdate(current, kind, form)),
-    onSuccess: (s) => {
-      qc.setQueryData(qk.providers, s)
-      void qc.invalidateQueries({ queryKey: qk.indexStatus })
-      setTest(null)
-      toast(t('provider.saved', { kind: label }))
-    },
+    mutationFn: () => api.putProviders({ [kind]: toUpdate(kind, form) }),
+    onSuccess: (s) => onSaved(s, t('provider.saved', { kind: label })),
   })
   const runTest = useMutation({
     mutationFn: () => api.testProvider(kind),
@@ -83,9 +93,20 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
   }
 
   const none = form.provider === 'none'
+  const numLabel = kind === 'embedding' ? t('provider.dim') : t('provider.maxTokens')
+  const numHelp = kind === 'embedding' ? t('provider.dimHelp') : t('provider.maxTokensHelp')
   return (
-    <Section title={label} description={kind === 'llm' ? t('providers.llmHelp') : t('providers.embeddingHelp')}>
-      <form onSubmit={submit}>
+    <Section
+      title={label}
+      description={kind === 'llm' ? t('providers.llmHelp') : t('providers.embeddingHelp')}
+      actions={<Badge tone={section.source === 'database' ? 'indigo' : section.source === 'config' ? 'brown' : 'muted'}>{t(`provider.source.${section.source || 'none'}`)}</Badge>}
+    >
+      {section.error ? (
+        <p className="alert alert-error small" role="alert">
+          {t('provider.error', { error: section.error })}
+        </p>
+      ) : null}
+      <form onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor={providerId}>{t('provider.provider')}</label>
           <select id={providerId} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderName })}>
@@ -113,24 +134,23 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
                 />
               )}
             </Field>
-            <div className={kind === 'embedding' ? 'row-2' : undefined}>
+            <div className="row-2">
               <Field label={t('provider.model')}>
                 {({ id }) => <input id={id} className="mono" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} spellCheck={false} />}
               </Field>
-              {kind === 'embedding' ? (
-                <Field label={t('provider.dim')}>
-                  {({ id }) => (
-                    <input
-                      id={id}
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={Number.isNaN(form.dim) ? '' : form.dim}
-                      onChange={(e) => setForm({ ...form, dim: e.target.valueAsNumber })}
-                    />
-                  )}
-                </Field>
-              ) : null}
+              <Field label={numLabel} help={numHelp} optional>
+                {({ id, describedBy }) => (
+                  <input
+                    id={id}
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={Number.isNaN(form.num) ? '' : form.num}
+                    onChange={(e) => setForm({ ...form, num: e.target.valueAsNumber })}
+                    aria-describedby={describedBy}
+                  />
+                )}
+              </Field>
             </div>
             <Field
               label={
@@ -142,16 +162,23 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
               help={t('provider.keyHelp')}
             >
               {({ id, describedBy }) => (
-                <input
-                  id={id}
-                  type="password"
-                  autoComplete="off"
-                  value={form.api_key}
-                  onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-                  placeholder={section.api_key_set ? t('provider.keyPlaceholderSet') : t('provider.keyPlaceholder')}
-                  aria-describedby={describedBy}
-                  spellCheck={false}
-                />
+                <div className="input-row">
+                  <input
+                    id={id}
+                    type="password"
+                    autoComplete="off"
+                    value={form.api_key}
+                    onChange={(e) => setForm({ ...form, api_key: e.target.value })}
+                    placeholder={section.api_key_set ? t('provider.keyPlaceholderSet') : t('provider.keyPlaceholder')}
+                    aria-describedby={describedBy}
+                    spellCheck={false}
+                  />
+                  {section.api_key_set && section.source === 'database' ? (
+                    <button type="button" className="btn btn-ghost" onClick={() => setConfirmClear(true)}>
+                      {t('provider.clearKey')}
+                    </button>
+                  ) : null}
+                </div>
               )}
             </Field>
           </>
@@ -190,6 +217,18 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
           </button>
         </div>
       </form>
+      <ConfirmDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title={t('provider.clearKeyTitle', { kind: label })}
+        body={t('provider.clearKeyBody')}
+        confirmLabel={t('provider.clearKey')}
+        danger
+        onConfirm={async () => {
+          // An empty api_key clears the stored key; other fields stay as saved.
+          onSaved(await api.putProviders({ [kind]: { ...toUpdate(kind, saved), api_key: '' } }), t('provider.keyCleared'))
+        }}
+      />
     </Section>
   )
 }
@@ -200,12 +239,22 @@ function IndexCard() {
   const toast = useToast()
   const status = useIndexStatus()
   const [confirm, setConfirm] = useState(false)
+  const [force, setForce] = useState(false)
+  const configured = Boolean(status.data?.provider && status.data.provider !== 'none')
 
   return (
     <Section
       title={t('index.title')}
       actions={
-        <button type="button" className="btn" onClick={() => setConfirm(true)} disabled={!status.data || status.data.rebuilding || status.data.provider === 'none' || !status.data.provider}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setForce(false)
+            setConfirm(true)
+          }}
+          disabled={!status.data || status.data.rebuilding || !configured}
+        >
           {t('index.rebuild')}
         </button>
       }
@@ -213,23 +262,31 @@ function IndexCard() {
       {status.isPending ? (
         <Loading />
       ) : status.isError ? (
-        <ErrorState error={status.error} onRetry={() => void status.refetch()} />
+        isApiError(status.error) && status.error.isForbidden ? (
+          <p className="muted">{t('index.forbidden')}</p>
+        ) : (
+          <ErrorState error={status.error} onRetry={() => void status.refetch()} />
+        )
       ) : (
         (() => {
           const s = status.data
           const pct = s.total ? Math.round((s.indexed / s.total) * 100) : 100
           return (
             <>
-              <p className="small">
-                <span className="muted">{t('index.embedding')}: </span>
-                {s.provider && s.provider !== 'none' ? (
-                  <span className="mono">
-                    {s.provider} · {s.model} · {s.dim}d
-                  </span>
-                ) : (
-                  <span className="muted">{t('index.none')}</span>
-                )}
-              </p>
+              <dl className="meta">
+                <dt>{t('index.embedding')}</dt>
+                <dd>
+                  {configured ? (
+                    <span className="mono">
+                      {s.provider} · {s.model} · {s.dim}d
+                    </span>
+                  ) : (
+                    <span className="muted">{t('index.none')}</span>
+                  )}
+                </dd>
+                <dt>{t('index.serving')}</dt>
+                <dd className={s.serving ? 'mono' : 'muted'}>{s.serving || t('index.servingNone')}</dd>
+              </dl>
               <dl className="stats">
                 <div>
                   <dt>{t('index.total')}</dt>
@@ -262,6 +319,22 @@ function IndexCard() {
               <p className="small muted" aria-live="polite">
                 {s.rebuilding ? t('index.rebuilding') : t('index.progress', { indexed: formatNumber(s.indexed), total: formatNumber(s.total) })}
               </p>
+              {s.spaces && s.spaces.length > 0 ? (
+                <>
+                  <h3>{t('index.spaces')}</h3>
+                  <ul className="bindings">
+                    {s.spaces.map((sp) => (
+                      <li key={sp.id}>
+                        <Badge tone={sp.status === 'active' ? 'green' : sp.status === 'building' ? 'ochre' : 'muted'}>{t(`index.space.${sp.status}`)}</Badge>
+                        <span className="mono">
+                          {sp.model.provider}/{sp.model.model}@{sp.model.dim}
+                        </span>
+                        <span className="muted small">{t('index.vectors', { n: formatNumber(sp.vectors) })}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
             </>
           )
         })()
@@ -273,11 +346,16 @@ function IndexCard() {
         body={t('index.rebuildBody')}
         confirmLabel={t('index.rebuild')}
         onConfirm={async () => {
-          await indexApi.rebuild()
+          await indexApi.rebuild(force)
           await qc.invalidateQueries({ queryKey: qk.indexStatus })
           toast(t('index.rebuildStarted'))
         }}
-      />
+      >
+        <label className="check">
+          <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+          {t('index.force')}
+        </label>
+      </ConfirmDialog>
     </Section>
   )
 }
@@ -297,7 +375,11 @@ export function SettingsPage() {
         {providers.isPending ? (
           <Loading />
         ) : providers.isError ? (
-          <ErrorState error={providers.error} onRetry={() => void providers.refetch()} />
+          isApiError(providers.error) && providers.error.isForbidden ? (
+            <p className="alert alert-info">{t('settings.forbidden')}</p>
+          ) : (
+            <ErrorState error={providers.error} onRetry={() => void providers.refetch()} />
+          )
         ) : (
           <div className="grid-2">
             <ProviderCard kind="llm" current={providers.data} />

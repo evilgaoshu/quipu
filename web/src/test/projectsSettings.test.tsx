@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { testDB } from './server'
+import { http, HttpResponse } from 'msw'
+import { server, testDB } from './server'
 import { renderApp } from './utils'
 
 describe('projects', () => {
@@ -121,6 +122,49 @@ describe('settings', () => {
     expect(await within(llm).findByText(/Connected in \d+ ms/)).toBeInTheDocument()
   })
 
+  it('sends only the edited kind and can clear a saved key', async () => {
+    const bodies: unknown[] = []
+    server.events.on('request:start', async ({ request }) => {
+      if (request.method === 'PUT' && request.url.endsWith('/v1/settings/providers')) bodies.push(await request.clone().json())
+    })
+    const { user } = renderApp('/settings')
+    const llm = await screen.findByRole('region', { name: 'LLM' })
+    expect(within(llm).getByText('Saved here')).toBeInTheDocument()
+    const max = within(llm).getByLabelText(/Max output tokens/)
+    expect(max).toHaveValue(4096)
+    await user.clear(max)
+    await user.type(max, '8192')
+    await user.click(within(llm).getByRole('button', { name: 'Save LLM' }))
+    expect(await screen.findByText('LLM settings saved')).toBeInTheDocument()
+    expect(bodies[0]).toEqual({ llm: { provider: 'openai', base_url: 'https://gateway.example.com/v1', model: 'gemini-4-hydrogen', max_tokens: 8192 } })
+
+    await user.click(within(llm).getByRole('button', { name: 'Clear saved key' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Clear the saved LLM key?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Clear saved key' }))
+    expect(await screen.findByText('Key cleared')).toBeInTheDocument()
+    expect(bodies[1]).toMatchObject({ llm: { api_key: '' } })
+    expect(testDB.providers.llm.api_key_set).toBe(false)
+    // Keys from the config file cannot be cleared here.
+    const emb = screen.getByRole('region', { name: 'Embedding' })
+    expect(within(emb).getByText('From config file')).toBeInTheDocument()
+    expect(within(emb).queryByRole('button', { name: 'Clear saved key' })).toBeNull()
+    server.events.removeAllListeners()
+  })
+
+  it('shows provider errors and the admin-only message', async () => {
+    testDB.providers.llm.error = 'unknown model'
+    const first = renderApp('/settings')
+    expect(await screen.findByText('This provider cannot be used: unknown model')).toBeInTheDocument()
+    first.unmount()
+    server.use(
+      http.get('/v1/settings/providers', () => HttpResponse.json({ error: { code: 'forbidden', message: 'admin only' } }, { status: 403 })),
+      http.get('/v1/index/status', () => HttpResponse.json({ error: { code: 'forbidden', message: 'admin only' } }, { status: 403 })),
+    )
+    renderApp('/settings')
+    expect(await screen.findByText('Only administrators can change model providers.')).toBeInTheDocument()
+    expect(await screen.findByText('Only administrators can see and manage the index.')).toBeInTheDocument()
+  })
+
   it('reports a failed connection test', async () => {
     testDB.providers.embedding.api_key_set = false
     const { user } = renderApp('/settings')
@@ -132,10 +176,10 @@ describe('settings', () => {
   it('warns that changing the embedding model needs a reindex', async () => {
     const { user } = renderApp('/settings')
     const emb = await screen.findByRole('region', { name: 'Embedding' })
-    const dim = within(emb).getByLabelText('Dimensions')
+    const dim = within(emb).getByLabelText(/Dimensions/)
     await user.clear(dim)
     await user.type(dim, '1536')
-    expect(within(emb).getByText(/requires rebuilding the index/)).toBeInTheDocument()
+    expect(within(emb).getByText(/builds a new index in the background/)).toBeInTheDocument()
   })
 
   it('shows index status and starts a rebuild', async () => {
@@ -143,9 +187,18 @@ describe('settings', () => {
     const ix = await screen.findByRole('region', { name: 'Search index' })
     await within(ix).findByText('Total')
     expect(within(ix).getByRole('progressbar')).toHaveAttribute('aria-valuenow', String(testDB.index.indexed))
+    expect(within(ix).getByText('gemini/gemini-embedding-2@768', { selector: 'dd' })).toBeInTheDocument()
+    expect(within(ix).getByText('Active')).toBeInTheDocument()
+    let sent: unknown
+    server.events.on('request:start', async ({ request }) => {
+      if (request.url.endsWith('/v1/index/rebuild')) sent = await request.clone().json()
+    })
     await user.click(within(ix).getByRole('button', { name: 'Rebuild index' }))
     const dialog = await screen.findByRole('dialog', { name: 'Rebuild the search index?' })
+    await user.click(within(dialog).getByRole('checkbox', { name: /Recompute every vector/ }))
     await user.click(within(dialog).getByRole('button', { name: 'Rebuild index' }))
     expect(await screen.findByText('Rebuild started')).toBeInTheDocument()
+    expect(sent).toEqual({ force: true })
+    server.events.removeAllListeners()
   })
 })

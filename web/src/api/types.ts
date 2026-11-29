@@ -367,6 +367,8 @@ export interface SearchSignals {
   fts_rank?: number
   vector_rank?: number
   vector_score?: number
+  /** Keyword mode filled in results that match only some of the words. */
+  fts_partial?: boolean
 }
 export interface SearchHit {
   memory: Memory
@@ -376,9 +378,19 @@ export interface SearchHit {
 export interface SearchResponse {
   mode: SearchMode
   items: SearchHit[]
+  /** Why the search fell back to keyword mode (e.g. embedding timed out). */
+  notice?: string
+}
+
+export interface EmbeddingSpace {
+  id: number | string
+  model: { provider: string; model: string; dim: number }
+  status: 'building' | 'active' | 'retired'
+  vectors: number
 }
 
 export interface IndexStatus {
+  /** Target embedding model; empty when none is configured. */
   provider: string
   model: string
   dim: number
@@ -387,6 +399,14 @@ export interface IndexStatus {
   pending: number
   failed: number
   rebuilding: boolean
+  /** Model answering vector queries, e.g. "gemini/gemini-embedding-2@768"; empty = keyword only. */
+  serving?: string
+  spaces?: EmbeddingSpace[]
+}
+
+export interface RebuildResponse {
+  job_id: number
+  queued: boolean
 }
 
 // ---- provider settings ----------------------------------------------------
@@ -394,24 +414,42 @@ export interface IndexStatus {
 export const PROVIDERS = ['openai', 'gemini', 'none'] as const
 export type ProviderName = (typeof PROVIDERS)[number]
 
-export interface LLMProviderSettings {
+export type SettingsSource = 'config' | 'database' | 'none'
+
+interface ProviderView {
   provider: ProviderName
   base_url: string
   model: string
   api_key_set: boolean
+  /** Where the effective settings come from. */
+  source: SettingsSource
+  /** Why the configured provider cannot be used. */
+  error?: string
 }
-export interface EmbeddingProviderSettings extends LLMProviderSettings {
-  dim: number
+export interface LLMProviderSettings extends ProviderView {
+  max_tokens?: number
+}
+export interface EmbeddingProviderSettings extends ProviderView {
+  dim?: number
 }
 export interface ProviderSettings {
   llm: LLMProviderSettings
   embedding: EmbeddingProviderSettings
 }
 
-type Writable<T> = Omit<T, 'api_key_set'> & { api_key?: string }
+export interface ProviderUpdate {
+  provider: ProviderName
+  base_url: string
+  model: string
+  dim?: number
+  max_tokens?: number
+  /** Omitted: keep the stored key. "": clear it (fall back to config). Otherwise: replace. */
+  api_key?: string
+}
+/** PUT body: omitted kinds are unchanged. */
 export interface ProviderSettingsUpdate {
-  llm: Writable<LLMProviderSettings>
-  embedding: Writable<EmbeddingProviderSettings>
+  llm?: ProviderUpdate
+  embedding?: ProviderUpdate
 }
 
 export type ProviderKind = 'llm' | 'embedding'

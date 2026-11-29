@@ -31,6 +31,8 @@ export interface MockDB {
   session: { loggedIn: boolean; csrf: string }
   password: string
   failedLogins: number
+  /** Set to make /v1/search report a keyword fallback notice. */
+  searchNotice?: string
   user: User
   projects: ProjectWithPerms[]
   settings: Record<string, ProjectSettings>
@@ -181,10 +183,14 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     keys: [],
     grants: {},
     providers: {
-      llm: { provider: 'openai', base_url: 'https://gateway.example.com/v1', model: 'gemini-4-hydrogen', api_key_set: true },
-      embedding: { provider: 'gemini', base_url: 'https://gateway.example.com', model: 'gemini-embedding-2', dim: 768, api_key_set: true },
+      llm: { provider: 'openai', base_url: 'https://gateway.example.com/v1', model: 'gemini-4-hydrogen', max_tokens: 4096, api_key_set: true, source: 'database' },
+      embedding: { provider: 'gemini', base_url: 'https://gateway.example.com', model: 'gemini-embedding-2', dim: 768, api_key_set: true, source: 'config' },
     },
-    index: { provider: 'gemini', model: 'gemini-embedding-2', dim: 768, total: 0, indexed: 0, pending: 0, failed: 0, rebuilding: false },
+    index: {
+      provider: 'gemini', model: 'gemini-embedding-2', dim: 768, total: 0, indexed: 0, pending: 0, failed: 0, rebuilding: false,
+      serving: 'gemini/gemini-embedding-2@768',
+      spaces: [{ id: 1, model: { provider: 'gemini', model: 'gemini-embedding-2', dim: 768 }, status: 'active', vectors: 0 }],
+    },
   }
 
   const userId = nextId(db)
@@ -319,13 +325,26 @@ export function refreshIndex(db: MockDB): void {
   if (!db.index.rebuilding) {
     db.index.indexed = Math.min(total, Math.max(db.index.indexed, total - db.index.pending - db.index.failed))
   }
-  if (db.providers.embedding.provider === 'none') {
-    db.index = { ...db.index, provider: 'none', model: '', dim: 0, indexed: 0, pending: 0, failed: 0 }
-  } else {
-    db.index.provider = db.providers.embedding.provider
-    db.index.model = db.providers.embedding.model
-    db.index.dim = db.providers.embedding.dim
+  const e = db.providers.embedding
+  if (e.provider === 'none') {
+    db.index = { ...db.index, provider: '', model: '', dim: 0, indexed: 0, pending: 0, failed: 0, serving: '' }
+    return
   }
+  db.index.provider = e.provider
+  db.index.model = e.model
+  db.index.dim = e.dim ?? 768
+  const spaces = db.index.spaces ?? []
+  const target = spaces.find((s) => s.model.provider === e.provider && s.model.model === e.model && s.model.dim === db.index.dim)
+  if (!target) {
+    // A new model builds a new space; the old one keeps serving.
+    spaces.push({ id: spaces.length + 1, model: { provider: e.provider, model: e.model, dim: db.index.dim }, status: 'building', vectors: 0 })
+    db.index.rebuilding = true
+    db.index.indexed = 0
+    db.index.pending = total
+  } else if (target.status === 'active') {
+    target.vectors = db.index.indexed
+  }
+  db.index.spaces = spaces
 }
 
 export function hash(content: string): string {

@@ -171,7 +171,16 @@ function MemoryDetail({ memory }: { memory: Memory }) {
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
   const unarchive = useMutation({
-    mutationFn: () => memories.restore(memory.id, 0),
+    // restore copies the snapshot's status. version 0 picks the latest
+    // non-deleted version, which undoes a soft delete; to unarchive we need
+    // the newest version whose snapshot was active.
+    mutationFn: async () => {
+      if (memory.status === 'deleted') return memories.restore(memory.id, 0)
+      const vs = await qc.fetchQuery({ queryKey: qk.versions(memory.id), queryFn: () => memories.versions(memory.id), staleTime: 0 })
+      const target = vs.find((v) => v.snapshot.status === 'active')
+      if (!target) throw new Error(t('memory.noActiveVersion'))
+      return memories.restore(memory.id, target.version)
+    },
     onSuccess: (m) => apply(m, memory.status === 'deleted' ? t('memory.undeleted') : t('memory.unarchived')),
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
