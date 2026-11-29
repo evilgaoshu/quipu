@@ -1,6 +1,6 @@
 # Quipu REST API（v1 契约）
 
-> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
+> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿；团队、用户、审计、导入导出、提升和 issue #33 的补齐项为 v0.2 实现。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
 > 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Binding、Agent、APIKey 等）。curl 示例见 [`api-examples.md`](api-examples.md)。
 
 ## 通用
@@ -10,7 +10,7 @@
   - `Authorization: Bearer qp_…`（Agent API Key）。
   - Web 会话 Cookie `quipu_session`（HttpOnly、SameSite=Lax、Path=/；HTTPS 请求、`X-Forwarded-Proto: https`、`server.public_url` 为 https 或配置 `auth.cookie_secure = true` 时带 Secure）。用 Cookie 认证的**非 GET/HEAD/OPTIONS 请求**必须带 `X-CSRF-Token` 头，值来自 login 或 `/v1/auth/me` 的 `csrf_token`（与会话绑定，每个会话一个）。缺失或不匹配返回 403 `csrf_failed`。
   - Cookie 只在 `/v1/*` 上有效，`/mcp` 只接受 API Key。
-- 错误：`{"error":{"code":"...","message":"..."}}`，`code` 取值与 HTTP 状态：
+- 错误：`{"error":{"code":"...","message":"...","field?":"..."}}`。`field` 是校验错误对应的请求字段（JSON 名，如 `content`、`kind`、`name`、`username`、`password`、`role`、`project_id`、`extraction`；未知字段和类型错误也会带上），前端用它高亮输入框；无法归到单个字段时省略。`code` 取值与 HTTP 状态：
 
   | code | 状态 | 说明 |
   |---|---|---|
@@ -50,9 +50,9 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}` |
-| POST | `/v1/projects` | 仅用户。`{"name","kind?":"personal","team_id?","description?","bindings?":[Binding 请求]}` → 201 ProjectAccess。同一属主下未归档项目名唯一（不区分大小写），重名 409。`kind=team` 需要 `team_id` 且是该团队 owner/admin（团队功能留给 v0.2） |
+| POST | `/v1/projects` | 仅用户。`{"name","kind?":"personal","team_id?","description?","bindings?":[Binding 请求]}` → 201 ProjectAccess。同一属主下未归档项目名唯一（不区分大小写），重名 409。`kind=team` 需要 `team_id` 且调用者是该团队 owner/admin（否则 403；看不到的团队 404） |
 | GET | `/v1/projects/{id}` | ProjectAccess |
-| PATCH | `/v1/projects/{id}` | 需管理权。`{"name?","description?"}` → ProjectAccess |
+| PATCH | `/v1/projects/{id}` | 需管理权。`{"name?","description?"}` → ProjectAccess。**归档的 project 也可以 PATCH**（名称、描述属于元数据） |
 | POST | `/v1/projects/{id}/archive`、`/unarchive` | 需管理权，→ ProjectAccess。归档后有效权限只剩 `read` |
 | GET | `/v1/projects/{id}/settings` | 可见即可读（hooks 用 agent key 读取）→ Settings |
 | PUT | `/v1/projects/{id}/settings` | 需管理权。Settings 的任意子集，**整体替换**：省略的字段恢复为该 kind 的默认值 → Settings |
@@ -62,6 +62,7 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 
 - **ProjectAccess**：`{"project":Project,"perms":["read",...],"can_manage":true}`。`perms` 是当前主体的有效权限；`can_manage` 表示可改设置、绑定、归档（personal 的属主、team 的 owner/admin；agent 永远为 false）。
 - **管理权**只属于用户；agent 调用返回 403，看不到的 project 返回 404。
+- **归档的 project**：记忆只读（写入、修改、归档、删除记忆均 403），但元数据仍可管理：`PATCH`、`PUT settings`、绑定增删、`unarchive`。Web 上应只把记忆相关的操作置灰。
 - **Settings**（解析后的有效值）：
 
   | 字段 | 类型 | personal 默认 | team 默认 | 说明 |
@@ -70,29 +71,45 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
   | `prompt_budget_tokens` | int | 800 | 800 | 每次提问注入的 token 上限（1–100000） |
   | `auto_inject_limit` | int | 8 | 8 | 每次注入最多几条 `mode=auto` 记忆（1–100） |
   | `extraction` | `on\|review\|off` | `on` | `review` | 自动提炼：直接入库 / 进审核队列 / 关闭 |
-  | `agent_write_review` | bool | false | false | agent 显式写入（`memory_add`、POST memories）是否先进审核 |
+  | `agent_write_review` | bool | false | **true** | agent 显式写入（`memory_add`、POST memories）是否先进审核 |
   | `inject_trust` | `any\|human` | `any` | `human` | 自动注入给他人的最低信任级别（agent 自己写的记忆注入给自己的属主不受限） |
 
-  存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
+  存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。注入是否可用某条记忆由 `domain.Policy.Injectable(m, ownWrite)` 判定：`status=active`、`mode≠manual`，且 `trust` 达到 `InjectMinTrust` 或者是本人 agent 写的（`ownWrite`）；`inject` 权限和 scope 另行检查。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
 - **Binding**：`{"id","project_id","type":"git_remote|path","pattern","created_at"}`。请求体 `{"type","pattern"}`：`git_remote` 的 pattern 接受任意 remote 写法并规范化为 `host/org/repo`（`repo` 是 `git_remote` 的别名，`value` 是 `pattern` 的别名）；`path` 是绝对路径前缀（匹配该目录及子目录），可含 glob（`path.Match` 语法，匹配目录或其任一上级）。没有绑定的 project 是全局的。草案中的 `default` 类型取消：MCP `memory_add` 的默认 project 规则见下文。
 
 ## Memory
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/v1/memories` | 跨 project 列表：`?project_id=a,b`（省略为主体可读的全部 project；有不可读的返回 404），其余过滤和分页与下一行相同 |
 | GET | `/v1/projects/{id}/memories` | 需 read。过滤：`kind`、`mode`、`trust`、`status`（默认 `active`；`all` 为全部；agent 永远看不到 `deleted`）、`q`（关键词，走 FTS5，词之间 AND，结果仍按更新时间排序；相关性检索用 `/v1/search`）；多值用逗号或重复参数（`?kind=fact,note`）。按 `updated_at` 倒序，keyset 分页 → `{"items":[Memory],"next_cursor?"}` |
 | POST | `/v1/projects/{id}/memories` | 需 write。`{"content","kind","mode?":"auto","scope?":{"repos","paths","tags"},"source?":{"harness","repo","branch","cwd","excerpt"},"expires_at?","reason?"}` → 201 Memory；需要审核时 202。用户写入 `trust=human`，agent 写入 `trust=agent` 且 `source.agent_id` 为调用者 |
 | GET | `/v1/memories/{id}` | 需 read。Memory |
 | PATCH | `/v1/memories/{id}` | 需 update。`{"content?","kind?","mode?","scope?","reason?","expected_version?"}` → 200 Memory（版本 +1）；agent 改 `trust=human` 的记忆返回 202。用户修改会把 `trust` 置为 `human` |
 | POST | `/v1/memories/{id}/archive` | 需 update。`{"reason?"}`（可无请求体）→ 200 Memory / 202；已归档 409 |
+| POST | `/v1/memories/{id}/unarchive` | 需 update。`{"reason?"}` → 200 Memory（`status=active`，记一个 `restore` 版本）/ 202（agent 改 human 记忆，审核动作 `unarchive`）；不是 archived 时 409 |
 | POST | `/v1/memories/{id}/delete` | 需 delete。软删除 `{"reason?"}` → 200 Memory / 202；可用 restore `{"version":0}` 撤销 |
-| DELETE | `/v1/memories/{id}` | **仅用户**（agent 即使有 delete 权限也是 403）且需 delete。硬删除：同时删除版本和审核项，审计日志只留不含正文的记录。可选 `?reason=`。204 |
-| GET | `/v1/memories/{id}/versions` | 需 read。`{"items":[MemoryVersion...]}`，新的在前 |
+| DELETE | `/v1/memories/{id}` | **仅用户**（agent 即使有 delete 权限也是 403）且需 delete。硬删除：同时删除版本和审核项，审计日志只留不含正文的记录。可选请求体 `{"reason?"}`（与 archive、delete 一致；`?reason=` 仍兼容）。204 |
+| GET | `/v1/memories/{id}/versions` | 需 read。`{"items":[MemoryVersion + "actor_name"]}`，新的在前；`actor_name` 是执行者的用户名或 agent 名（已删除的为空） |
 | POST | `/v1/memories/{id}/restore` | 需 update（撤销软删除还需 delete）。`{"version":N,"reason?"}`，`0` 表示恢复到最近一个未删除的版本（撤销软删除）。恢复本身产生新版本 → 200 Memory / 202 |
+| POST | `/v1/memories/{id}/promote` | **仅用户**（agent 403；MCP 不提供）。`{"project_id","archive_source?":false,"reason?"}` → 201 `{"memory":新记忆,"source":原记忆}`。见下文"提升" |
 | POST | `/v1/memories/{id}/confirm` | 仅用户，需 update。`{"reason?"}`（可无请求体）→ Memory：`trust` 变为 `human` 并记一个 `confirm` 版本；已是 human 时不变。`status=pending` 的记忆返回 409（请走审核） |
 
+- reason 一律放在请求体 `{"reason"}`（archive、delete、unarchive、confirm、硬删除）；为兼容也接受 `?reason=`，请求体优先。
+- Memory 新增只读字段：`promoted_from?: {"memory_id","project_id","at","actor"}`（这条记忆是从别处提升来的），`promoted_to?: [同形状]`（这条记忆被提升出的副本）。
 - 版本操作 `op`：`create`、`update`、`archive`、`restore`、`delete`、`approve`（审核通过的新增）、`confirm`、`reject`（审核驳回的新增）。
 - 内容上限 4000 字符；`kind`：`fact|preference|decision|procedure|note`；`mode`：`pinned|auto|manual`。
+
+### 提升（个人记忆 → 团队记忆）
+
+`POST /v1/memories/{id}/promote` 把记忆**复制**到团队 project（设计文档 3.4 节）：
+
+- 调用者需要原记忆所在 project 的 read（`archive_source=true` 时还要 update），以及目标团队 project 的 write；目标必须是 `kind=team` 且不是原 project（否则 400，`field=project_id`）。
+- 原记忆必须是 `active`（否则 409）；目标 project 已有相同正文（content hash）的 active/pending 记忆时 409。
+- 新记忆：正文、kind、mode、scope、来源、到期时间与原记忆相同；`trust=human`、`status=active`、`created_by` 为调用者；版本 1（`op=create`，reason 记录来源）；`promoted_from` 指向原记忆。不走 `agent_write_review`（这是人的写入）。
+- 原记忆保留，`promoted_to` 列出副本；`archive_source=true` 时同一事务内归档原记忆。
+- 审计：目标和原 project 各一条 `memory.promote`。
+- agent 不能提升，只能用 `memory_add`（或 POST memories）往团队 project 写，按团队默认策略进入审核队列。
 
 ## 审核
 
@@ -101,14 +118,15 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}` |
+| GET | `/v1/reviews/count` | `?project_id=`（可选）→ `{"pending":N,"by_project":{"<project_id>":n}}`，只统计调用者能审核的 project。导航栏角标用它，不要拉列表计数 |
 | GET | `/v1/reviews/{id}` | ReviewView |
 | POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。已处理的审核 409 |
 | POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该待审核记忆被软删除（`op=reject`，属主可恢复）；其他动作记忆不变 |
 
-- **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_at?","decision_note?","created_at"}`。
+- **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|unarchive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_by_name?","decided_at?","decision_note?","created_at"}`。
   - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`。
   - `current` 是记忆现在的状态；`stale=true` 表示提议之后记忆又被改过（批准时提议的字段覆盖在当前状态上）。
-  - `Actor` 是 `{"type":"user|agent|system","id"}`；`proposer_name` 是 agent 名称。
+  - `Actor` 是 `{"type":"user|agent|system","id"}`；`proposer_name` 是 agent 名称或用户名；`decided_by_name` 是审核人的用户名。
 - 202 响应里的 `review` 是 `internal/domain.Review`（字段 `op`、`proposer`），详情用 `GET /v1/reviews/{id}` 取 ReviewView。
 
 ## Agent
@@ -153,12 +171,13 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/search` | Agent 和用户均可，需要 project 的 read 权限。`{"query","project_ids?":[],"kinds?":[],"limit?":10}`（limit 1–50，query ≤ 2000 字符）→ `{"mode":"hybrid|keyword","items":[{"memory":Memory,"score":0.0,"signals":{"fts_rank":1,"vector_rank":3,"vector_score":0.81}}],"notice?":"..."}` |
-| GET | `/v1/index/status` | 仅用户。`{"provider","model","dim","total","indexed","pending","failed","rebuilding":false,"serving":"gemini/gemini-embedding-2@768","spaces":[{"id","model":{"provider","model","dim"},"status":"building|active|retired","vectors"}]}` |
+| POST | `/v1/search` | Agent 和用户均可，需要 project 的 read 权限。`{"query","project_ids?":[],"kinds?":[],"modes?":[],"trusts?":[],"statuses?":[],"limit?":10}`（limit 1–50，query ≤ 2000 字符）→ `{"mode":"hybrid|keyword","items":[{"memory":Memory,"score":0.0,"signals":{"fts_rank":1,"vector_rank":3,"vector_score":0.81}}],"notice?":"..."}` |
+| GET | `/v1/index/status` | 仅用户。`{"provider","model","dim","total","indexed","pending","failed","rebuilding":false,"serving":"gemini/gemini-embedding-2@768","spaces":[{"id","model":{"provider","model","dim"},"status":"building|active|retired","vectors"}],"can_rebuild":true}`；`can_rebuild` 表示调用者能否 rebuild（管理员） |
 | POST | `/v1/index/rebuild` | 仅管理员用户；body 可省略，`{"force":true}` 表示全部重新计算（默认只补缺失和过期的向量）→ 202 `{"job_id":12,"queued":true}` |
 
 - `project_ids` 为空表示主体可读的全部 project；指定了不可读的 project 返回 404。
-- 只返回 `status=active` 的记忆；结果在返回前回到 SQLite 复核状态和权限，被过滤掉的记忆不占 `limit`。
+- `modes`、`trusts`、`statuses` 在 `limit` 之前过滤（不再需要前端二次过滤）。`statuses` 默认 `["active"]`；向量索引只含 active 记忆，所以其他状态只能由关键词命中；agent 传 `deleted` 会被忽略。不传这三个参数时行为与之前完全相同。
+- 默认只返回 `status=active` 的记忆；结果在返回前回到 SQLite 复核状态和权限，被过滤掉的记忆不占 `limit`。
 - `mode=hybrid`：向量检索 + FTS5（AND 语义），RRF 融合（`[search]` 配置 `rrf_k`=60、`vector_weight`=1.0、`fts_weight`=0.5）；FTS 无结果时等于纯向量排序。`mode=keyword`：没有配置 embedding，或者查询 embedding 失败/超时（此时带 `notice`）。关键词模式下 AND 结果不足时补充部分词命中的结果，signals 带 `"fts_partial":true`。
 - signals：`fts_rank`、`vector_rank` 从 1 开始，没有命中该路时省略；`vector_score` 是余弦相似度。
 - 每次检索会更新返回记忆的 `use_count` 和 `last_used_at`。
@@ -171,11 +190,11 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/v1/settings/providers` | `{"llm":{"provider":"openai|gemini|none","base_url","model","max_tokens","api_key_set":true,"source":"config|database|none","error?":"..."},"embedding":{"provider","base_url","model","dim","api_key_set","source","error?"}}`，**从不返回 api_key 明文** |
-| PUT | `/v1/settings/providers` | `{"llm?":{...},"embedding?":{...}}`，每项字段同 GET（只读字段 `api_key_set`、`source`、`error` 可回传，会被忽略），可带 `api_key`：省略表示不修改，空串表示清除（回落到配置文件/环境变量的 key）。`provider:"none"` 关闭该功能。校验失败返回 400，不做任何修改。成功返回同 GET |
+| PUT | `/v1/settings/providers` | `{"llm?":{...},"embedding?":{...}}`，每项字段同 GET（只读字段 `api_key_set`、`source`、`error` 可回传，会被忽略），可带 `api_key`：省略表示不修改，空串表示清除（回落到配置文件/环境变量的 key）。`provider:"none"` 关闭该功能。校验失败返回 400，不做任何修改。成功返回同 GET，另外 embedding 的 provider/base_url/model/dim 变化并触发后台重建时带 `"reindex_job_id":12`（用 `GET /v1/index/status` 观察进度） |
 | POST | `/v1/settings/providers/test` | `{"kind":"llm|embedding"}` → `{"ok":true,"latency_ms":123,"detail":"..."}`（用当前生效的设置调用一次） |
 
 - 优先级：数据库中的设置（本接口写入）覆盖 `config.toml` 和 `QUIPU_*` 环境变量；数据库里没有 key 时使用配置中的 key。配置/环境变量里的 key 不会写入数据库。
-- 数据库中的 API Key 用 AES-256-GCM 加密，主密钥来自 `QUIPU_SECRET_KEY`（32 字节，base64 或 hex），否则为数据目录下的 `secret.key`（首次保存 key 时生成，权限 0600）。每次修改写一条审计日志（`settings.provider.update`，不含 key）。
+- 数据库中的 API Key 用 AES-256-GCM 加密，主密钥来自 `QUIPU_SECRET_KEY`（32 字节，base64 或 hex），否则为数据目录下的 `secret.key`（首次保存 key 时生成，权限 0600）。每次修改写一条审计日志（`settings.provider.update`，不含 key，只记 `api_key_changed`）。
 - 修改 embedding 模型（provider、model 或 dim 任一变化）后，新模型的向量写到新的空间，后台重建完成后原子切换；重建期间旧模型继续服务检索。旧向量保留到 `quipu reindex --prune`。
 
 ## Hooks 与会话（M4）
@@ -232,7 +251,94 @@ SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在�
 
 所有写入路径（REST、MCP、提炼、审核时的 `edited_content`）落库前过 `internal/secrets`：命中的值替换为 `[REDACTED:<type>]`，照常保存，不拒绝。Memory 多一个派生字段 `redactions`（如 `["aws_access_key"]`，从正文和 `source.excerpt` 里的标记算出）；REST 写接口另带响应头 `X-Quipu-Redacted: aws_access_key,…`，MCP 写工具的输出带 `redacted` 并在 `message` 里提示。
 
+## 团队与邀请（v0.2）
+
+除公开的邀请预览和注册外均**仅限用户**（agent 403）。看不到的团队一律 404。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/teams` | 调用者所在的团队（含已归档）：`{"items":[TeamView]}`；实例管理员加 `?all=true` 看全部团队 |
+| POST | `/v1/teams` | `{"name","description?"}` → 201 TeamView，调用者成为 owner。任何用户都可建团队；团队名全局唯一（不区分大小写），重名 409 |
+| GET | `/v1/teams/{id}` | 成员或实例管理员 → TeamView |
+| PATCH | `/v1/teams/{id}` | owner/admin。`{"name?","description?"}` → TeamView |
+| POST | `/v1/teams/{id}/archive`、`/unarchive` | 仅 owner。归档期间**所有人**（含成员）对该团队的 project 都没有权限 |
+| DELETE | `/v1/teams/{id}` | 仅 owner，且团队没有任何 project（含已归档）；否则 409，请改用归档。204 |
+| GET | `/v1/teams/{id}/members` | 任何成员。`{"items":[Member]}`，按角色再按用户名排序 |
+| POST | `/v1/teams/{id}/members` | owner/admin。`{"user":"<id 或用户名>","role?":"member"}` → 201 Member。已是成员 409（改用 PATCH）；禁用的用户 400 |
+| PATCH | `/v1/teams/{id}/members/{user_id}` | owner/admin。`{"role"}` → Member |
+| DELETE | `/v1/teams/{id}/members/{user_id}` | owner/admin；成员可以移除自己（退出）。204 |
+| GET | `/v1/teams/{id}/invites` | owner/admin。`{"items":[Invite]}`，新的在前；**不含邀请码** |
+| POST | `/v1/teams/{id}/invites` | owner/admin。`{"role?":"member","expires_in_hours?":168,"note?"}`（可无请求体；有效期 1 分钟到 720 小时）→ 201 `{...Invite,"code":"qi_…","url":"<public_url>/invite/<code>"}`。邀请码**只返回这一次**，只存 SHA-256 |
+| DELETE | `/v1/teams/{id}/invites/{invite_id}` | owner/admin。吊销未使用的邀请，204 |
+| GET | `/v1/invites/{code}` | **公开**。有效邀请的预览 `{"team_id","team_name","role","expires_at","invited_by?"}`；无效、过期、已用、已吊销一律 404 |
+| POST | `/v1/invites/accept` | 已登录用户。`{"code"}` → TeamView（以邀请的角色加入）；已是成员 409；邀请无效 404 |
+| POST | `/v1/invites/signup` | **公开**。`{"code","username","password","display_name?","email?"}` → 201 `{"user":User,"team":TeamView}`：创建普通用户（含默认个人 project）并加入团队，同一事务；之后照常 `POST /v1/auth/login`。用户名被占用 400（`field=username`） |
+
+- **TeamView**：`Team` 字段（`id,name,description,created_at,updated_at,archived_at?`）加 `role?`（调用者的角色；实例管理员不是成员时省略）、`member_count`、`can_manage`。
+- **Member**：`{"team_id","user_id","username","display_name","role","disabled?","created_at","updated_at"}`。
+- **Invite**：`{"id","team_id","prefix","role","note?","created_by?","created_at","expires_at","accepted_by?","accepted_at?","revoked_at?","state":"pending|accepted|revoked|expired"}`。邀请是一次性的：第一个接受的人用掉它。
+- 角色规则：
+  - 角色上限见设计文档 3.2 节（viewer：read、inject；member：再加 write、update；admin/owner：全部，另可管理成员、邀请、团队 project 及其设置和审核）。
+  - 只有 owner 能授予、修改或移除 owner 角色（含邀请 owner）；admin 管理 admin/member/viewer。
+  - **最后一个 owner 不能被降级、移除或自行退出**（409）。
+  - 实例管理员可以管理任何团队（用于恢复，例如 owner 离职），但和其他人一样，只有作为成员才能访问团队记忆。
+  - 成员被移出后其名下 agent 对该团队 project 的权限立即失效（有效权限 = grant ∩ 角色上限），并且这些 grant 会被删除，重新加入时不会悄悄恢复。
+- 团队 project 用 `POST /v1/projects {"kind":"team","team_id"}` 创建；成员给自己的 agent 授权用 `PUT /v1/agents/{id}/grants`，有效权限不会超过该成员的角色上限。
+
+## 用户（v0.2）
+
+仅限用户。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/users` | `?ids=a,b`（解析用户名用）。实例管理员：全部用户、全部字段；普通用户：自己和同团队的成员，且不含 `email`、`has_password`（他人）。`{"items":[User]}` |
+| POST | `/v1/users` | 仅管理员。`{"username","display_name?","email?","is_admin?":false,"password?"}` → 201 User，同时创建默认个人 project |
+| GET | `/v1/users/{id}` | 可见范围同列表 |
+| PATCH | `/v1/users/{id}` | `{"display_name?","email?","is_admin?","disabled?"}` → User。本人只能改自己的 `display_name`、`email`；其余需管理员。管理员不能禁用或降级自己；最后一个启用的管理员不能被禁用或降级（409）。`disabled=true` 立即注销该用户全部 Web 会话，其 agent 的 key 全部失效 |
+| POST | `/v1/users/{id}/password` | 仅管理员。`{"password"}` → 204，并注销该用户全部会话。修改自己的密码用 `/v1/auth/password` |
+
+CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [--email]`、`quipu user list [--json]`、`quipu user disable|enable <username>`、`quipu team create|list|members|add|role|remove|invite|project ...`（`--user` 指定以谁的身份操作，默认第一个管理员）。
+
+## 审计日志（v0.2）
+
+`GET /v1/audit`，仅限用户（agent 403）。
+
+- 过滤：`actor_type=user|agent|system`、`actor_id`、`project_id`、`action`（可多值；以 `.` 或 `*` 结尾表示前缀，如 `action=memory.`）、`target_type`、`target_id`、`since`、`until`（RFC 3339 或 `YYYY-MM-DD`；`since` 含、`until` 不含）、`limit`（默认 50，最大 200）、`cursor`。
+- 响应 `{"items":[AuditEntry],"next_cursor?"}`，新的在前。**AuditEntry**：`{"id","actor":{"type","id"},"actor_name?","action","target_type","target_id","project_id?","meta":{...},"created_at"}`。
+- 可见范围：
+  - 实例管理员：全部（含全局条目：用户管理、provider 设置、登录失败）。
+  - 普通用户：自己个人 project 的条目；自己是 owner/admin 的团队 project 的条目；自己管理的团队的条目（`target_type=team`）；以及不属于任何 project、由自己或自己名下 agent 执行的条目（如登录、agent/key/grant 变更）。指定不可见的 `project_id` 返回 404。
+- `meta` 记录前后差异摘要，**从不记录秘钥和记忆全文**：记忆只记 `content_hash`、`content_len`，字段变化记为 `[旧, 新]`（`kind`、`mode`、`status`、`trust`；scope/到期时间只记是否变化），project 设置记 `settings` 差异，reason 截断到 200 字符。Web 请求还会记 `ip`（TCP 对端）、`user_agent`、`request_id`，以及仅供参考的 `forwarded_for`。
+- 动作名（`action`）：
+
+  | 类别 | 动作 |
+  |---|---|
+  | 记忆 | `memory.create`、`memory.update`、`memory.archive`、`memory.unarchive`、`memory.restore`、`memory.delete`（软删除）、`memory.purge`（硬删除）、`memory.confirm`、`memory.promote` |
+  | 审核 | `review.create`（agent 的修改进入审核）、`review.approved`、`review.rejected` |
+  | Project | `project.create`、`project.update`、`project.archive`、`project.unarchive`、`project.settings`、`project.bind`、`project.unbind` |
+  | Agent | `agent.create`、`agent.update`、`agent.enable`、`agent.disable`、`agent.delete`、`api_key.create`、`api_key.revoke`、`grant.put`、`grant.delete`、`grant.replace` |
+  | 团队 | `team.create`、`team.update`、`team.archive`、`team.unarchive`、`team.delete`、`team.member.add`、`team.member.role`、`team.member.remove`、`team.member.leave`、`team.invite.create`、`team.invite.revoke`、`team.invite.accept` |
+  | 用户与认证 | `user.create`、`user.update`、`user.disable`、`user.enable`、`user.password`、`user.signup`、`auth.login`、`auth.login_failed`、`auth.logout` |
+  | 设置 | `settings.provider.update` |
+  | 导入导出 | `import`、`export`（每个 project 一条，带格式和数量） |
+
+## 导入导出（v0.2）
+
+仅限用户（agent 403），导入需要目标 project 的 write，导出需要 read。格式说明（含 Mem0 字段映射）见设计文档第 13 节。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/v1/import` | 两种请求形式：`multipart/form-data`（文件放在 `file` 字段，其余为表单字段），或请求体直接是文件、选项放查询参数。选项：`format=quipu-jsonl|mem0|markdown`（省略则按内容和文件名检测）、`project_id`（目标 project；省略时按文件中的 project 或 `project_by`）、`dry_run=true`、`project_by=app|agent|user`（mem0）、`filename`（非 multipart 时用于检测和 Markdown 标题）。文件上限 64 MiB → 200 ImportReport |
+| GET | `/v1/export` | `?project_id=a,b`（省略为全部可读 project）`&format=quipu-jsonl|markdown&status=...`（`all` 或逗号分隔；quipu-jsonl 默认全部状态，markdown 默认 `active`）。quipu-jsonl → `application/x-ndjson` 附件；markdown 单个 project → `text/markdown`，多个 → `application/zip`（每个 project 一个 .md） |
+
+- **ImportReport**：`{"format","dry_run","total","created","updated","unchanged","duplicates","skipped","errors","projects_created":[{"ref","id","name","kind"}],"items":[{"line","status":"created|updated|unchanged|duplicate|skipped|error","memory_id?","project_id?","external_id?","reason?"}],"items_truncated?"}`。`items` 最多 5000 条。
+- 整个导入在一个事务里完成；`dry_run` 计算完整报告后回滚，因此预览与实际结果一致。
+- 去重：目标 project 中已有相同 content hash（忽略大小写和空白）的非删除记忆，或文件中前面已出现过 → `duplicate`；quipu-jsonl 中 id 已在目标 project → `duplicate`。
+- 秘钥扫描：疑似含秘钥的记录 `skipped`（reason 写明类型）。扫描器由 hooks 工作流的 `internal/secrets` 提供，接入前为空实现（`importexport.Scanner`）。
+- 导出不含 agent、key、grant 和 provider 秘钥；每次导出写审计（`export`）。
+
+CLI：`quipu import <file|-> [--format] [--project] [--project-by] [--dry-run] [--json] [-v]`、`quipu export [--project ...] [--format quipu-jsonl|markdown] [--status ...] [--out 文件或目录]`，直接读写本机数据库，以 `--user`（默认管理员）的身份执行。
+
 ## 后续版本（占位，届时补充）
 
-- 团队、成员、邀请、审计（`/v1/teams/*`、`/v1/audit`）：团队 agent。
-- 用户管理（`/v1/users`）、导入导出（`/v1/import`、`/v1/export`）、统计（`/v1/stats/*`）。
+- 统计（`/v1/stats/*`）：v0.3。

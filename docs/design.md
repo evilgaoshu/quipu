@@ -1,6 +1,6 @@
 # Quipu 设计文档
 
-> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）
+> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）；2026-11-29 补充 v0.2 团队功能的实现（第 2、3、6、10、13 节，待决问题 2 关闭）
 >
 > Quipu（奇普）是印加人的结绳记事：主绳挂分支绳，绳结记录信息，由记录官保管、供社群查阅。
 > 本项目借这个结构：**Project 是主绳，标签是分支绳，每条记忆是一个绳结，Agent 是持证的记录官。**
@@ -57,7 +57,7 @@ Instance（一次部署）
 | 概念 | 说明 |
 |---|---|
 | **User** | 人。通过 Web 登录。 |
-| **Team** | 一组 User。成员角色：`owner` / `admin` / `member` / `viewer`。 |
+| **Team** | 一组 User。成员角色：`owner` / `admin` / `member` / `viewer`。任何用户都可以建团队并成为 owner；成员通过实例管理员直接添加或一次性邀请码加入（见 3.2）。 |
 | **Project** | 记忆容器。`kind = personal`（仅属主可见）或 `team`（团队成员按角色可见）。可绑定到仓库或路径。 |
 | **Agent** | 某个 User 名下的一个客户端身份，比如"我笔记本上的 Claude Code""CI 里的 Codex"。一个 Agent 可以有多把 API Key。 |
 | **Grant** | Agent 对某个 Project 的权限集合。 |
@@ -95,7 +95,13 @@ Instance（一次部署）
   | `member` | read, inject, write, update |
   | `admin` / `owner` | 全部，另可管理成员和项目设置 |
 
-- User 被移出 Team 时，其名下所有 Agent 对该 Team 的 Project 立即失去权限，不需要额外清理 Grant。
+- User 被移出 Team 时，其名下所有 Agent 对该 Team 的 Project 立即失去权限（取交集，不依赖清理）；同时删除这些 Grant，避免重新加入时旧授权悄悄恢复。
+- 成员可以给自己的 Agent 授权到团队 Project；Grant 可以写得比角色宽，但有效权限永远是交集，降级角色立即生效。
+- 团队管理（v0.2 实现）：
+  - owner/admin 管理成员、邀请、团队 Project 及其设置和审核；**只有 owner 能授予、修改或移除 owner 角色**；**最后一个 owner 不能被降级、移除或自行退出**。
+  - 成员可以随时退出。团队归档后所有人（含成员）对其 Project 都没有权限；有 Project 的团队不能删除，只能归档。
+  - 邀请是一次性邀请码 `qi_…`（只存 SHA-256，明文只显示一次），带角色和有效期（默认 7 天，最长 30 天）；被邀请者用它注册新账号，或以已有账号接受。只有 owner 能邀请 owner。
+  - 实例管理员（`users.is_admin`）管理用户（创建、禁用、重置密码），也可以管理任何团队用于恢复，但和其他人一样只有作为成员才能读写团队记忆。禁用用户立即注销其 Web 会话并让其全部 Agent Key 失效；最后一个启用的管理员不能被禁用或降级。
 - 权限检查在 SQLite 侧完成。向量索引的过滤只作为性能优化，**检索结果在返回前一律回到 SQLite 复核状态和权限**，避免索引不一致导致越权泄露。
 - 有效权限的计算是 `internal/authz` 中的纯函数（`authz.Effective`），所有入口（REST、MCP、CLI、后台任务）都经过 `internal/service`，权限检查只在这一处实现。
 - 归档的 Project 只读（有效权限再与 `read` 取交集）；被禁用的 User 或 Agent 没有任何权限。
@@ -113,7 +119,7 @@ Project 级策略：
 | 设置 | Personal 默认 | Team 默认 | 含义 |
 |---|---|---|---|
 | `auto_capture_review` | `off` | `on` | 自动提炼的记忆是否先进入待审核队列 |
-| `agent_write_review` | `off` | `off` | Agent 显式写入（`memory_add`）是否需要审核 |
+| `agent_write_review` | `off` | `on` | Agent 显式写入（`memory_add`）是否需要审核 |
 | `inject_min_trust` | `agent` | `human` | 低于此信任级别的记忆不会被**自动注入**给他人，但仍可按需搜索 |
 
 补充规则：
@@ -121,6 +127,19 @@ Project 级策略：
 - 自己名下 Agent 写入的记忆，自动注入给自己时不受 `inject_min_trust` 限制。
 - REST 和 Web 设置里这几项叫 `extraction`（`on` / `review` / `off`，对应 `auto_capture_review` 和是否提炼）、`agent_write_review`、`inject_trust`（`any` / `human`），见 api.md。
 - Agent 修改 `trust = human` 的记忆时，修改一律进入待审核队列。**Agent 不能静默覆盖人工确认过的记忆。**
+- 注入候选的判定集中在 `domain.Policy.Injectable(m, ownWrite)`：`status = active`、`mode ≠ manual`，并且 `trust ≥ inject_min_trust` 或是本人 Agent 写入的；`inject` 权限与 scope 另行检查。
+- 团队 Project 的默认组合（`agent_write_review = on`、`auto_capture_review = on`、`inject_min_trust = human`）保证：Agent 写入的团队记忆在被人确认之前不会被注入任何人的会话；即使管理员关闭了审核，`trust = agent` 的记忆也只会注入给写入者自己。这组"记忆投毒"场景有专门的测试（`internal/service/teams_test.go`）。
+- REST 中这三项分别对应 `extraction`（`on|review|off`）、`agent_write_review`、`inject_trust`（`any|human`），见 api.md。
+
+### 3.4 个人记忆提升为团队记忆（待决问题 2，已决定）
+
+**提升 = 复制。**
+
+- `POST /v1/memories/{id}/promote {"project_id","archive_source?"}` 在团队 Project 中新建一条记忆：正文、kind、mode、scope、来源与原记忆相同，`trust = human`，版本历史从 1 开始，`promoted_from` 记录原记忆 id 和 Project（`memory_promotions` 表）。
+- 原个人记忆保留，`promoted_to` 列出它的副本；可选同时归档（`archive_source`）。不移动、不共享版本历史：个人 Project 的历史可能包含不适合团队看到的内容，复制让两边各自演进。
+- 需要原记忆的 read（归档原记忆还需 update）和团队 Project 的 write；只允许提升 `active` 的记忆；团队里已有相同正文时拒绝。
+- 人工提升的新记忆直接是 `trust = human` 且不走 `agent_write_review`：提升本身就是人的确认。
+- **Agent 不能提升**，MCP 不提供该工具；Agent 只能用 `memory_add` 写入团队 Project，按团队策略进入审核队列（即"提议"）。
 
 ---
 
@@ -218,14 +237,14 @@ Project 级策略：
 ### 5.3 部署形态
 
 - **单人**：下载二进制，`quipu init && quipu serve`。数据目录 `~/.quipu/`（可用 `QUIPU_HOME` 覆盖），包含 `quipu.db`、`config.toml`（权限 0600）。默认只监听 `127.0.0.1:7737`。配置项都可用 `QUIPU_*` 环境变量覆盖。
-- **小团队**：同一个二进制跑在一台服务器上（或容器），前面加反向代理提供 TLS；需要时接 Qdrant 服务端。
+- **小团队**：同一个二进制跑在一台服务器上（或容器），前面加反向代理提供 TLS。v0.2 提供多阶段 `Dockerfile`（distroless、非 root、数据卷 `/data`、首次启动自动初始化）、`deploy/docker-compose.yml`（单服务）和 Caddy / nginx 示例（`/mcp` 不缓冲），见 [部署文档](deploy.md)。Qdrant 后端实现后再加入 Compose。
 - v0.x 只支持单进程。SQLite 单写者对目标规模足够；CLI 命令（如 `quipu agent create`）可以在服务运行时直接操作同一个数据库（WAL + busy_timeout）。
 
 ---
 
 ## 6. 数据模型（主要表）
 
-迁移文件：`internal/store/migrations/0001_identity.sql` … `0006_jobs_providers.sql`。约定：id 为 ULID 字符串；时间为 UTC 文本 `2006-01-02T15:04:05.000Z`（可排序）；JSON 列为 TEXT 并用 `json_valid` 约束；软删除 / 归档用可空的 `*_at` 列。易扩展的枚举（`kind`、`op`）在 Go 中校验，不写成 CHECK，避免以后加值时重建表。
+迁移文件：`internal/store/migrations/0001_identity.sql` … `0006_jobs_providers.sql`，以及各工作流区段的迁移（如 `0010_embeddings.sql`、`0020_web_sessions.sql`、`0040_teams.sql`）。约定：id 为 ULID 字符串；时间为 UTC 文本 `2006-01-02T15:04:05.000Z`（可排序）；JSON 列为 TEXT 并用 `json_valid` 约束；软删除 / 归档用可空的 `*_at` 列。易扩展的枚举（`kind`、`op`）在 Go 中校验，不写成 CHECK，避免以后加值时重建表。
 
 ```
 users(id, username UNIQUE NOCASE, display_name, email, password_hash NULL, is_admin,
@@ -258,6 +277,10 @@ reviews(id, project_id, memory_id, op, proposed JSON, base_version, proposer_typ
 jobs(id, type, payload JSON, status∈queued|running|done|failed|cancelled, priority, attempts, max_attempts,
      run_after, dedupe_key, locked_by, locked_at, last_error, created_at, updated_at, finished_at)
 audit_log(id, actor_type, actor_id, action, target_type, target_id, project_id, meta JSON, created_at)
+team_invites(id, team_id, code_hash UNIQUE, prefix, role, note, created_by, created_at, expires_at,
+             accepted_by, accepted_at, revoked_at)                                   （0040，一次性邀请）
+memory_promotions(target_memory_id PK → memories, target_project_id, source_memory_id, source_project_id,
+                  actor_type, actor_id, created_at)                                  （0040，提升链接；源可被硬删除，不设外键）
 provider_configs(id, kind∈llm|embedding, name, provider∈openai|gemini, base_url, model, dim, api_key_enc,
                  params JSON, is_default, created_at, updated_at)
 schema_migrations(version, name, checksum, applied_at)
@@ -437,8 +460,13 @@ quipu version                      版本信息
 quipu install <harness>            写入 hooks + MCP 配置（claude-code / codex / gemini-cli；--scope、--dry-run、--create-agent）
 quipu uninstall <harness>          只删除 Quipu 加的部分
 quipu hook <harness> <event>       hook 入口：从 stdin 读取事件 JSON，附加 git 信息和 transcript 增量，调用服务端
-quipu import <file> [--format …]   导入（quipu-jsonl / mem0 / markdown）
-quipu export [--project …]         导出
+quipu user add|list|disable|enable 用户管理（实例管理员操作）
+quipu team create|list|members|add|role|remove|invite|project
+                                   团队、成员、邀请码、团队 Project
+quipu import <file> [--format …]   导入（quipu-jsonl / mem0 / markdown），--dry-run 预览
+quipu export [--project …]         导出（quipu-jsonl 无损，或每个 Project 一个 Markdown）
+quipu serve --init                 容器用：首次启动时完成 init（管理员密码取自环境变量）
+quipu healthcheck                  探测 /healthz（容器健康检查）
 quipu reindex                      重建向量索引
 quipu doctor                       检查配置、连通性、索引一致性
 ```
@@ -457,7 +485,8 @@ quipu doctor                       检查配置、连通性、索引一致性
 | API Key 泄露 | 只存哈希；可随时吊销；支持过期时间；记录最后使用时间；Web 上标出长期未使用的 Key |
 | Web 漏洞 | 按 OWASP ASVS 实现：密码用 argon2id，会话 Cookie 设置 HttpOnly / Secure / SameSite，CSRF Token，登录限速，记忆正文按纯文本或消毒后的 Markdown 渲染 |
 | SSRF（Provider 的 base_url） | 只有管理员能配置 Provider；可选的内网地址白名单 |
-| 数据外泄（导出） | 导出需要已登录用户权限，并写入审计日志 |
+| 数据外泄（导出） | 导出只允许用户（Agent Key 403），只含有 read 权限的 Project，不含 Agent Key 和 Provider 秘钥，并写入审计日志 |
+| 越权管理团队 | 只有 owner 能动 owner 角色；最后一个 owner 不可移除；邀请码一次性、有有效期、只存哈希 |
 
 ### 10.2 秘钥扫描
 
@@ -471,6 +500,13 @@ quipu doctor                       检查配置、连通性、索引一致性
   3. **写入记忆**：`MemoryService.Create` / `Update` / `Propose` 和审核的 `edited_content` 对正文和 `source.excerpt` 脱敏，所以 REST、MCP、提炼、Web 所有写入路径都覆盖；提炼结果的 `content` 和 `evidence` 在策略引擎里也先扫描。
 - **命中后**：脱敏后保存，不拒绝也不静默丢弃（取代早期草案的"直接拒绝"：拒绝会让 agent 反复重试或丢掉有用的上下文）。记忆的 `redactions` 字段列出命中类型（从存储文本中的标记推出），REST 响应带 `X-Quipu-Redacted` 头，MCP 写工具在输出的 `redacted` 和 `message` 里提示"never put credentials in memories"，提炼结果记在 `extraction_runs.results[].redactions`。
 - 来源摘录（evidence）随记忆长期保存，但一定是脱敏后的；原始片段按保留期清理（7.2）。
+
+### 10.3 审计日志（v0.2 实现）
+
+- 所有改变状态的操作在同一事务内写 `audit_log`：记忆的增删改、归档/恢复/确认/提升/硬删除，审核的提出与决定，Agent、Key、Grant 变更，团队、成员、角色、邀请变更，Project 与设置变更，Provider 设置变更，用户管理，登录成功/失败、登出，导入导出。动作名清单见 api.md。
+- 每条记录：执行者（user/agent/system）、动作、目标、Project、前后差异摘要。**不记秘钥和记忆全文**：记忆只记 content hash、长度和字段变化（`[旧, 新]`），reason 截断到 200 字符。HTTP 请求的 IP（TCP 对端）、User-Agent、request id 由中间件放进请求上下文，`store.InsertAudit` 自动附加；`X-Forwarded-For` 只作参考信息另存。
+- 查询 `GET /v1/audit`：按 actor、project、action（可前缀）、target、时间范围过滤，keyset 分页。可见范围：个人 Project 的条目只有属主可见；团队 Project 的条目 admin 以上可见；不属于 Project 的条目只有执行者本人（含其 Agent）可见；全局条目（用户管理、Provider 设置、登录失败）只有实例管理员可见。Agent 不能读审计日志。
+- 审计日志只追加；硬删除记忆后仍保留一条不含正文的 `memory.purge`。
 
 ---
 
@@ -522,10 +558,32 @@ quipu doctor                       检查配置、连通性、索引一致性
 
 ## 13. 导入导出
 
-- **Quipu JSONL**（主格式，带 schema 版本号）：一行一条记忆，可选是否包含版本历史。导入时重新生成向量。
-- **Mem0 / OpenMemory**：读取导出的 JSON，映射为 `kind=note, mode=auto, trust=agent`，原有 metadata 放进 `source`。导入后建议在审核页上批量整理。
-- **Markdown**：导出为每个 Project 一个文件，按 kind 分节，便于阅读或提交进仓库；导入时按列表项拆分为记忆。
-- 导入冲突：按内容哈希判断完全重复，按向量相似度判断疑似重复，在预览页面让用户选择处理方式。
+v0.2 实现于 `internal/importexport`（格式解析与生成）和 `service.MemoryService.Import/Export`（权限、去重、历史、事务）。REST 与 CLI 见 api.md。
+
+- **通用规则**
+  - 只有用户能导入导出（Agent 403）；导入需要目标 Project 的 write，导出需要 read。
+  - 整个导入是一个事务；`dry_run` 算出完整报告后回滚，预览与实际结果一致。报告逐条给出 `created / updated / unchanged / duplicate / skipped / error` 和原因。
+  - 去重按 content hash（忽略大小写和空白）：目标 Project 已有的非删除记忆、或文件中前面已出现过的，都记为 `duplicate`。向量相似度的"疑似重复"留给后续（需要 embedding，且应在预览页面让人选择）。
+  - 秘钥扫描：疑似含秘钥的记录跳过并写明类型。扫描器是一个小接口 `importexport.Scanner`，默认空实现，等 `internal/secrets` 合入后接上。
+  - 导入的记忆照常经过 outbox 入队索引，导入后检索立即可用（关键词立即可用，向量由后台补齐）。
+  - 每个涉及的 Project 写一条 `import` / `export` 审计。
+- **Quipu JSONL**（`quipu-jsonl`，主格式，无损）：首行 header `{"type":"header","format":"quipu-jsonl","version":1,"exported_at","generator"}`；然后 `project` 行（id、kind、team_id、名称、描述、设置、绑定）、`memory` 行（完整 Memory 及其全部版本，旧的在前，含来源和 `promoted_from`）、末行 `end`（数量，用于发现截断）。不含 Agent、Key、Grant 和 Provider 秘钥。读取方接受不高于自身的版本号，未知行类型忽略。
+  - 导入时 Project 按 id（可写）→ 同名可写 Project → 新建个人 Project（团队 Project 只有在团队存在且导入者是 owner/admin 时才新建，否则要求指定目标 Project）解析；`--project` 则全部导入到指定 Project。
+  - 记忆保留 id（已被占用时换新 id）、版本号、历史、`created_by`、时间、trust 和状态；指向不存在或别人的 Agent / 会话的来源链接被清空；`pending` 记忆重新生成审核项；id 已在目标 Project 的记录视为重复，所以重复导入同一文件是安全的。
+- **Mem0 / OpenMemory**（`mem0`）：接受 Mem0 `/v1/memories` 与 `memory.get_all()` 的结果（列表，或 `{"results":[...]}`，含分页形式）、OpenMemory 导出（zip 里的 `memories.json` 或 `memories.jsonl(.gz)`，以及 `/api/v1/memories` 的 `{"items":[...]}`）。映射：
+
+  | Mem0 字段 | Quipu |
+  |---|---|
+  | `memory` / `content` / `text` | 正文（没有正文的记录报错） |
+  | `user_id`、`agent_id`、`app`（`app_name`、`app_id` 经 `apps` 解析为名称） | 未指定目标 Project 时选择 Project：按 `project_by`（默认 app → agent_id → user_id）每个取值一个个人 Project `mem0-<值>`，不存在则新建 |
+  | `id`、`user_id`、`agent_id`、`run_id`、`app`、`metadata` / `metadata_`、`categories` | `source.excerpt`（JSON，截断到 2000 字符），`source.harness = mem0` 或 `openmemory`；`id` 也出现在报告的 `external_id` |
+  | `categories` | `scope.tags` |
+  | `created_at` | `created_at` |
+  | `state = archived` / `deleted` | `status = archived` / 跳过 |
+  | —— | `kind = note`、`mode = manual`、`trust = agent` |
+
+  `mode = manual` 让导入的记忆默认不自动注入、只能检索；`trust = agent` 让它们在团队 Project 里不会注入给他人。用户确认后（或在 Web 上批量改 mode）才进入注入。
+- **Markdown**（`markdown`）：导出为每个 Project 一个文件：`# 名称`、`<!-- quipu:project id=… kind=… -->`、按 kind 分节（Facts、Preferences、Decisions、Procedures、Notes），每条记忆一个列表项，多行正文缩进两格，行尾 `<!-- quipu:id=… mode=… trust=… -->`。导入时 `##` 标题决定 kind（英文单复数或中文"事实、偏好、决策、步骤、备注"，其他归为 note），每个列表项或段落是一条记忆；带 id 注释且该 id 在目标 Project 中时**更新**那条记忆（内容不变则 `unchanged`），所以导出的文件可以编辑后回导。Markdown 导入的记忆 `trust = human`（是人写的文件），注释里的 `trust=agent` 会保留，`mode` 取注释或默认 `auto`。
 
 ---
 
@@ -605,7 +663,7 @@ quipu/
 ## 17. 待决问题
 
 1. **记忆衰减**：长期未使用的 `auto` 记忆，是自动降级为 `manual`，还是只在统计页上提示？
-2. **个人记忆提升为团队记忆**：是复制一份，还是移动并保留原有版本历史？提升后 trust 如何设置？
+2. ~~**个人记忆提升为团队记忆**~~：已决定（2026-11-29）——复制到团队 Project，新记忆 `trust=human` 并记录 `promoted_from`，原记忆保留并标记、可选归档；Agent 不能提升，只能提议。见 3.4 节。
 3. ~~**会话片段保留**~~（已决，M4）：原始片段（已脱敏）默认保留 7 天，`[capture] retain_days` 可配；`[capture] retain = "none"` 时提炼完成后立即删除原文，只保留记忆和来源摘录。来源摘录随记忆长期保存，但必须经过秘钥脱敏。见 7.2、10.2。
 4. **多实例同步**：个人在多台机器上使用时，是共用一个服务端，还是需要同步机制？
 5. **默认 Embedding 模型**：Embedding 改为调用 provider（openai 兼容 / gemini），不再内置本地模型；默认推荐哪个模型和维度，需要通过中英文检索评测来决定。
