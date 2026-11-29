@@ -153,17 +153,30 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/search` | `{"query","project_ids?":[],"kinds?":[],"limit?":10}` → `{"mode":"hybrid|keyword","items":[{"memory":Memory,"score":0.0,"signals":{"fts_rank":1,"vector_rank":3,"vector_score":0.81}}]}` |
-| GET | `/v1/index/status` | `{"provider","model","dim","total","indexed","pending","failed","rebuilding":false}` |
-| POST | `/v1/index/rebuild` | 仅用户；后台重建 |
+| POST | `/v1/search` | Agent 和用户均可，需要 project 的 read 权限。`{"query","project_ids?":[],"kinds?":[],"limit?":10}`（limit 1–50，query ≤ 2000 字符）→ `{"mode":"hybrid|keyword","items":[{"memory":Memory,"score":0.0,"signals":{"fts_rank":1,"vector_rank":3,"vector_score":0.81}}],"notice?":"..."}` |
+| GET | `/v1/index/status` | 仅用户。`{"provider","model","dim","total","indexed","pending","failed","rebuilding":false,"serving":"gemini/gemini-embedding-2@768","spaces":[{"id","model":{"provider","model","dim"},"status":"building|active|retired","vectors"}]}` |
+| POST | `/v1/index/rebuild` | 仅管理员用户；body 可省略，`{"force":true}` 表示全部重新计算（默认只补缺失和过期的向量）→ 202 `{"job_id":12,"queued":true}` |
+
+- `project_ids` 为空表示主体可读的全部 project；指定了不可读的 project 返回 404。
+- 只返回 `status=active` 的记忆；结果在返回前回到 SQLite 复核状态和权限，被过滤掉的记忆不占 `limit`。
+- `mode=hybrid`：向量检索 + FTS5（AND 语义），RRF 融合（`[search]` 配置 `rrf_k`=60、`vector_weight`=1.0、`fts_weight`=0.5）；FTS 无结果时等于纯向量排序。`mode=keyword`：没有配置 embedding，或者查询 embedding 失败/超时（此时带 `notice`）。关键词模式下 AND 结果不足时补充部分词命中的结果，signals 带 `"fts_partial":true`。
+- signals：`fts_rank`、`vector_rank` 从 1 开始，没有命中该路时省略；`vector_score` 是余弦相似度。
+- 每次检索会更新返回记忆的 `use_count` 和 `last_used_at`。
+- MCP 工具 `memory_search(query, projects?, kinds?, limit?)`：`projects` 可以是 id 或名称，输出 `{"mode","results":[{"memory","project_name","score","signals"}],"notice?"}`。
 
 ## 设置（检索 agent）
 
+均为**仅管理员用户**（Web 会话或用户主体）；Agent API Key 返回 403。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/settings/providers` | `{"llm":{"provider":"openai|gemini|none","base_url","model","api_key_set":true},"embedding":{"provider","base_url","model","dim","api_key_set"}}`，**从不返回 api_key 明文** |
-| PUT | `/v1/settings/providers` | 同结构，可带 `api_key`；不带表示不修改 |
-| POST | `/v1/settings/providers/test` | `{"kind":"llm|embedding"}` → `{"ok":true,"latency_ms":123,"detail":"..."}` |
+| GET | `/v1/settings/providers` | `{"llm":{"provider":"openai|gemini|none","base_url","model","max_tokens","api_key_set":true,"source":"config|database|none","error?":"..."},"embedding":{"provider","base_url","model","dim","api_key_set","source","error?"}}`，**从不返回 api_key 明文** |
+| PUT | `/v1/settings/providers` | `{"llm?":{...},"embedding?":{...}}`，每项字段同 GET（只读字段 `api_key_set`、`source`、`error` 可回传，会被忽略），可带 `api_key`：省略表示不修改，空串表示清除（回落到配置文件/环境变量的 key）。`provider:"none"` 关闭该功能。校验失败返回 400，不做任何修改。成功返回同 GET |
+| POST | `/v1/settings/providers/test` | `{"kind":"llm|embedding"}` → `{"ok":true,"latency_ms":123,"detail":"..."}`（用当前生效的设置调用一次） |
+
+- 优先级：数据库中的设置（本接口写入）覆盖 `config.toml` 和 `QUIPU_*` 环境变量；数据库里没有 key 时使用配置中的 key。配置/环境变量里的 key 不会写入数据库。
+- 数据库中的 API Key 用 AES-256-GCM 加密，主密钥来自 `QUIPU_SECRET_KEY`（32 字节，base64 或 hex），否则为数据目录下的 `secret.key`（首次保存 key 时生成，权限 0600）。每次修改写一条审计日志（`settings.provider.update`，不含 key）。
+- 修改 embedding 模型（provider、model 或 dim 任一变化）后，新模型的向量写到新的空间，后台重建完成后原子切换；重建期间旧模型继续服务检索。旧向量保留到 `quipu reindex --prune`。
 
 ## 后续版本（占位，届时补充）
 

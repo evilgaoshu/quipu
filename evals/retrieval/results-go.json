@@ -1,0 +1,363 @@
+{
+  "dataset": {
+    "memories": 70,
+    "queries": 51
+  },
+  "date": "2026-11-29",
+  "dim": 768,
+  "model": "gemini-embedding-2",
+  "results": {
+    "dense-768 (fts_weight ~0)": {
+      "mode": "hybrid",
+      "summary": {
+        "all": {
+          "recall@5": 0.931,
+          "mrr": 0.92,
+          "hit@1": 0.882,
+          "n": 51
+        },
+        "easy": {
+          "recall@5": 0.958,
+          "mrr": 0.933,
+          "hit@1": 0.889,
+          "n": 36
+        },
+        "en-en": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 13
+        },
+        "en-zh": {
+          "recall@5": 0.917,
+          "mrr": 0.929,
+          "hit@1": 0.917,
+          "n": 12
+        },
+        "hard": {
+          "recall@5": 0.867,
+          "mrr": 0.887,
+          "hit@1": 0.867,
+          "n": 15
+        },
+        "ident": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 6
+        },
+        "mixed": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 3
+        },
+        "zh-en": {
+          "recall@5": 0.773,
+          "mrr": 0.797,
+          "hit@1": 0.727,
+          "n": 11
+        },
+        "zh-zh": {
+          "recall@5": 1,
+          "mrr": 0.833,
+          "hit@1": 0.667,
+          "n": 6
+        }
+      },
+      "misses": [
+        "q17",
+        "q19",
+        "q38",
+        "q43"
+      ],
+      "query_latency_p50_ms": 269.385
+    },
+    "hybrid-768 (default, fts_weight 0.5)": {
+      "mode": "hybrid",
+      "summary": {
+        "all": {
+          "recall@5": 0.931,
+          "mrr": 0.92,
+          "hit@1": 0.882,
+          "n": 51
+        },
+        "easy": {
+          "recall@5": 0.958,
+          "mrr": 0.933,
+          "hit@1": 0.889,
+          "n": 36
+        },
+        "en-en": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 13
+        },
+        "en-zh": {
+          "recall@5": 0.917,
+          "mrr": 0.929,
+          "hit@1": 0.917,
+          "n": 12
+        },
+        "hard": {
+          "recall@5": 0.867,
+          "mrr": 0.887,
+          "hit@1": 0.867,
+          "n": 15
+        },
+        "ident": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 6
+        },
+        "mixed": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 3
+        },
+        "zh-en": {
+          "recall@5": 0.773,
+          "mrr": 0.797,
+          "hit@1": 0.727,
+          "n": 11
+        },
+        "zh-zh": {
+          "recall@5": 1,
+          "mrr": 0.833,
+          "hit@1": 0.667,
+          "n": 6
+        }
+      },
+      "misses": [
+        "q17",
+        "q19",
+        "q38",
+        "q43"
+      ],
+      "query_latency_p50_ms": 282.771
+    },
+    "hybrid-768 (fts_weight 1.0)": {
+      "mode": "hybrid",
+      "summary": {
+        "all": {
+          "recall@5": 0.931,
+          "mrr": 0.92,
+          "hit@1": 0.882,
+          "n": 51
+        },
+        "easy": {
+          "recall@5": 0.958,
+          "mrr": 0.933,
+          "hit@1": 0.889,
+          "n": 36
+        },
+        "en-en": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 13
+        },
+        "en-zh": {
+          "recall@5": 0.917,
+          "mrr": 0.929,
+          "hit@1": 0.917,
+          "n": 12
+        },
+        "hard": {
+          "recall@5": 0.867,
+          "mrr": 0.887,
+          "hit@1": 0.867,
+          "n": 15
+        },
+        "ident": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 6
+        },
+        "mixed": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 3
+        },
+        "zh-en": {
+          "recall@5": 0.773,
+          "mrr": 0.797,
+          "hit@1": 0.727,
+          "n": 11
+        },
+        "zh-zh": {
+          "recall@5": 1,
+          "mrr": 0.833,
+          "hit@1": 0.667,
+          "n": 6
+        }
+      },
+      "misses": [
+        "q17",
+        "q19",
+        "q38",
+        "q43"
+      ],
+      "query_latency_p50_ms": 269.992
+    },
+    "hybrid-768 via openai format": {
+      "mode": "hybrid",
+      "summary": {
+        "all": {
+          "recall@5": 0.931,
+          "mrr": 0.92,
+          "hit@1": 0.882,
+          "n": 51
+        },
+        "easy": {
+          "recall@5": 0.958,
+          "mrr": 0.933,
+          "hit@1": 0.889,
+          "n": 36
+        },
+        "en-en": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 13
+        },
+        "en-zh": {
+          "recall@5": 0.917,
+          "mrr": 0.929,
+          "hit@1": 0.917,
+          "n": 12
+        },
+        "hard": {
+          "recall@5": 0.867,
+          "mrr": 0.887,
+          "hit@1": 0.867,
+          "n": 15
+        },
+        "ident": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 6
+        },
+        "mixed": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 3
+        },
+        "zh-en": {
+          "recall@5": 0.773,
+          "mrr": 0.797,
+          "hit@1": 0.727,
+          "n": 11
+        },
+        "zh-zh": {
+          "recall@5": 1,
+          "mrr": 0.833,
+          "hit@1": 0.667,
+          "n": 6
+        }
+      },
+      "misses": [
+        "q17",
+        "q19",
+        "q38",
+        "q43"
+      ],
+      "query_latency_p50_ms": 272.535
+    },
+    "keyword only (no embedding)": {
+      "mode": "keyword",
+      "summary": {
+        "all": {
+          "recall@5": 0.559,
+          "mrr": 0.528,
+          "hit@1": 0.451,
+          "n": 51
+        },
+        "easy": {
+          "recall@5": 0.653,
+          "mrr": 0.632,
+          "hit@1": 0.556,
+          "n": 36
+        },
+        "en-en": {
+          "recall@5": 0.846,
+          "mrr": 0.796,
+          "hit@1": 0.692,
+          "n": 13
+        },
+        "en-zh": {
+          "recall@5": 0.167,
+          "mrr": 0.104,
+          "hit@1": 0,
+          "n": 12
+        },
+        "hard": {
+          "recall@5": 0.333,
+          "mrr": 0.279,
+          "hit@1": 0.2,
+          "n": 15
+        },
+        "ident": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 6
+        },
+        "mixed": {
+          "recall@5": 1,
+          "mrr": 1,
+          "hit@1": 1,
+          "n": 3
+        },
+        "zh-en": {
+          "recall@5": 0.182,
+          "mrr": 0.212,
+          "hit@1": 0.182,
+          "n": 11
+        },
+        "zh-zh": {
+          "recall@5": 0.75,
+          "mrr": 0.667,
+          "hit@1": 0.5,
+          "n": 6
+        }
+      },
+      "misses": [
+        "q01",
+        "q07",
+        "q12",
+        "q16",
+        "q17",
+        "q18",
+        "q19",
+        "q20",
+        "q21",
+        "q22",
+        "q23",
+        "q24",
+        "q25",
+        "q28",
+        "q32",
+        "q33",
+        "q34",
+        "q35",
+        "q36",
+        "q37",
+        "q39",
+        "q40",
+        "q42",
+        "q43",
+        "q44"
+      ],
+      "query_latency_p50_ms": 0.875
+    }
+  },
+  "table": "| 配置 | mode | recall@5 | MRR | hit@1 | easy | hard | en-en | zh-zh | zh-en | en-zh | mixed | ident | p50 ms | 未全召回 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| hybrid-768 (default, fts_weight 0.5) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 283 | q17, q19, q38, q43 |\n| hybrid-768 (fts_weight 1.0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 270 | q17, q19, q38, q43 |\n| dense-768 (fts_weight ~0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 269 | q17, q19, q38, q43 |\n| hybrid-768 via openai format | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 273 | q17, q19, q38, q43 |\n| keyword only (no embedding) | keyword | 0.559 | 0.528 | 0.451 | 0.65 | 0.33 | 0.85 | 0.75 | 0.18 | 0.17 | 1.00 | 1.00 | 1 | q01, q07, q12, q16, q17, q18, q19, q20, q21, q22, q23, q24, q25, q28, q32, q33, q34, q35, q36, q37, q39, q40, q42, q43, q44 |\n"
+}
