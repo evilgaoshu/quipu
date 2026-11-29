@@ -3,6 +3,8 @@
 > 状态：v0 · 2026-11-28 · 对应 [设计文档](design.md) 第 15 节路线图
 >
 > 每个阶段在 GitHub 上对应一个 Milestone，每项任务对应一个 issue。本文档只记录范围和验收标准，进度以 issue 为准。
+>
+> 2026-11-28 更新：技术栈改为 **Go 单二进制 + SQLite（modernc，WAL）+ FTS5**，LLM / Embedding 默认支持 OpenAI 兼容接口和 Gemini，工程约定见仓库根目录 `CLAUDE.md`。另增官网 quipumem.com。
 
 ## 总体节奏
 
@@ -23,9 +25,9 @@
 1. **竞品实测**：OpenMemory、claude-mem、engram 各用 2–3 天，每次觉得不好用就记一条，整理成 `docs/competitors.md`。以后 README 里的卖点以此为依据。
 2. **核实各 harness 的 hooks**：Gemini CLI、Codex CLI、Cursor、Antigravity 逐个确认支持哪些事件，能不能注入上下文，结果填回设计文档第 11 节。
 3. **提炼效果试验（最关键）**：拿 10 段真实的 Claude Code 会话记录，用 2–3 个模型跑提炼 prompt，人工判断提炼出来的记忆能不能用。这是整个项目里最没把握的一环，效果不行的话先改设计。
-4. **选定默认 Embedding 模型**（待决问题 5）：用小规模中英文检索集比较 fastembed 的 2–3 个多语言模型。
-5. **工程骨架**：uv、ruff、mypy、pytest、pre-commit，GitHub Actions 跑 lint 和测试。
-6. **占名**：往 PyPI 发 `quipu-mem 0.0.1` 占位包，可选注册 `quipumem` GitHub 组织。
+4. **选定默认 Embedding 模型**（待决问题 5）：用小规模中英文检索集比较 `gemini-embedding-2` 不同输出维度，以及与纯 FTS5、RRF 混合检索的效果。
+5. **工程骨架**：Go module、Makefile、gofmt / go vet / go test -race，GitHub Actions 跑 lint、测试和 `CGO_ENABLED=0` 交叉编译。
+6. **占名**：发布渠道定为 GitHub Releases（多平台单二进制）+ `go install` + 安装脚本，官网域名 quipumem.com。
 
 **验收**：提炼试验中可用记忆的比例达到预期（比如 ≥70%），Embedding 模型已选定，CI 能跑通。
 
@@ -43,12 +45,12 @@ M4 和 M5 可以同时开发。
 
 | 里程碑 | 内容 | 验收标准 |
 |---|---|---|
-| **M1 存储与领域** | SQLAlchemy 模型和 Alembic 迁移；User、Project、绑定；Memory 的增删改查、版本表、软删除；Agent、Key（只存哈希）、Grant；权限服务（有效权限取交集） | 权限矩阵单测覆盖每种权限位与角色的组合 |
+| **M1 存储与领域** | SQLite（modernc，WAL）+ 内嵌 SQL 迁移；User、Project、绑定；Memory 的增删改查、版本表、软删除；Agent、Key（只存哈希）、Grant；权限服务（有效权限取交集） | 权限矩阵单测覆盖每种权限位与角色的组合 |
 | **M2 检索** | Embedding provider；Qdrant 本地模式；jobs 表、outbox、worker；FTS5；混合检索（RRF）；返回前回到 SQLite 复核权限；`quipu reindex` | 删掉 Qdrant 目录后 reindex 能完全恢复；没有权限的记忆一条都搜不出来 |
 | **M3 接口** | REST `/v1`；MCP 的 6 个工具；CLI 命令 `serve`、`init`、`agent create`、`doctor` | Claude Code 能通过 MCP 增删改查和搜索记忆 |
 | **M4 Claude Code 集成** | 轻量 `quipu hook` 客户端；SessionStart 和 UserPromptSubmit 注入（含 token 预算和排序）；PreCompact、Stop、SessionEnd 收集会话片段并批量提炼、去重；审核队列；秘钥扫描；插件打包；`quipu install claude-code` | hook p95 < 300ms；测试用的 token 不会出现在记忆里；注入不超出预算 |
 | **M5 Web** | 登录；记忆列表、编辑、版本对比、恢复；审核队列；Agent 和 Grant 管理；模型设置和连通性测试 | 日常管理不用再碰 CLI |
-| **M6 发布** | 前端构建产物打进 wheel；Quickstart 文档；作者连续使用 2 周并修掉发现的问题；发布 `0.1.0` | 新机器上 `uvx quipu-mem serve` 加 `quipu install claude-code` 在 5 分钟内跑通 |
+| **M6 发布** | 前端构建产物用 go:embed 打进二进制；Quickstart 文档；作者连续使用 2 周并修掉发现的问题；发布 `0.1.0` | 新机器上 下载单二进制后 `quipu serve` 加 `quipu install claude-code` 在 5 分钟内跑通 |
 
 **进入 M4 之前要定的**：待决问题 3（会话片段保留多久）。
 
@@ -88,7 +90,7 @@ M4 和 M5 可以同时开发。
 | 风险 | 对策 |
 |---|---|
 | 提炼质量差，记忆全是噪音 | 放到 P0 先试验；默认进审核队列；按 project 配置提炼开关 |
-| Python 冷启动拖慢 hook | `quipu/hooks` 只用标准库，不导入 FastAPI、SQLAlchemy；必要时改用常驻进程或 shell 脚本 |
+| hook 拖慢 harness | Go 二进制冷启动快；`quipu hook` 只发一个 HTTP 请求，设短超时，服务端不可用时静默降级 |
 | Qdrant 本地模式会锁文件，只能单进程 | v0.x 明确只支持单进程，`quipu doctor` 检测到冲突时给出提示 |
-| fastembed 首次下载模型慢 | 在 `quipu init` 时预下载并显示进度 |
+| 没配置 Embedding 时检索效果差 | 退化为 FTS5 关键词检索并在 `quipu doctor` 和 Web 上提示；Embedding 配置后后台补建索引 |
 | 功能铺得太宽，迟迟发不了版 | v0.1 只服务作者本人，团队功能一律留到 v0.2 |
