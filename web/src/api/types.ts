@@ -78,7 +78,8 @@ export type ErrorCode =
   | (string & {})
 
 export interface ErrorBody {
-  error: { code: ErrorCode; message: string }
+  /** field: the request field a validation error is about (JSON name). */
+  error: { code: ErrorCode; message: string; field?: string }
 }
 
 // ---- permissions & projects ----------------------------------------------
@@ -115,7 +116,9 @@ export interface ProjectWithPerms extends Project {
 
 export interface CreateProjectRequest {
   name: string
-  kind?: 'personal'
+  /** team requires team_id and the owner/admin role in that team. */
+  kind?: ProjectKind
+  team_id?: string
   description?: string
   bindings?: BindingRequest[]
 }
@@ -195,6 +198,17 @@ export interface Memory {
   created_at: ISODate
   updated_at: ISODate
   deleted_at?: ISODate
+  /** Set on a copy made by promotion into a team project. */
+  promoted_from?: PromotionRef
+  /** Copies promoted from this memory. */
+  promoted_to?: PromotionRef[]
+}
+
+export interface PromotionRef {
+  memory_id: string
+  project_id: string
+  at: ISODate
+  actor: Actor
 }
 
 export type VersionOp = 'create' | 'update' | 'archive' | 'restore' | 'delete' | 'approve' | 'confirm' | 'reject'
@@ -205,6 +219,8 @@ export interface MemoryVersion {
   op: VersionOp
   snapshot: Memory
   actor: Actor
+  /** Username or agent name of the actor (empty when it no longer exists). */
+  actor_name?: string
   reason: string
   created_at: ISODate
 }
@@ -255,7 +271,7 @@ export type MemoryWriteResult = { kind: 'applied'; memory: Memory } | { kind: 'r
 
 // ---- reviews --------------------------------------------------------------
 
-export type ReviewAction = 'add' | 'update' | 'archive' | 'delete' | 'restore'
+export type ReviewAction = 'add' | 'update' | 'archive' | 'unarchive' | 'delete' | 'restore'
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'superseded'
 
 export interface ProposedChange {
@@ -284,9 +300,17 @@ export interface Review {
   reason: string
   status: ReviewStatus
   decided_by?: string
+  /** Username of the reviewer. */
+  decided_by_name?: string
   decided_at?: ISODate
   decision_note?: string
   created_at: ISODate
+}
+
+/** GET /v1/reviews/count */
+export interface ReviewCount {
+  pending: number
+  by_project: Record<string, number>
 }
 
 export interface ReviewDecision {
@@ -361,6 +385,11 @@ export interface SearchRequest {
   query: string
   project_ids?: string[]
   kinds?: MemoryKind[]
+  /** Filters applied before the limit (no client-side filtering needed). */
+  modes?: MemoryMode[]
+  trusts?: Trust[]
+  /** Default ["active"]; non-active statuses are matched by keywords only. */
+  statuses?: MemoryStatus[]
   limit?: number
 }
 export interface SearchSignals {
@@ -402,6 +431,8 @@ export interface IndexStatus {
   /** Model answering vector queries, e.g. "gemini/gemini-embedding-2@768"; empty = keyword only. */
   serving?: string
   spaces?: EmbeddingSpace[]
+  /** Whether the caller may POST /v1/index/rebuild (administrators). */
+  can_rebuild?: boolean
 }
 
 export interface RebuildResponse {
@@ -435,6 +466,8 @@ export interface EmbeddingProviderSettings extends ProviderView {
 export interface ProviderSettings {
   llm: LLMProviderSettings
   embedding: EmbeddingProviderSettings
+  /** PUT only: set when the embedding change queued a background rebuild. */
+  reindex_job_id?: number
 }
 
 export interface ProviderUpdate {
@@ -457,4 +490,190 @@ export interface ProviderTestResult {
   ok: boolean
   latency_ms: number
   detail: string
+}
+
+// ---- promotion (v0.2) ------------------------------------------------------
+
+export interface PromoteRequest {
+  /** Target team project. */
+  project_id: string
+  archive_source?: boolean
+  reason?: string
+}
+export interface PromoteResult {
+  /** The new trust=human memory in the team project (promoted_from set). */
+  memory: Memory
+  /** The original memory (promoted_to lists its copies; archived if requested). */
+  source: Memory
+}
+
+// ---- users (v0.2) -----------------------------------------------------------
+
+export interface CreateUserRequest {
+  username: string
+  display_name?: string
+  email?: string
+  is_admin?: boolean
+  password?: string
+}
+export interface UpdateUserRequest {
+  display_name?: string
+  email?: string
+  is_admin?: boolean
+  disabled?: boolean
+}
+
+// ---- teams & invitations (v0.2) ---------------------------------------------
+
+export const ROLES = ['owner', 'admin', 'member', 'viewer'] as const
+export type Role = (typeof ROLES)[number]
+
+export interface Team {
+  id: string
+  name: string
+  description: string
+  created_at: ISODate
+  updated_at: ISODate
+  archived_at?: ISODate
+  /** The caller's role (absent for an instance admin who is not a member). */
+  role?: Role
+  member_count: number
+  can_manage: boolean
+}
+export interface CreateTeamRequest {
+  name: string
+  description?: string
+}
+export interface UpdateTeamRequest {
+  name?: string
+  description?: string
+}
+
+export interface TeamMember {
+  team_id: string
+  user_id: string
+  username: string
+  display_name: string
+  role: Role
+  disabled?: boolean
+  created_at: ISODate
+  updated_at: ISODate
+}
+
+export type InviteState = 'pending' | 'accepted' | 'revoked' | 'expired'
+export interface TeamInvite {
+  id: string
+  team_id: string
+  /** Non-secret display prefix of the code. */
+  prefix: string
+  role: Role
+  note?: string
+  created_by?: string
+  created_at: ISODate
+  expires_at: ISODate
+  accepted_by?: string
+  accepted_at?: ISODate
+  revoked_at?: ISODate
+  state: InviteState
+}
+export interface CreateInviteRequest {
+  role?: Role
+  /** Default 168 (7 days), at most 720. */
+  expires_in_hours?: number
+  note?: string
+}
+/** POST /v1/teams/{id}/invites: the code and link are returned exactly once. */
+export interface CreatedInvite extends TeamInvite {
+  code: string
+  url: string
+}
+/** GET /v1/invites/{code} (public). */
+export interface InvitePreview {
+  team_id: string
+  team_name: string
+  role: Role
+  expires_at: ISODate
+  invited_by?: string
+}
+export interface SignupRequest {
+  code: string
+  username: string
+  password: string
+  display_name?: string
+  email?: string
+}
+export interface SignupResponse {
+  user: User
+  team: Team
+}
+
+// ---- audit log (v0.2) -------------------------------------------------------
+
+export interface AuditEntry {
+  id: number
+  actor: Actor
+  actor_name?: string
+  /** e.g. memory.update, team.member.add, auth.login_failed (see docs/api.md). */
+  action: string
+  target_type: string
+  target_id: string
+  project_id?: string
+  /** Diff summary (hashes and [before, after] pairs) plus ip / user_agent / request_id. */
+  meta: Record<string, unknown>
+  created_at: ISODate
+}
+export interface AuditFilters {
+  actor_type?: ActorType
+  actor_id?: string
+  project_id?: string
+  /** Exact action, or a prefix ending in "." (memory.). Comma-separated for several. */
+  action?: string
+  target_type?: string
+  target_id?: string
+  /** RFC 3339 time or YYYY-MM-DD; since inclusive, until exclusive. */
+  since?: string
+  until?: string
+}
+
+// ---- import / export (v0.2) -------------------------------------------------
+
+export type ImportFormat = 'quipu-jsonl' | 'mem0' | 'markdown'
+export type ExportFormat = 'quipu-jsonl' | 'markdown'
+export interface ImportOptions {
+  /** Omitted: detected from the file. */
+  format?: ImportFormat
+  project_id?: string
+  dry_run?: boolean
+  /** mem0 without project_id: group by app (default), agent or user. */
+  project_by?: 'app' | 'agent' | 'user'
+}
+export type ImportItemStatus = 'created' | 'updated' | 'unchanged' | 'duplicate' | 'skipped' | 'error'
+export interface ImportItem {
+  line: number
+  status: ImportItemStatus
+  memory_id?: string
+  project_id?: string
+  external_id?: string
+  reason?: string
+}
+export interface ImportReport {
+  format: string
+  dry_run: boolean
+  total: number
+  created: number
+  updated: number
+  unchanged: number
+  duplicates: number
+  skipped: number
+  errors: number
+  projects_created: { ref?: string; id: string; name: string; kind: ProjectKind }[]
+  items: ImportItem[]
+  items_truncated?: boolean
+}
+export interface ExportParams {
+  format?: ExportFormat
+  /** Omitted: every readable project. */
+  project_ids?: string[]
+  /** Statuses or 'all'. */
+  status?: (MemoryStatus | 'all')[]
 }

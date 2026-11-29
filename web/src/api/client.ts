@@ -40,6 +40,15 @@ export class ApiError extends Error {
   get isUnauthenticated(): boolean {
     return this.status === 401 || this.code === 'unauthenticated'
   }
+  /** The request field a validation error is about (error.field), if any. */
+  get field(): string | undefined {
+    const b = this.body
+    if (b && typeof b === 'object' && 'error' in b) {
+      const f = (b as ErrorBody).error.field
+      return typeof f === 'string' && f ? f : undefined
+    }
+    return undefined
+  }
 }
 
 export function isApiError(e: unknown): e is ApiError {
@@ -65,6 +74,8 @@ export type Query = Record<string, string | number | boolean | undefined | null>
 export interface RequestOptions {
   query?: Query
   body?: unknown
+  /** Multipart body (file uploads); sent instead of a JSON body. */
+  form?: FormData
   signal?: AbortSignal
   /** Do not trigger the global 401 handler (login, initial session probe). */
   skipAuthRedirect?: boolean
@@ -141,7 +152,9 @@ export async function requestRaw<T>(method: string, path: string, opts: RequestO
 async function send<T>(method: string, path: string, opts: RequestOptions): Promise<RawResponse<T>> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   const init: RequestInit = { method, headers, credentials: 'same-origin', signal: opts.signal ?? null }
-  if (opts.body !== undefined) {
+  if (opts.form !== undefined) {
+    init.body = opts.form // the browser sets the multipart boundary
+  } else if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(opts.body)
   }

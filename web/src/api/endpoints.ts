@@ -1,11 +1,33 @@
 // One function per REST endpoint in docs/api.md. Components never call fetch
 // directly; they use these (usually through the hooks in queries.ts).
 
-import { getPage, request, requestRaw, setCsrfToken, toPage } from './client'
+import { buildURL, getPage, request, requestRaw, setCsrfToken, toPage } from './client'
 import type {
   Agent,
   APIKey,
   ApproveReviewRequest,
+  AuditEntry,
+  AuditFilters,
+  CreatedInvite,
+  CreateInviteRequest,
+  CreateTeamRequest,
+  CreateUserRequest,
+  ExportParams,
+  ImportOptions,
+  ImportReport,
+  InvitePreview,
+  PromoteRequest,
+  PromoteResult,
+  ReviewCount,
+  Role,
+  SignupRequest,
+  SignupResponse,
+  Team,
+  TeamInvite,
+  TeamMember,
+  UpdateTeamRequest,
+  UpdateUserRequest,
+  User,
   Binding,
   BindingRequest,
   CreateAgentRequest,
@@ -132,6 +154,10 @@ export const memories = {
   list(projectId: string, filters: MemoryFilters & PageParams = {}): Promise<Page<Memory>> {
     return getPage<Memory>(`/v1/projects/${enc(projectId)}/memories`, { ...filters })
   },
+  /** Across projects: projectIds omitted/empty means every readable project. */
+  listAll(projectIds: string[] = [], filters: MemoryFilters & PageParams = {}): Promise<Page<Memory>> {
+    return getPage<Memory>('/v1/memories', { ...filters, project_id: projectIds.length ? projectIds.join(',') : undefined })
+  },
   create: (projectId: string, body: CreateMemoryRequest) => memoryWrite('POST', `/v1/projects/${enc(projectId)}/memories`, body),
   get(id: string): Promise<Memory> {
     return request('GET', `/v1/memories/${enc(id)}`)
@@ -141,8 +167,14 @@ export const memories = {
   /** Soft delete; undo with restore(id, 0). */
   softDelete: (id: string, reason?: string) => memoryWrite('POST', `/v1/memories/${enc(id)}/delete`, reason ? { reason } : {}),
   /** Hard delete (users only): removes versions and reviews too. */
-  hardDelete(id: string): Promise<void> {
-    return request('DELETE', `/v1/memories/${enc(id)}`)
+  hardDelete(id: string, reason?: string): Promise<void> {
+    return request('DELETE', `/v1/memories/${enc(id)}`, reason ? { body: { reason } } : {})
+  },
+  /** Undo an archive (restore(id, 0) only undoes soft deletes). */
+  unarchive: (id: string, reason?: string) => memoryWrite('POST', `/v1/memories/${enc(id)}/unarchive`, reason ? { reason } : {}),
+  /** Copy into a team project (users only). */
+  promote(id: string, body: PromoteRequest): Promise<PromoteResult> {
+    return request('POST', `/v1/memories/${enc(id)}/promote`, { body })
   },
   versions(id: string): Promise<MemoryVersion[]> {
     return list<MemoryVersion>(`/v1/memories/${enc(id)}/versions`)
@@ -163,6 +195,10 @@ export const reviews = {
   },
   get(id: string): Promise<Review> {
     return request('GET', `/v1/reviews/${enc(id)}`)
+  },
+  /** Pending reviews the user can decide (for the nav badge). */
+  count(projectId?: string): Promise<ReviewCount> {
+    return request('GET', '/v1/reviews/count', projectId ? { query: { project_id: projectId } } : {})
   },
   approve(id: string, body: ApproveReviewRequest = {}): Promise<ReviewDecision> {
     return request('POST', `/v1/reviews/${enc(id)}/approve`, { body })
@@ -229,5 +265,116 @@ export const settings = {
   },
   testProvider(kind: ProviderKind): Promise<ProviderTestResult> {
     return request('POST', '/v1/settings/providers/test', { body: { kind } })
+  },
+}
+
+// ---- users (v0.2) -----------------------------------------------------------
+
+export const users = {
+  /** Admins: every user. Others: themselves and their team mates. ids resolves names. */
+  list(ids?: string[]): Promise<User[]> {
+    return list<User>(ids && ids.length ? `/v1/users?ids=${ids.map(enc).join(',')}` : '/v1/users')
+  },
+  get(id: string): Promise<User> {
+    return request('GET', `/v1/users/${enc(id)}`)
+  },
+  create(body: CreateUserRequest): Promise<User> {
+    return request('POST', '/v1/users', { body })
+  },
+  update(id: string, body: UpdateUserRequest): Promise<User> {
+    return request('PATCH', `/v1/users/${enc(id)}`, { body })
+  },
+  /** Admins only; signs the user out everywhere. */
+  setPassword(id: string, password: string): Promise<void> {
+    return request('POST', `/v1/users/${enc(id)}/password`, { body: { password } })
+  },
+}
+
+// ---- teams & invitations (v0.2) ---------------------------------------------
+
+export const teams = {
+  /** all=true: every team (instance admins). */
+  list: (all = false) => list<Team>(all ? '/v1/teams?all=true' : '/v1/teams'),
+  get(id: string): Promise<Team> {
+    return request('GET', `/v1/teams/${enc(id)}`)
+  },
+  create(body: CreateTeamRequest): Promise<Team> {
+    return request('POST', '/v1/teams', { body })
+  },
+  update(id: string, body: UpdateTeamRequest): Promise<Team> {
+    return request('PATCH', `/v1/teams/${enc(id)}`, { body })
+  },
+  archive(id: string): Promise<Team> {
+    return request('POST', `/v1/teams/${enc(id)}/archive`)
+  },
+  unarchive(id: string): Promise<Team> {
+    return request('POST', `/v1/teams/${enc(id)}/unarchive`)
+  },
+  /** Only teams without projects; otherwise 409 (archive instead). */
+  remove(id: string): Promise<void> {
+    return request('DELETE', `/v1/teams/${enc(id)}`)
+  },
+  members: (id: string) => list<TeamMember>(`/v1/teams/${enc(id)}/members`),
+  /** user: id or username. */
+  addMember(id: string, user: string, role: Role = 'member'): Promise<TeamMember> {
+    return request('POST', `/v1/teams/${enc(id)}/members`, { body: { user, role } })
+  },
+  setRole(id: string, userId: string, role: Role): Promise<TeamMember> {
+    return request('PATCH', `/v1/teams/${enc(id)}/members/${enc(userId)}`, { body: { role } })
+  },
+  /** Also used to leave a team (userId = yourself). */
+  removeMember(id: string, userId: string): Promise<void> {
+    return request('DELETE', `/v1/teams/${enc(id)}/members/${enc(userId)}`)
+  },
+  invites: (id: string) => list<TeamInvite>(`/v1/teams/${enc(id)}/invites`),
+  createInvite(id: string, body: CreateInviteRequest = {}): Promise<CreatedInvite> {
+    return request('POST', `/v1/teams/${enc(id)}/invites`, { body })
+  },
+  revokeInvite(id: string, inviteId: string): Promise<void> {
+    return request('DELETE', `/v1/teams/${enc(id)}/invites/${enc(inviteId)}`)
+  },
+}
+
+export const invites = {
+  /** Public; 404 for invalid, expired, used or revoked codes. */
+  preview(code: string): Promise<InvitePreview> {
+    return request('GET', `/v1/invites/${enc(code)}`, { skipAuthRedirect: true })
+  },
+  accept(code: string): Promise<Team> {
+    return request('POST', '/v1/invites/accept', { body: { code } })
+  },
+  /** Public: register a new account with an invitation, then log in. */
+  signup(body: SignupRequest): Promise<SignupResponse> {
+    return request('POST', '/v1/invites/signup', { body, skipAuthRedirect: true })
+  },
+}
+
+// ---- audit log (v0.2) -------------------------------------------------------
+
+export const audit = {
+  list(filters: AuditFilters & PageParams = {}): Promise<Page<AuditEntry>> {
+    return getPage<AuditEntry>('/v1/audit', { ...filters })
+  },
+}
+
+// ---- import / export (v0.2) -------------------------------------------------
+
+export const importExport = {
+  /** Uploads a file (multipart) and returns the report; dry_run previews. */
+  importFile(file: Blob, opts: ImportOptions = {}, fileName?: string): Promise<ImportReport> {
+    const form = new FormData()
+    form.append('file', file, fileName ?? (file instanceof File ? file.name : 'import'))
+    for (const [k, v] of Object.entries(opts)) {
+      if (v !== undefined && v !== '') form.append(k, String(v))
+    }
+    return request('POST', '/v1/import', { form })
+  },
+  /** URL for a download link or window.location (cookie auth, GET). */
+  exportURL(params: ExportParams = {}): string {
+    return buildURL('/v1/export', {
+      format: params.format,
+      project_id: params.project_ids?.length ? params.project_ids.join(',') : undefined,
+      status: params.status?.length ? params.status.join(',') : undefined,
+    })
   },
 }

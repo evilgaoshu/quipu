@@ -396,7 +396,7 @@ export function createHandlers(ctx: Ctx) {
       }
       m.trust = 'human'
       bump(m)
-      pushVersion(m, r.action === 'add' ? 'approve' : r.action === 'update' ? 'update' : r.action, b.note ?? r.reason)
+      pushVersion(m, r.action === 'add' ? 'approve' : r.action === 'update' ? 'update' : r.action === 'unarchive' ? 'restore' : r.action, b.note ?? r.reason)
       Object.assign(r, { status: 'approved', decided_by: db.user.id, decided_at: nowISO(), ...(b.note ? { decision_note: b.note } : {}) })
       refreshIndex(db)
       return HttpResponse.json({ review: view(r), memory: m })

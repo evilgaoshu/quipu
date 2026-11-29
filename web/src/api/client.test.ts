@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { server, testDB } from '../test/server'
 import { ApiError, buildURL, getAll, getCsrfToken, request, setCsrfToken, setUnauthenticatedHandler, toPage } from './client'
-import { auth, memories, normalizeProject, projects } from './endpoints'
+import { auth, importExport, memories, normalizeProject, projects } from './endpoints'
 
 describe('api client', () => {
   it('builds query strings, skipping empty values', () => {
@@ -52,6 +52,38 @@ describe('api client', () => {
     const err = await request('GET', '/v1/memories/nope').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect(err).toMatchObject({ status: 404, code: 'not_found', message: 'memory not found' })
+  })
+
+  it('exposes error.field for validation errors', async () => {
+    server.use(http.post('/v1/teams', () => HttpResponse.json({ error: { code: 'invalid_argument', message: 'name must not be empty', field: 'name' } }, { status: 400 })))
+    const err = (await request('POST', '/v1/teams', { body: { name: '' } }).catch((e: unknown) => e)) as ApiError
+    expect(err.field).toBe('name')
+    const plain = (await request('GET', '/v1/memories/nope').catch((e: unknown) => e)) as ApiError
+    expect(plain.field).toBeUndefined()
+  })
+
+  it('uploads imports as multipart and builds export URLs', async () => {
+    setCsrfToken('csrf-mock-token')
+    const report = { format: 'mem0', dry_run: true, total: 0, created: 0, updated: 0, unchanged: 0, duplicates: 0, skipped: 0, errors: 0, projects_created: [], items: [] }
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(report), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    try {
+      const rep = await importExport.importFile(new Blob(['[]'], { type: 'application/json' }), { format: 'mem0', dry_run: true }, 'memories.json')
+      expect(rep.dry_run).toBe(true)
+      const [url, init] = spy.mock.calls[0]!
+      expect(String(url)).toMatch(/\/v1\/import$/)
+      const headers = init?.headers as Record<string, string>
+      // No JSON content type: the browser sets the multipart boundary.
+      expect(headers['Content-Type']).toBeUndefined()
+      expect(headers['X-CSRF-Token']).toBe('csrf-mock-token')
+      const form = init?.body as FormData
+      expect(form).toBeInstanceOf(FormData)
+      expect(form.get('format')).toBe('mem0')
+      expect(form.get('dry_run')).toBe('true')
+      expect((form.get('file') as File).name).toBe('memories.json')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(importExport.exportURL({ format: 'markdown', project_ids: ['a', 'b'] })).toBe('/v1/export?format=markdown&project_id=a%2Cb')
   })
 
   it('falls back to a status-derived code when the body is not the envelope', async () => {
