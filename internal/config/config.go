@@ -56,6 +56,8 @@ type Config struct {
 	Search    SearchConfig    `toml:"search"`
 	Client    ClientConfig    `toml:"client"`
 	Auth      AuthConfig      `toml:"auth"`
+	Capture   CaptureConfig   `toml:"capture"`
+	Inject    InjectConfig    `toml:"inject"`
 }
 
 // ServerConfig configures `quipu serve`.
@@ -155,6 +157,8 @@ func Default(home string) *Config {
 		Search:    SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
 		Client:    ClientConfig{Timeout: Duration(2 * time.Second)},
 		Auth:      defaultAuth(),
+		Capture:   defaultCapture(),
+		Inject:    defaultInject(),
 	}
 }
 
@@ -306,6 +310,12 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("index.backend %q: want sqlite|qdrant", c.Index.Backend))
 	}
 	if err := c.Auth.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Capture.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Inject.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {

@@ -1,0 +1,390 @@
+package harness
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode/utf8"
+)
+
+// Limits applied when reading transcripts. Tool output is the bulk of a
+// coding transcript and rarely holds durable knowledge, so it is cut hard.
+const (
+	MaxMessageChars = 4000
+	MaxToolChars    = 600
+	MaxReadBytes    = 2 << 20 // raw transcript bytes per read
+	MaxBatchChars   = 200000  // message characters per upload
+)
+
+// ReadResult is the outcome of an incremental transcript read.
+type ReadResult struct {
+	Messages []Message
+	// Offset is where the next read should start (end of the last complete
+	// line consumed).
+	Offset int64
+	// Reset is true when the file was shorter than the requested offset
+	// (rewritten); reading restarted from 0.
+	Reset bool
+	// More is true when the read stopped at a size limit before the end.
+	More bool
+}
+
+// ReadTranscript reads the complete JSONL lines of path after offset and
+// converts them to messages. Lines that cannot be parsed are skipped: the
+// harnesses do not promise a stable transcript format.
+func ReadTranscript(h Name, path string, offset int64) (*ReadResult, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	res := &ReadResult{Offset: offset}
+	if offset > st.Size() {
+		offset, res.Reset = 0, true
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	r := bufio.NewReaderSize(io.LimitReader(f, MaxReadBytes), 64<<10)
+	pos := offset
+	chars := 0
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			msgs := ParseLine(h, line)
+			for _, m := range msgs {
+				chars += utf8.RuneCountInString(m.Content)
+			}
+			res.Messages = append(res.Messages, msgs...)
+			pos += int64(len(line))
+			if chars >= MaxBatchChars {
+				res.More = pos < st.Size()
+				break
+			}
+		} else if len(line) > 0 && pos+int64(len(line)) >= offset+MaxReadBytes {
+			// Cut by the read limit. A single line larger than the limit is
+			// skipped; otherwise the next read continues at this line.
+			if pos == offset {
+				pos += int64(len(line))
+			}
+			res.More = true
+			break
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			if pos-offset >= MaxReadBytes {
+				res.More = true
+			}
+			break
+		}
+	}
+	res.Offset = pos
+	return res, nil
+}
+
+// ParseLine converts one transcript JSONL line to zero or more messages.
+func ParseLine(h Name, line []byte) []Message {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(line, &raw) != nil {
+		return nil
+	}
+	var msgs []Message
+	switch h {
+	case ClaudeCode:
+		msgs = parseClaude(raw)
+	case Codex:
+		msgs = parseCodex(raw)
+	default:
+		msgs = parseGeneric(raw)
+	}
+	out := msgs[:0]
+	for _, m := range msgs {
+		m.Content = StripInjected(m.Content)
+		if m.Content == "" {
+			continue
+		}
+		limit := MaxMessageChars
+		if m.Role == "tool" {
+			limit = MaxToolChars
+		}
+		m.Content = truncate(m.Content, limit)
+		out = append(out, m)
+	}
+	return out
+}
+
+func str(raw map[string]json.RawMessage, key string) string {
+	var s string
+	if v, ok := raw[key]; ok {
+		_ = json.Unmarshal(v, &s)
+	}
+	return s
+}
+
+func truncate(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n]) + " …[truncated]"
+}
+
+// contentBlock is an Anthropic-style content block.
+type contentBlock struct {
+	Type    string          `json:"type"`
+	Text    string          `json:"text"`
+	Name    string          `json:"name"`
+	Input   json.RawMessage `json:"input"`
+	Content json.RawMessage `json:"content"`
+}
+
+// parseClaude reads Claude Code's ~/.claude/projects/<slug>/<session>.jsonl:
+// {"type":"user"|"assistant","message":{"role","content":string|[blocks]},
+// "isMeta":bool,"timestamp":...}. Attachments (hook output, i.e. our own
+// injections), summaries and meta messages are skipped.
+func parseClaude(raw map[string]json.RawMessage) []Message {
+	typ := str(raw, "type")
+	if typ != "user" && typ != "assistant" {
+		return nil
+	}
+	var meta bool
+	if v, ok := raw["isMeta"]; ok {
+		_ = json.Unmarshal(v, &meta)
+	}
+	if meta {
+		return nil
+	}
+	var msg struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw["message"], &msg) != nil {
+		return nil
+	}
+	at := str(raw, "timestamp")
+	var s string
+	if json.Unmarshal(msg.Content, &s) == nil {
+		if isCommandEcho(s) {
+			return nil
+		}
+		return []Message{{Role: typ, Content: s, At: at}}
+	}
+	var blocks []contentBlock
+	if json.Unmarshal(msg.Content, &blocks) != nil {
+		return nil
+	}
+	var out []Message
+	var text []string
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if !isCommandEcho(b.Text) {
+				text = append(text, b.Text)
+			}
+		case "tool_use":
+			out = append(out, Message{Role: "tool", Content: toolCall(b.Name, b.Input), At: at})
+		case "tool_result":
+			out = append(out, Message{Role: "tool", Content: "[tool result] " + blockText(b.Content), At: at})
+		}
+	}
+	if len(text) > 0 {
+		out = append([]Message{{Role: typ, Content: strings.Join(text, "\n"), At: at}}, out...)
+	}
+	return out
+}
+
+// isCommandEcho reports local slash-command plumbing in Claude Code
+// transcripts (<command-name>, <local-command-stdout>, ...).
+func isCommandEcho(s string) bool {
+	t := strings.TrimSpace(s)
+	return strings.HasPrefix(t, "<command-name>") || strings.HasPrefix(t, "<local-command-") ||
+		strings.HasPrefix(t, "<command-message>") || strings.HasPrefix(t, "Caveat: The messages below were generated")
+}
+
+func blockText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []contentBlock
+	if json.Unmarshal(raw, &blocks) == nil {
+		var parts []string
+		for _, b := range blocks {
+			if b.Text != "" {
+				parts = append(parts, b.Text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
+
+func toolCall(name string, input json.RawMessage) string {
+	in := strings.TrimSpace(string(input))
+	// Prefer the command / file of common tools for readability.
+	var m map[string]any
+	if json.Unmarshal(input, &m) == nil {
+		for _, k := range []string{"command", "cmd", "file_path", "path", "pattern", "query", "url"} {
+			switch v := m[k].(type) {
+			case string:
+				in = v
+			case []any:
+				parts := make([]string, 0, len(v))
+				for _, p := range v {
+					parts = append(parts, fmt.Sprint(p))
+				}
+				in = strings.Join(parts, " ")
+			default:
+				continue
+			}
+			break
+		}
+	}
+	return "[tool " + name + "] " + in
+}
+
+// parseCodex reads Codex rollout files ($CODEX_HOME/sessions/.../rollout-*.jsonl):
+// {"type":"response_item","payload":{"type":"message","role","content":[{"type":"input_text"|"output_text","text"}]}}
+// plus function_call / function_call_output items. developer and system
+// messages (instructions, our injected context) and the environment and
+// AGENTS.md preambles Codex sends as user messages are skipped.
+func parseCodex(raw map[string]json.RawMessage) []Message {
+	if str(raw, "type") != "response_item" {
+		return nil
+	}
+	at := str(raw, "timestamp")
+	var p struct {
+		Type      string          `json:"type"`
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
+		Name      string          `json:"name"`
+		Arguments string          `json:"arguments"`
+		Input     json.RawMessage `json:"input"`
+		Output    json.RawMessage `json:"output"`
+	}
+	if json.Unmarshal(raw["payload"], &p) != nil {
+		return nil
+	}
+	switch {
+	case p.Type == "message":
+		if p.Role != "user" && p.Role != "assistant" {
+			return nil
+		}
+		var blocks []contentBlock
+		var parts []string
+		if json.Unmarshal(p.Content, &blocks) == nil {
+			for _, b := range blocks {
+				if b.Text != "" {
+					parts = append(parts, b.Text)
+				}
+			}
+		}
+		text := strings.Join(parts, "\n")
+		t := strings.TrimSpace(text)
+		if p.Role == "user" && (strings.HasPrefix(t, "<environment_context>") || strings.HasPrefix(t, "<user_instructions>") ||
+			strings.HasPrefix(t, "# AGENTS.md instructions") || strings.HasPrefix(t, "<permissions instructions>")) {
+			return nil
+		}
+		return []Message{{Role: p.Role, Content: text, At: at}}
+	case strings.HasSuffix(p.Type, "_output"):
+		out := ""
+		var s string
+		if json.Unmarshal(p.Output, &s) == nil {
+			out = s
+			// shell outputs are often JSON {"output": "...", "metadata": ...}
+			var inner struct {
+				Output string `json:"output"`
+			}
+			if json.Unmarshal([]byte(s), &inner) == nil && inner.Output != "" {
+				out = inner.Output
+			}
+		} else {
+			var inner struct {
+				Output  string `json:"output"`
+				Content string `json:"content"`
+			}
+			if json.Unmarshal(p.Output, &inner) == nil {
+				out = inner.Output + inner.Content
+			}
+		}
+		return []Message{{Role: "tool", Content: "[tool result] " + out, At: at}}
+	case strings.HasSuffix(p.Type, "_call"):
+		input := p.Input
+		if p.Arguments != "" {
+			input = json.RawMessage(p.Arguments)
+		}
+		name := p.Name
+		if name == "" {
+			name = strings.TrimSuffix(p.Type, "_call")
+		}
+		return []Message{{Role: "tool", Content: toolCall(name, input), At: at}}
+	}
+	return nil
+}
+
+// parseGeneric handles transcripts whose exact format is not pinned down
+// (Gemini CLI): a role-like field and a text-like field anywhere at the top
+// level or inside "message".
+func parseGeneric(raw map[string]json.RawMessage) []Message {
+	if m, ok := raw["message"]; ok {
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(m, &inner) == nil {
+			if msgs := parseGeneric(inner); len(msgs) > 0 {
+				return msgs
+			}
+		}
+	}
+	role := strings.ToLower(str(raw, "role"))
+	if role == "" {
+		role = strings.ToLower(str(raw, "type"))
+	}
+	switch role {
+	case "user", "human":
+		role = "user"
+	case "model", "assistant", "gemini", "ai":
+		role = "assistant"
+	default:
+		return nil
+	}
+	text := str(raw, "content")
+	if text == "" {
+		text = str(raw, "text")
+	}
+	if text == "" {
+		text = blockText(raw["content"])
+	}
+	if text == "" {
+		var parts []struct {
+			Text    string `json:"text"`
+			Thought bool   `json:"thought"`
+		}
+		if json.Unmarshal(raw["parts"], &parts) == nil {
+			var ss []string
+			for _, p := range parts {
+				if p.Text != "" && !p.Thought {
+					ss = append(ss, p.Text)
+				}
+			}
+			text = strings.Join(ss, "\n")
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	return []Message{{Role: role, Content: text, At: str(raw, "timestamp")}}
+}

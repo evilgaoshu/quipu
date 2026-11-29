@@ -1,10 +1,35 @@
 package app
 
-import "context"
+import (
+	"context"
 
-// HooksDeps is owned by the hooks / injection / extraction milestone (internal/hook, internal/inject, internal/extract, internal/secrets).
-// Add fields here; they are promoted onto App.
-type HooksDeps struct{}
+	"github.com/evilgaoshu/quipu/internal/capture"
+	"github.com/evilgaoshu/quipu/internal/extract"
+	"github.com/evilgaoshu/quipu/internal/inject"
+	"github.com/evilgaoshu/quipu/internal/provider"
+)
 
-// initHooks constructs HooksDeps. Called by New.
-func (a *App) initHooks(ctx context.Context) error { return nil }
+// HooksDeps is owned by the hooks / injection / extraction milestone
+// (internal/capture, internal/inject, internal/extract, internal/secrets;
+// REST in internal/api/hooks, client in internal/hook).
+type HooksDeps struct {
+	// Capture records harness sessions and their redacted fragments.
+	Capture *capture.Service
+	// Inject selects and renders memories for session start and prompts.
+	Inject *inject.Engine
+	// Extract runs extract_session jobs.
+	Extract *extract.Extractor
+}
+
+// initHooks constructs HooksDeps, registers the extract_session job and the
+// capture sweeper (idle sessions, retention). Called by New after
+// initRetrieval.
+func (a *App) initHooks(ctx context.Context) error {
+	cs := capture.New(a.Store, a.Authz, a.Projects, a.Jobs, a.Config.Capture, a.Logger)
+	inj := inject.New(a.Store, a.Authz, a.Search, a.Config.Inject, a.Logger)
+	x := extract.New(a.Store, a.Memories, cs, a.Search, func() provider.LLM { return a.LLM() }, a.Config.Capture, a.Logger)
+	x.Register(a.Jobs)
+	a.HooksDeps = HooksDeps{Capture: cs, Inject: inj, Extract: x}
+	a.AddBackground("capture-sweeper", cs.Run)
+	return nil
+}

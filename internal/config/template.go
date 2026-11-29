@@ -47,6 +47,18 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 # session_idle = "168h"        # sliding idle timeout [QUIPU_SESSION_IDLE]
 # session_max_age = "720h"     # absolute lifetime [QUIPU_SESSION_MAX_AGE]
 # cookie_secure = false        # force Secure cookies (automatic over HTTPS) [QUIPU_COOKIE_SECURE]
+
+# Session capture from harness hooks and automatic extraction.
+[capture]
+# retain = "days"              # days: keep redacted session fragments retain_days; none: delete them once extracted [QUIPU_CAPTURE_RETAIN]
+# retain_days = 7              # [QUIPU_CAPTURE_RETAIN_DAYS]
+# extract_tokens = 8000        # extract at a turn end once this many tokens are pending [QUIPU_CAPTURE_EXTRACT_TOKENS]
+# idle_timeout = "30m"         # close and extract sessions that stop reporting [QUIPU_CAPTURE_IDLE_TIMEOUT]
+
+# Automatic injection at session start and per prompt (budgets are per project).
+[inject]
+# max_chars = 6000             # hard cap per injection [QUIPU_INJECT_MAX_CHARS]
+# min_score = 0.62             # minimum similarity for prompt injection [QUIPU_INJECT_MIN_SCORE]
 `
 
 // EnsureHome creates the data directory with mode 0700 if it does not exist.

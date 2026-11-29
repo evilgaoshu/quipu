@@ -1,10 +1,271 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
-// Placeholder: replace this file when implementing `quipu install` (v0.1 M4).
+	"github.com/BurntSushi/toml"
+	"github.com/spf13/cobra"
+
+	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/hook"
+	"github.com/evilgaoshu/quipu/internal/install"
+	"github.com/evilgaoshu/quipu/internal/service"
+)
+
 func init() {
-	addCommand(func(*globalFlags) *cobra.Command {
-		return notImplemented("install <harness>", "Install the integration for a harness (claude-code, codex, gemini-cli, ...)", "v0.1 M4")
-	})
+	addCommand(func(g *globalFlags) *cobra.Command { return newInstallCmd(g, false) })
+	addCommand(func(g *globalFlags) *cobra.Command { return newInstallCmd(g, true) })
+}
+
+type installFlags struct {
+	scope, server, hookMode, keyEnv, apiKey, agentName string
+	codexHome, projectDir, bin                         string
+	dryRun, approveWrites, noTrust, createAgent        bool
+}
+
+func newInstallCmd(g *globalFlags, uninstall bool) *cobra.Command {
+	var f installFlags
+	use, short := "install <harness>", "Install Quipu hooks and the MCP server into a harness (claude-code, codex, gemini-cli)"
+	long := `Write Quipu's hooks and MCP server entry into a harness's configuration.
+
+  claude-code  ~/.claude/settings.json (hooks, tool permissions) and ~/.claude.json (MCP);
+               --scope project: .claude/settings.json and .mcp.json
+  codex        $CODEX_HOME/hooks.json and config.toml (MCP, hook trust hashes)
+  gemini-cli   ~/.gemini/settings.json (hooks and MCP)
+
+Existing configuration is merged, not replaced; each changed file is backed up
+next to itself (*.quipu-backup-<time>). Running it again updates Quipu's entries
+in place. --dry-run prints the diff without writing anything.
+
+--create-agent creates an agent and API key for this harness (needs the local
+Quipu database, i.e. run it where the server runs) and stores the key in
+<home>/client.toml for the hook client.`
+	if uninstall {
+		use, short = "uninstall <harness>", "Remove Quipu's hooks and MCP server from a harness"
+		long = `Remove only what "quipu install" added: hooks that run "quipu hook" or post to
+/v1/hooks, the pre-approved Quipu tools, and the "quipu" MCP server if Quipu created
+it. Changed files are backed up first; --dry-run prints the diff.`
+	}
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Long:  long,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			h, err := harness.Parse(args[0])
+			if err != nil {
+				return err
+			}
+			return runInstall(cmd.Context(), g, cmd.OutOrStdout(), h, f, uninstall)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&f.scope, "scope", "user", "user (home directory) or project (current directory)")
+	fl.StringVar(&f.projectDir, "project-dir", "", "project directory for --scope project (default: current directory)")
+	fl.StringVar(&f.server, "server", "", "Quipu server URL (default: client.server_url, server.public_url or the listen address)")
+	fl.BoolVar(&f.dryRun, "dry-run", false, "print the changes as a diff without writing")
+	fl.StringVar(&f.keyEnv, "key-env", "QUIPU_API_KEY", "environment variable that holds the API key")
+	fl.StringVar(&f.codexHome, "codex-home", "", "Codex home (default $CODEX_HOME or ~/.codex)")
+	fl.StringVar(&f.bin, "quipu-bin", "", "path of the quipu binary used by command hooks (default: this executable)")
+	if !uninstall {
+		fl.StringVar(&f.hookMode, "hook-mode", "auto", "claude-code: auto (http hooks for injection when the server is local), command or http")
+		fl.BoolVar(&f.approveWrites, "approve-writes", false, "also pre-approve memory_add, memory_update and memory_archive")
+		fl.BoolVar(&f.noTrust, "no-trust-hooks", false, "codex: do not write hook trust hashes (approve the hooks in the TUI with /hooks)")
+		fl.BoolVar(&f.createAgent, "create-agent", false, "create an agent and API key for this harness and save the key to <home>/client.toml")
+		fl.StringVar(&f.agentName, "agent-name", "", "name of the agent created by --create-agent (default <harness>@<hostname>)")
+		fl.StringVar(&f.apiKey, "api-key", "", "save this API key to <home>/client.toml for the hook client")
+	}
+	return cmd
+}
+
+func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Name, f installFlags, uninstall bool) error {
+	cfg, cfgErr := g.loadConfig()
+	quipuHome := hook.ResolveHome(g.home, os.Getenv)
+	server := f.server
+	if server == "" {
+		if st, err := hook.LoadSettings(quipuHome, os.Getenv); err == nil && st.URL != hook.DefaultURL {
+			server = st.URL
+		} else if cfgErr == nil {
+			server = cfg.ServerURL()
+		}
+	}
+	bin := f.bin
+	if bin == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		bin = exe
+	}
+	opts := install.Options{
+		Harness: h, Scope: install.Scope(f.scope), ProjectDir: f.projectDir, CodexHome: f.codexHome,
+		QuipuHome: quipuHome, QuipuBin: bin, ServerURL: server, KeyEnv: f.keyEnv, HookMode: f.hookMode,
+		ApproveWrites: f.approveWrites, TrustHooks: !f.noTrust,
+	}
+	var plan *install.Plan
+	var err error
+	if uninstall {
+		plan, err = install.Uninstall(opts)
+	} else {
+		plan, err = install.Install(opts)
+	}
+	if err != nil {
+		return err
+	}
+	manifest, err := install.ManifestPath(opts)
+	if err != nil {
+		return err
+	}
+	verb := "install"
+	if uninstall {
+		verb = "uninstall"
+	}
+	if f.dryRun {
+		if len(plan.Changes) == 0 {
+			fmt.Fprintf(out, "quipu %s %s: nothing to change\n", verb, h)
+			return nil
+		}
+		fmt.Fprint(out, plan.Diff())
+		if f.createAgent {
+			fmt.Fprintln(out, "(--create-agent: an agent and API key would be created)")
+		}
+		return nil
+	}
+
+	var key string
+	if !uninstall {
+		key = f.apiKey
+		if f.createAgent {
+			if cfgErr != nil {
+				return cfgErr
+			}
+			name := f.agentName
+			if name == "" {
+				host, _ := os.Hostname()
+				if host == "" {
+					host = "local"
+				}
+				name = string(h) + "@" + host
+			}
+			k, err := createHarnessAgent(ctx, g, h, name, out)
+			if err != nil {
+				return err
+			}
+			key = k
+		}
+	}
+
+	if len(plan.Changes) == 0 {
+		fmt.Fprintf(out, "quipu %s %s: already up to date\n", verb, h)
+	}
+	backups, err := plan.Apply(time.Now(), manifest, out)
+	for _, b := range backups {
+		fmt.Fprintf(out, "backup %s\n", b)
+	}
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		path, err := saveClientConfig(quipuHome, server, key)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "saved the API key for the hook client to %s\n", path)
+	}
+	for _, n := range plan.Notes {
+		fmt.Fprintln(out, "note: "+n)
+	}
+	if key != "" && f.createAgent {
+		fmt.Fprintf(out, "\nAPI key (shown once): %s\nexport %s=%s\n", key, f.keyEnv, key)
+	}
+	return nil
+}
+
+// createHarnessAgent creates an agent for the harness with the default
+// grants on the user's personal projects and returns a new key. It needs
+// the local database (the user identity is the local admin).
+func createHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, out io.Writer) (string, error) {
+	a, err := g.openApp(ctx, io.Discard)
+	if err != nil {
+		return "", fmt.Errorf("--create-agent needs the local Quipu database (run it where `quipu serve` runs, or create the agent in the Web UI and pass --api-key): %w", err)
+	}
+	defer a.Close()
+	return createAgentWithKey(ctx, a, h, name, out)
+}
+
+func createAgentWithKey(ctx context.Context, a *app.App, h harness.Name, name string, out io.Writer) (string, error) {
+	p, err := defaultUser(ctx, a, "")
+	if err != nil {
+		return "", err
+	}
+	perm, err := domain.ParsePermList(defaultAgentPerms)
+	if err != nil {
+		return "", err
+	}
+	ag, err := a.Agents.Create(ctx, p, service.CreateAgentInput{Name: name, Harness: string(h), Description: "created by quipu install " + string(h)})
+	if errors.Is(err, domain.ErrConflict) {
+		return "", fmt.Errorf("an agent named %q already exists; pass --agent-name or --api-key", name)
+	}
+	if err != nil {
+		return "", err
+	}
+	list, err := a.Projects.List(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	for _, pa := range list {
+		if pa.Project.Kind == domain.ProjectPersonal && !pa.Project.Archived() {
+			if _, err := a.Grants.Put(ctx, p, ag.ID, pa.Project.ID, perm); err != nil {
+				return "", err
+			}
+			fmt.Fprintf(out, "granted %s on project %s to agent %s\n", strings.Join(perm.Strings(), ","), pa.Project.Name, ag.Name)
+		}
+	}
+	_, key, err := a.Agents.CreateKey(ctx, p, ag.ID, service.CreateKeyInput{Name: "install"})
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(out, "created agent %q (%s)\n", ag.Name, ag.ID)
+	return key, nil
+}
+
+// saveClientConfig merges server_url and api_key into <home>/client.toml
+// (mode 0600).
+func saveClientConfig(home, server, key string) (string, error) {
+	path := filepath.Join(home, hook.ClientFile)
+	var cc hook.ClientConfig
+	if b, err := os.ReadFile(path); err == nil {
+		if _, err := toml.Decode(string(b), &cc); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if server != "" {
+		cc.ServerURL = server
+	}
+	cc.APIKey = key
+	if err := config.EnsureHome(home); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("# Quipu hook client settings (written by `quipu install`). Keep this file private.\n")
+	if err := toml.NewEncoder(&b).Encode(cc); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		return "", err
+	}
+	return path, os.Chmod(path, 0o600)
 }

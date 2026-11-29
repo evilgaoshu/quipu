@@ -1,0 +1,327 @@
+// Package hook is the `quipu hook <harness> <event>` client that harnesses
+// run as a command hook. It must be fast and must never break the harness:
+//
+//   - it reads the hook input JSON on stdin, adds what only the local machine
+//     knows (git remote, branch, repository root) and, for report events
+//     (turn end, pre-compact, session end), the new part of the transcript
+//     file since the last upload, redacted locally before it leaves the
+//     machine;
+//   - it POSTs to /v1/hooks/<harness> with a short timeout (2 s for
+//     injection events, 5 s for report events) and prints the injection
+//     the server returns in the harness's format;
+//   - on any failure (no server, bad key, timeout) it prints nothing and
+//     exits 0; errors go to ~/.quipu/hook.log only.
+//
+// Upload offsets are kept per session in ~/.quipu/hook-state/.
+package hook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/evilgaoshu/quipu/internal/buildinfo"
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/secrets"
+)
+
+// Default timeouts.
+const (
+	InjectTimeout = 2 * time.Second
+	ReportTimeout = 5 * time.Second
+	DefaultURL    = "http://127.0.0.1:7737"
+	maxStdin      = 4 << 20
+	// ClientFile is the client configuration file inside the Quipu home.
+	ClientFile = "client.toml"
+)
+
+// ClientConfig is ~/.quipu/client.toml.
+type ClientConfig struct {
+	ServerURL string `toml:"server_url,omitempty"`
+	APIKey    string `toml:"api_key,omitempty"`
+	// Timeouts override the defaults ("2s").
+	InjectTimeout string `toml:"inject_timeout,omitempty"`
+	ReportTimeout string `toml:"report_timeout,omitempty"`
+}
+
+// Options configure Run.
+type Options struct {
+	Harness harness.Name
+	// Event is the hook event from the command line (harness name such as
+	// "UserPromptSubmit" or internal name such as "prompt"); the input's
+	// hook_event_name is used when empty.
+	Event  string
+	Stdin  io.Reader
+	Stdout io.Writer
+	// Home is the Quipu home (default $QUIPU_HOME or ~/.quipu).
+	Home   string
+	Getenv func(string) string
+	// HTTPClient overrides the HTTP client (tests).
+	HTTPClient *http.Client
+}
+
+// Settings are the resolved client settings.
+type Settings struct {
+	URL           string
+	Key           string
+	InjectTimeout time.Duration
+	ReportTimeout time.Duration
+}
+
+// ResolveHome returns the Quipu home of the client.
+func ResolveHome(explicit string, getenv func(string) string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if h := getenv("QUIPU_HOME"); h != "" {
+		return h
+	}
+	if uh, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(uh, ".quipu")
+	}
+	return ".quipu"
+}
+
+// LoadSettings resolves the server URL and key: QUIPU_URL (or
+// QUIPU_SERVER_URL) and QUIPU_API_KEY win over client.toml.
+func LoadSettings(home string, getenv func(string) string) (Settings, error) {
+	s := Settings{URL: DefaultURL, InjectTimeout: InjectTimeout, ReportTimeout: ReportTimeout}
+	var cc ClientConfig
+	if b, err := os.ReadFile(filepath.Join(home, ClientFile)); err == nil {
+		if _, err := toml.Decode(string(b), &cc); err != nil {
+			return s, fmt.Errorf("%s: %w", filepath.Join(home, ClientFile), err)
+		}
+	}
+	if cc.ServerURL != "" {
+		s.URL = cc.ServerURL
+	}
+	s.Key = cc.APIKey
+	if d, err := time.ParseDuration(cc.InjectTimeout); err == nil && d > 0 {
+		s.InjectTimeout = d
+	}
+	if d, err := time.ParseDuration(cc.ReportTimeout); err == nil && d > 0 {
+		s.ReportTimeout = d
+	}
+	for _, k := range []string{"QUIPU_URL", "QUIPU_SERVER_URL"} {
+		if v := strings.TrimSpace(getenv(k)); v != "" {
+			s.URL = v
+			break
+		}
+	}
+	if v := strings.TrimSpace(getenv("QUIPU_API_KEY")); v != "" {
+		s.Key = v
+	}
+	if v, err := time.ParseDuration(getenv("QUIPU_HOOK_TIMEOUT")); err == nil && v > 0 {
+		s.InjectTimeout, s.ReportTimeout = v, v
+	}
+	s.URL = strings.TrimRight(s.URL, "/")
+	return s, nil
+}
+
+// serverReply mirrors api/hooks.ClientResponse.
+type serverReply struct {
+	Output          json.RawMessage `json:"output"`
+	SessionID       string          `json:"session_id"`
+	LastEventOffset int64           `json:"last_event_offset"`
+	Appended        int             `json:"appended"`
+	ExtractQueued   bool            `json:"extract_queued"`
+	Injected        int             `json:"injected"`
+	ServerMS        int64           `json:"server_ms"`
+}
+
+// Run executes one hook invocation. It always returns 0 (fail open).
+func Run(ctx context.Context, o Options) int {
+	start := time.Now()
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	home := ResolveHome(o.Home, o.Getenv)
+	lg := newLogger(home, o.Getenv("QUIPU_HOOK_LOG") == "debug")
+	defer func() {
+		if r := recover(); r != nil {
+			lg.errorf("panic: %v", r)
+		}
+	}()
+	if err := run(ctx, o, home, lg, start); err != nil {
+		lg.errorf("%s %s: %v", o.Harness, o.Event, err)
+	}
+	return 0
+}
+
+func run(ctx context.Context, o Options, home string, lg *logger, start time.Time) error {
+	raw, err := io.ReadAll(io.LimitReader(o.Stdin, maxStdin))
+	if err != nil {
+		return fmt.Errorf("read stdin: %w", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("hook input is not a JSON object: %w", err)
+	}
+	in, err := harness.ParseInput(raw)
+	if err != nil {
+		return err
+	}
+	event := in.HookEventName
+	if event == "" {
+		event = o.Event
+		fields["hook_event_name"], _ = json.Marshal(event)
+	}
+	kind, ok := harness.KindOf(o.Harness, event)
+	if !ok {
+		if kind, ok = harness.KindOf(o.Harness, o.Event); !ok {
+			return nil // not an event Quipu handles
+		}
+	}
+	st, err := LoadSettings(home, o.Getenv)
+	if err != nil {
+		return err
+	}
+	if st.Key == "" {
+		return errors.New("no API key: set QUIPU_API_KEY or api_key in " + filepath.Join(home, ClientFile))
+	}
+	info := &harness.ClientInfo{Client: "quipu-hook/" + buildinfo.Get().Version}
+	if gi, ok := harness.ReadGit(in.Cwd); ok {
+		info.Root, info.Branch = gi.Root, gi.Branch
+		if gi.Remote != "" {
+			info.Repo = domain.NormalizeGitRemote(gi.Remote) // drops any user:token@
+		}
+	}
+	timeout := st.InjectTimeout
+	if kind.Reports() {
+		timeout = st.ReportTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client := o.HTTPClient
+	if client == nil {
+		client = &http.Client{}
+	}
+
+	var state *sessionState
+	var tpath string
+	if kind.Reports() {
+		tpath = in.Transcript()
+		if tpath != "" {
+			if _, err := os.Stat(tpath); err != nil {
+				lg.debugf("transcript %s not readable: %v", tpath, err)
+				tpath = ""
+			}
+		}
+		if tpath != "" {
+			state = loadState(home, o.Harness, in.SessionID)
+		}
+	}
+	for round := 0; ; round++ {
+		var more bool
+		if state != nil {
+			rr, err := harness.ReadTranscript(o.Harness, tpath, state.Offset)
+			if err != nil {
+				lg.errorf("read transcript %s: %v", tpath, err)
+			} else {
+				from := state.Offset
+				if rr.Reset {
+					from = 0
+				}
+				var red []string
+				for i := range rr.Messages {
+					var types []string
+					rr.Messages[i].Content, types = secrets.Redact(rr.Messages[i].Content)
+					red = append(red, types...)
+				}
+				info.Messages, info.OffsetFrom, info.OffsetTo, info.Transcript = rr.Messages, from, rr.Offset, true
+				info.Redactions = dedupe(red)
+				more = rr.More
+			}
+		}
+		b, _ := json.Marshal(info)
+		fields["quipu"] = b
+		body, _ := json.Marshal(fields)
+		rep, err := post(ctx, client, st, o.Harness, body)
+		if err != nil {
+			return err
+		}
+		if state != nil && info.Transcript {
+			state.Offset = info.OffsetTo
+			state.Transcript = tpath
+			if err := state.save(); err != nil {
+				lg.errorf("save hook state: %v", err)
+			}
+		}
+		if len(rep.Output) > 0 && string(rep.Output) != "null" {
+			if _, err := o.Stdout.Write(append(bytes.TrimSpace(rep.Output), '\n')); err != nil {
+				return err
+			}
+		}
+		lg.debugf("%s %s (%s) ok in %dms (server %dms): appended=%d injected=%d extract=%v",
+			o.Harness, event, kind, time.Since(start).Milliseconds(), rep.ServerMS, rep.Appended, rep.Injected, rep.ExtractQueued)
+		if !more || round >= 20 || ctx.Err() != nil {
+			break
+		}
+		// A long backlog: keep uploading within the timeout; the next hook
+		// call continues from the saved offset otherwise.
+	}
+	if kind == harness.SessionEnd {
+		cleanupStates(home, 30*24*time.Hour)
+	}
+	return nil
+}
+
+func post(ctx context.Context, client *http.Client, st Settings, h harness.Name, body []byte) (*serverReply, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.URL+"/v1/hooks/"+string(h)+"?client=1", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+st.Key)
+	req.Header.Set("User-Agent", "quipu-hook/"+buildinfo.Get().Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error struct {
+				Code, Message string
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(data, &e)
+		msg := e.Error.Message
+		if msg == "" {
+			msg = strings.TrimSpace(string(data))
+		}
+		return nil, fmt.Errorf("server returned %s: %s", resp.Status, domain.TruncateRunes(msg, 300))
+	}
+	var rep serverReply
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return nil, fmt.Errorf("unexpected server reply: %w", err)
+	}
+	return &rep, nil
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}

@@ -1,0 +1,71 @@
+package service
+
+import (
+	"context"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
+	"github.com/evilgaoshu/quipu/internal/store"
+)
+
+// ProposeInput is a change suggested by automatic extraction for an
+// existing memory. Nothing is applied: the change waits in the review queue.
+type ProposeInput struct {
+	// Op is "update" or "archive".
+	Op string
+	// Content is the proposed full content (update).
+	Content string
+	// Reason is shown to the reviewer.
+	Reason string
+	// SessionID links the review to the harness session (sessions.id).
+	SessionID string
+}
+
+// Propose queues a change to an existing memory for human review, whatever
+// the memory's trust level. Automatic extraction never edits memories
+// directly: a contradiction found in a session becomes a review item. The
+// principal needs update permission on the memory's project.
+func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id string, in ProposeInput) (*MutationResult, error) {
+	if err := requirePrincipal(p); err != nil {
+		return nil, err
+	}
+	proposed := map[string]any{}
+	var redacted []string
+	switch in.Op {
+	case "update":
+		raw := in.Content
+		redacted = secrets.RedactAll(&raw)
+		c, err := domain.NormalizeContent(raw)
+		if err != nil {
+			return nil, err
+		}
+		proposed["content"] = c
+	case "archive":
+		proposed["status"] = domain.StatusArchived
+	default:
+		return nil, domain.Invalidf("propose: op %q: want update|archive", in.Op)
+	}
+	res := &MutationResult{Redacted: redacted}
+	err := s.st.InTx(ctx, func(q *store.Q) error {
+		m, err := q.GetMemory(ctx, id)
+		if err != nil {
+			return err
+		}
+		if m.Status == domain.StatusDeleted {
+			return domain.NotFoundf("memory not found")
+		}
+		if err := s.requireOnMemory(ctx, p, m, domain.PermUpdate); err != nil {
+			return err
+		}
+		rv, err := s.queueReview(ctx, q, p, m, in.Op, proposed, in.Reason, in.SessionID)
+		if err != nil {
+			return err
+		}
+		res.Memory, res.Review = m, rv
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}

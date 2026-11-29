@@ -1,0 +1,260 @@
+// Package harness describes the coding-agent harnesses Quipu integrates
+// with (Claude Code, Codex CLI, Gemini CLI): their hook event names and
+// input JSON, the injection output format they understand, and their
+// transcript files. It is shared by the server (internal/api/hooks) and the
+// hook client (internal/hook), so it must stay free of server dependencies.
+//
+// See docs/research/harnesses.md for the measured behaviour this is based on.
+package harness
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Name identifies a harness.
+type Name string
+
+// Supported harnesses.
+const (
+	ClaudeCode Name = "claude-code"
+	Codex      Name = "codex"
+	GeminiCLI  Name = "gemini-cli"
+)
+
+// All lists the supported harnesses.
+var All = []Name{ClaudeCode, Codex, GeminiCLI}
+
+// Parse validates a harness name (accepting a few aliases).
+func Parse(s string) (Name, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "claude-code", "claude", "claudecode":
+		return ClaudeCode, nil
+	case "codex", "codex-cli":
+		return Codex, nil
+	case "gemini-cli", "gemini":
+		return GeminiCLI, nil
+	}
+	return "", fmt.Errorf("unknown harness %q: want claude-code, codex or gemini-cli", s)
+}
+
+// Kind is Quipu's harness-neutral event (design §11).
+type Kind string
+
+// Internal events.
+const (
+	SessionStart Kind = "session-start" // inject pinned + context-ranked auto memories
+	Prompt       Kind = "prompt"        // inject memories relevant to the prompt
+	TurnEnd      Kind = "turn-end"      // report the new transcript fragment
+	PreCompact   Kind = "pre-compact"   // report and extract before context is lost
+	SessionEnd   Kind = "session-end"   // report, close the session and extract
+)
+
+// Injects reports whether the event can carry injected context.
+func (k Kind) Injects() bool { return k == SessionStart || k == Prompt }
+
+// Reports reports whether the event uploads transcript fragments.
+func (k Kind) Reports() bool { return k == TurnEnd || k == PreCompact || k == SessionEnd }
+
+// KindOf maps a harness hook_event_name (or an internal event name) to an
+// internal event. ok is false for events Quipu does not handle.
+//
+// Gemini CLI's PreCompress fires after every headless turn whether or not
+// it compresses, so it is treated as a turn end (extraction is still
+// triggered by volume), not as a compaction.
+func KindOf(h Name, event string) (Kind, bool) {
+	switch Kind(event) {
+	case SessionStart, Prompt, TurnEnd, PreCompact, SessionEnd:
+		return Kind(event), true
+	}
+	switch h {
+	case GeminiCLI:
+		switch event {
+		case "SessionStart":
+			return SessionStart, true
+		case "BeforeAgent":
+			return Prompt, true
+		case "AfterAgent", "PreCompress":
+			return TurnEnd, true
+		case "SessionEnd":
+			return SessionEnd, true
+		}
+	default: // Claude Code and Codex share event names
+		switch event {
+		case "SessionStart":
+			return SessionStart, true
+		case "UserPromptSubmit":
+			return Prompt, true
+		case "Stop":
+			return TurnEnd, true
+		case "PreCompact":
+			return PreCompact, true
+		case "SessionEnd":
+			return SessionEnd, true
+		}
+	}
+	return "", false
+}
+
+// HookEventName returns the harness's own name for an internal event, as
+// used in the hookSpecificOutput.hookEventName field and in hook configs.
+func HookEventName(h Name, k Kind) string {
+	if h == GeminiCLI {
+		switch k {
+		case SessionStart:
+			return "SessionStart"
+		case Prompt:
+			return "BeforeAgent"
+		case TurnEnd:
+			return "AfterAgent"
+		case PreCompact:
+			return "PreCompress"
+		case SessionEnd:
+			return "SessionEnd"
+		}
+		return ""
+	}
+	switch k {
+	case SessionStart:
+		return "SessionStart"
+	case Prompt:
+		return "UserPromptSubmit"
+	case TurnEnd:
+		return "Stop"
+	case PreCompact:
+		return "PreCompact"
+	case SessionEnd:
+		return "SessionEnd"
+	}
+	return ""
+}
+
+// Events lists the hook events Quipu installs for a harness.
+func Events(h Name) []Kind {
+	if h == GeminiCLI {
+		// PreCompress maps to TurnEnd; installing both would report twice.
+		return []Kind{SessionStart, Prompt, TurnEnd, SessionEnd}
+	}
+	return []Kind{SessionStart, Prompt, TurnEnd, PreCompact, SessionEnd}
+}
+
+// Input is the hook input JSON. The three harnesses share these fields
+// (Codex adds turn_id and model, Gemini CLI uses prompt_response for the
+// final reply). Unknown fields are ignored.
+type Input struct {
+	SessionID      string  `json:"session_id"`
+	TranscriptPath *string `json:"transcript_path"`
+	Cwd            string  `json:"cwd"`
+	HookEventName  string  `json:"hook_event_name"`
+	// SessionStart: startup | resume | clear | compact.
+	Source string `json:"source,omitempty"`
+	// UserPromptSubmit / BeforeAgent.
+	Prompt string `json:"prompt,omitempty"`
+	// Stop (Claude Code, Codex).
+	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+	// AfterAgent (Gemini CLI).
+	PromptResponse string `json:"prompt_response,omitempty"`
+	StopHookActive bool   `json:"stop_hook_active,omitempty"`
+	// SessionEnd.
+	Reason string `json:"reason,omitempty"`
+	// PreCompact.
+	Trigger string `json:"trigger,omitempty"`
+	// Codex.
+	TurnID string `json:"turn_id,omitempty"`
+	Model  string `json:"model,omitempty"`
+
+	// Quipu is added by `quipu hook`: local context the server cannot see.
+	Quipu *ClientInfo `json:"quipu,omitempty"`
+}
+
+// Transcript returns the transcript path ("" when null or absent).
+func (in *Input) Transcript() string {
+	if in.TranscriptPath == nil {
+		return ""
+	}
+	return *in.TranscriptPath
+}
+
+// FinalReply returns the last assistant message of a turn-end event.
+func (in *Input) FinalReply() string {
+	if in.LastAssistantMessage != "" {
+		return in.LastAssistantMessage
+	}
+	return in.PromptResponse
+}
+
+// ClientInfo is what the local hook client adds to the event.
+type ClientInfo struct {
+	// Client identifies the sender ("quipu-hook/<version>").
+	Client string `json:"client,omitempty"`
+	// Repo is the git remote (origin) of the working directory.
+	Repo string `json:"repo,omitempty"`
+	// Branch is the current git branch.
+	Branch string `json:"branch,omitempty"`
+	// Root is the repository root directory.
+	Root string `json:"root,omitempty"`
+	// Messages are new transcript messages since OffsetFrom, already
+	// redacted locally.
+	Messages []Message `json:"messages,omitempty"`
+	// OffsetFrom and OffsetTo are byte offsets into the transcript file
+	// covered by Messages.
+	OffsetFrom int64 `json:"offset_from,omitempty"`
+	OffsetTo   int64 `json:"offset_to,omitempty"`
+	// Transcript is true when Messages came from the transcript file (so
+	// the server must not also record the prompt / final reply fields).
+	Transcript bool `json:"transcript,omitempty"`
+	// Redactions are the secret types the client removed.
+	Redactions []string `json:"redactions,omitempty"`
+}
+
+// Message is one transcript message.
+type Message struct {
+	Role    string `json:"role"` // user | assistant | tool
+	Content string `json:"content"`
+	// At is the message time as given by the transcript (optional).
+	At string `json:"at,omitempty"`
+}
+
+// ParseInput decodes a hook input.
+func ParseInput(b []byte) (*Input, error) {
+	var in Input
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, fmt.Errorf("hook input is not valid JSON: %w", err)
+	}
+	return &in, nil
+}
+
+// InjectOutput is the JSON a harness accepts to add context from a
+// SessionStart or prompt hook. All three supported harnesses read
+// hookSpecificOutput.additionalContext (measured, docs/research/harnesses.md
+// §1.2); event is the harness's hook_event_name.
+func InjectOutput(h Name, event, text string) []byte {
+	out := map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     event,
+			"additionalContext": text,
+		},
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
+// ---- injected-context hygiene ----
+
+var (
+	ownBlock      = regexp.MustCompile(`(?s)<quipu-memories\b.*?</quipu-memories>`)
+	escapedBlock  = regexp.MustCompile(`(?s)&lt;quipu-memories\b.*?&lt;/quipu-memories&gt;`)
+	systemReminds = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
+)
+
+// StripInjected removes Quipu's own injected blocks and harness system
+// reminders from transcript text, so injected memories are never fed back
+// into extraction.
+func StripInjected(s string) string {
+	s = ownBlock.ReplaceAllString(s, "")
+	s = escapedBlock.ReplaceAllString(s, "")
+	s = systemReminds.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}

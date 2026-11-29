@@ -1,0 +1,368 @@
+// Package capture records harness sessions reported by hooks: it creates
+// and updates the sessions row (harness, harness session id, repo, branch,
+// cwd, agent), binds the session to projects with the binding rules,
+// stores redacted transcript fragments (session_events), decides when to
+// queue extraction, and enforces the retention policy.
+package capture
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/authz"
+	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/jobs"
+	"github.com/evilgaoshu/quipu/internal/secrets"
+	"github.com/evilgaoshu/quipu/internal/service"
+	"github.com/evilgaoshu/quipu/internal/store"
+	"github.com/evilgaoshu/quipu/internal/tokens"
+)
+
+// JobExtract is the job type of session extraction (internal/extract).
+const JobExtract = "extract_session"
+
+// ExtractPayload is the payload of an extract_session job.
+type ExtractPayload struct {
+	SessionID string `json:"session_id"`
+	// Reason is why the job was queued (turn-end volume, pre-compact,
+	// session-end, idle).
+	Reason string `json:"reason,omitempty"`
+}
+
+// Service implements session capture.
+type Service struct {
+	st       *store.Store
+	az       *authz.Authorizer
+	projects *service.ProjectService
+	q        *jobs.Queue
+	cfg      config.CaptureConfig
+	log      *slog.Logger
+	now      func() time.Time
+}
+
+// New returns the capture service.
+func New(st *store.Store, az *authz.Authorizer, projects *service.ProjectService, q *jobs.Queue,
+	cfg config.CaptureConfig, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Service{st: st, az: az, projects: projects, q: q, cfg: cfg, log: log.With("component", "capture"), now: domain.Now}
+}
+
+// Config returns the capture configuration.
+func (s *Service) Config() config.CaptureConfig { return s.cfg }
+
+// TouchInput identifies a session and its working context.
+type TouchInput struct {
+	Harness    harness.Name
+	ExternalID string
+	Repo       string // git remote, any spelling
+	Branch     string
+	Cwd        string
+	// Root is the repository root (for path scopes), if known.
+	Root  string
+	Model string
+}
+
+// Touch records that a session is active and returns it, bound to its
+// projects. Only agents have harness sessions.
+func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput) (*store.HarnessSession, error) {
+	if p == nil || !p.IsAgent() {
+		return nil, domain.Forbiddenf("hooks must be called with an agent API key")
+	}
+	ext := strings.TrimSpace(in.ExternalID)
+	if ext == "" {
+		return nil, domain.Invalidf("session_id is required")
+	}
+	if len(ext) > 200 {
+		return nil, domain.Invalidf("session_id is too long")
+	}
+	repo := ""
+	if in.Repo != "" {
+		repo = domain.NormalizeGitRemote(in.Repo)
+	}
+	meta := map[string]any{}
+	if in.Root != "" {
+		meta["root"] = in.Root
+	}
+	if in.Model != "" {
+		meta["model"] = in.Model
+	}
+	prev, _, _ := s.lookup(ctx, p.AgentID, string(in.Harness), ext)
+	sess, err := s.st.UpsertHarnessSession(ctx, &store.HarnessSession{
+		AgentID: p.AgentID, Harness: string(in.Harness), ExternalID: ext,
+		Repo: repo, Branch: strings.TrimSpace(in.Branch), Cwd: strings.TrimSpace(in.Cwd),
+		Meta: meta, LastSeenAt: s.now(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	rebind := prev == nil || sess.ProjectID == "" || prev.Repo != sess.Repo || prev.Cwd != sess.Cwd
+	if rebind {
+		pid, personal := s.Bind(ctx, p, service.WorkContext{Repo: sess.Repo, Cwd: sess.Cwd})
+		if pid != sess.ProjectID || personal != sess.PersonalProjectID {
+			if err := s.st.SetSessionProjects(ctx, sess.ID, pid, personal); err != nil {
+				return nil, err
+			}
+			sess.ProjectID, sess.PersonalProjectID = pid, personal
+		}
+	}
+	return sess, nil
+}
+
+func (s *Service) lookup(ctx context.Context, agentID, h, ext string) (*store.HarnessSession, bool, error) {
+	ref, ok, err := s.st.LookupHarnessSession(ctx, agentID, ext)
+	if err != nil || !ok || ref.Harness != h {
+		return nil, false, err
+	}
+	sess, err := s.st.GetHarnessSession(ctx, ref.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	return sess, true, nil
+}
+
+// Bind chooses the projects a session's knowledge is written to:
+// projectID by the write-target rules (a writable project bound to the
+// repo/cwd, else the only writable project, else the only writable global
+// one), personalID the agent's writable global personal project (user
+// preferences; falls back to projectID). Either may be "" when nothing
+// fits.
+func (s *Service) Bind(ctx context.Context, p *domain.Principal, wc service.WorkContext) (projectID, personalID string) {
+	if t, err := s.projects.ResolveWriteTarget(ctx, p, wc); err == nil {
+		projectID = t.Access.Project.ID
+	} else {
+		s.log.Debug("session has no write target", "agent", p.AgentID, "err", err)
+	}
+	writable, err := s.az.Accessible(ctx, p, domain.PermWrite)
+	if err == nil {
+		var personal []string
+		for _, pa := range writable {
+			pr := pa.Project
+			if pr.Kind == domain.ProjectPersonal && pr.OwnerUserID == p.UserID && len(pr.Bindings) == 0 && !pr.Archived() {
+				personal = append(personal, pr.ID)
+			}
+		}
+		if len(personal) == 1 {
+			personalID = personal[0]
+		}
+	}
+	if personalID == "" {
+		personalID = projectID
+	}
+	if projectID == "" {
+		projectID = personalID
+	}
+	return projectID, personalID
+}
+
+// CaptureEnabled reports whether any project bound to the session has
+// extraction on (raw fragments are not stored otherwise).
+func (s *Service) CaptureEnabled(ctx context.Context, sess *store.HarnessSession) bool {
+	for _, id := range []string{sess.ProjectID, sess.PersonalProjectID} {
+		if id == "" {
+			continue
+		}
+		proj, err := s.st.GetProject(ctx, id)
+		if err != nil || proj.Archived() {
+			continue
+		}
+		if proj.Settings.Policy(proj.Kind).AutoCapture {
+			return true
+		}
+	}
+	return false
+}
+
+// Fragment is a batch of transcript messages from one hook call.
+type Fragment struct {
+	Messages []harness.Message
+	// OffsetFrom/OffsetTo: transcript byte range covered (0 when the
+	// messages came from hook fields rather than the transcript file).
+	OffsetFrom, OffsetTo int64
+}
+
+// Append stores a fragment (redacted again server-side) and returns the
+// number of events stored. Fragments the server already has (by
+// transcript offset) and sessions whose projects have extraction off are
+// skipped.
+func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Fragment) (int, error) {
+	if len(f.Messages) == 0 && f.OffsetTo == 0 {
+		return 0, nil
+	}
+	if f.OffsetTo > 0 && f.OffsetTo <= sess.LastEventOffset {
+		return 0, nil // a retry of a fragment already stored
+	}
+	if !s.CaptureEnabled(ctx, sess) {
+		return 0, nil
+	}
+	now := s.now()
+	var evs []store.SessionEvent
+	for _, m := range f.Messages {
+		content := harness.StripInjected(m.Content)
+		if content == "" {
+			continue
+		}
+		content, _ = secrets.Redact(content)
+		role := m.Role
+		switch role {
+		case "user", "assistant", "tool":
+		default:
+			role = "assistant"
+		}
+		evs = append(evs, store.SessionEvent{Role: role, Content: content, Tokens: tokens.Estimate(content), CreatedAt: now})
+	}
+	err := s.st.InTx(ctx, func(q *store.Q) error {
+		if len(evs) > 0 {
+			if _, err := q.AppendSessionEvents(ctx, sess.ID, evs); err != nil {
+				return err
+			}
+		}
+		if f.OffsetTo > sess.LastEventOffset {
+			if err := q.SetSessionOffset(ctx, sess.ID, f.OffsetTo); err != nil {
+				return err
+			}
+			sess.LastEventOffset = f.OffsetTo
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(evs), nil
+}
+
+// Meta keys used by the hook flow.
+const (
+	metaPendingPrompt = "pending_prompt"
+)
+
+// RememberPrompt keeps the latest prompt so a turn end reported without a
+// transcript (http hooks, Codex --ephemeral) can still record it.
+func (s *Service) RememberPrompt(ctx context.Context, sess *store.HarnessSession, prompt string) error {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil
+	}
+	prompt = domain.TruncateRunes(prompt, harness.MaxMessageChars)
+	prompt, _ = secrets.Redact(prompt)
+	return s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{metaPendingPrompt: prompt})
+}
+
+// TurnFragment builds the fragment of a turn end: the client's transcript
+// messages when it sent any, otherwise the remembered prompt and the final
+// reply from the hook input. The remembered prompt is consumed.
+func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, in *harness.Input) Fragment {
+	if in.Quipu != nil && in.Quipu.Transcript {
+		if _, ok := sess.Meta[metaPendingPrompt]; ok {
+			_ = s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{metaPendingPrompt: nil})
+		}
+		return Fragment{Messages: in.Quipu.Messages, OffsetFrom: in.Quipu.OffsetFrom, OffsetTo: in.Quipu.OffsetTo}
+	}
+	var msgs []harness.Message
+	if p, ok := sess.Meta[metaPendingPrompt].(string); ok && p != "" {
+		msgs = append(msgs, harness.Message{Role: "user", Content: p})
+		_ = s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{metaPendingPrompt: nil})
+	}
+	if r := strings.TrimSpace(in.FinalReply()); r != "" {
+		msgs = append(msgs, harness.Message{Role: "assistant", Content: domain.TruncateRunes(r, harness.MaxMessageChars)})
+	}
+	return Fragment{Messages: msgs}
+}
+
+// End marks the session ended.
+func (s *Service) End(ctx context.Context, sess *store.HarnessSession) error {
+	return s.st.EndHarnessSession(ctx, sess.ID, s.now())
+}
+
+// MaybeExtract queues extraction when the event warrants it: always at
+// pre-compact and session end (if anything is pending), at a turn end only
+// once ExtractTokens unextracted tokens have accumulated (debounce: not
+// every turn). It reports whether a job was queued.
+func (s *Service) MaybeExtract(ctx context.Context, sess *store.HarnessSession, kind harness.Kind) (bool, error) {
+	stats, err := s.st.SessionEventStats(ctx, sess.ID, sess.ExtractedSeq)
+	if err != nil {
+		return false, err
+	}
+	if stats.UnextractedCount == 0 {
+		return false, nil
+	}
+	switch kind {
+	case harness.PreCompact, harness.SessionEnd:
+	case harness.TurnEnd:
+		if s.cfg.ExtractTokens <= 0 || stats.UnextractedTokens < s.cfg.ExtractTokens {
+			return false, nil
+		}
+	default:
+		return false, nil
+	}
+	return s.Enqueue(ctx, sess.ID, string(kind))
+}
+
+// Enqueue queues an extraction job for a session (coalesced per session).
+func (s *Service) Enqueue(ctx context.Context, sessionID, reason string) (bool, error) {
+	payload, _ := json.Marshal(ExtractPayload{SessionID: sessionID, Reason: reason})
+	ok, err := s.q.Enqueue(ctx, nil, jobs.Job{Type: JobExtract, Payload: payload, DedupeKey: "extract:" + sessionID, MaxAttempts: 3})
+	if err != nil {
+		return false, err
+	}
+	s.q.Notify()
+	return ok, nil
+}
+
+// SweepInterval is how often Sweep runs in the background.
+const SweepInterval = time.Minute
+
+// Sweep queues extraction for idle sessions and applies retention. It runs
+// every SweepInterval while the server is up.
+func (s *Service) Sweep(ctx context.Context) error {
+	now := s.now()
+	if s.cfg.IdleTimeout.D() > 0 {
+		idle, err := s.st.SessionsToExtract(ctx, now.Add(-s.cfg.IdleTimeout.D()), 100)
+		if err != nil {
+			return err
+		}
+		for _, sess := range idle {
+			if sess.EndedAt == nil {
+				if err := s.End(ctx, sess); err != nil {
+					return err
+				}
+			}
+			if _, err := s.Enqueue(ctx, sess.ID, "idle"); err != nil {
+				return err
+			}
+		}
+	}
+	if s.cfg.RetainDays > 0 {
+		n, err := s.st.DeleteSessionEventsBefore(ctx, now.AddDate(0, 0, -s.cfg.RetainDays))
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			s.log.Info("retention: deleted session fragments", "count", n, "retain_days", s.cfg.RetainDays)
+		}
+	}
+	return nil
+}
+
+// Run calls Sweep every SweepInterval until ctx is cancelled.
+func (s *Service) Run(ctx context.Context) error {
+	t := time.NewTicker(SweepInterval)
+	defer t.Stop()
+	for {
+		if err := s.Sweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			s.log.Warn("capture sweep", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
