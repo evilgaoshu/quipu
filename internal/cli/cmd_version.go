@@ -24,10 +24,22 @@ func newVersionCmd(*globalFlags) *cobra.Command {
 				enc.SetIndent("", "  ")
 				return enc.Encode(info)
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), info.String())
+			w := cmd.OutOrStdout()
+			fmt.Fprintf(w, "quipu %s\n", info.Version)
+			fmt.Fprintf(w, "  commit:   %s\n", orUnknown(info.Commit))
+			fmt.Fprintf(w, "  built:    %s\n", orUnknown(info.Date))
+			fmt.Fprintf(w, "  go:       %s\n", info.GoVersion)
+			_, err := fmt.Fprintf(w, "  platform: %s\n", info.Platform)
 			return err
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
