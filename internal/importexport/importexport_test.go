@@ -156,18 +156,24 @@ func TestMem0ImportDedupeDryRunAndSearch(t *testing.T) {
 	}
 }
 
-func TestSecretScannerSkipsRecords(t *testing.T) {
+func TestImportRedactsSecrets(t *testing.T) {
 	e := apitest.New(t)
-	e.App.ImportExport.Scanner = ie.ScannerFunc(func(s string) []string {
-		if strings.Contains(s, "AKIA") {
-			return []string{"aws_access_key"}
-		}
-		return nil
-	})
-	data := `[{"id":"1","memory":"key is AKIAABCDEFGHIJKLMNOP"},{"id":"2","memory":"plain fact"}]`
+	// A made-up key in the AWS access key format (not a real credential).
+	data := `[{"id":"1","memory":"deploy key is AKIA3XQ7Z2PL9KMW4TRB for the bucket"},{"id":"2","memory":"plain fact"}]`
 	rep, err := e.App.ImportExport.Import(e.Ctx, e.Alice, strings.NewReader(data), ie.ImportOptions{ProjectID: e.Project.ID})
-	if err != nil || rep.Created != 1 || rep.Skipped != 1 || !strings.Contains(rep.Items[0].Reason, "aws_access_key") {
-		t.Errorf("report = %+v %v", rep, err)
+	if err != nil || rep.Created != 2 || rep.Redacted != 1 || len(rep.Items[0].Redactions) == 0 {
+		t.Fatalf("report = %+v %v", rep, err)
+	}
+	m, err := e.App.Memories.Get(e.Ctx, e.Alice, rep.Items[0].MemoryID)
+	e.Must(err)
+	if strings.Contains(m.Content, "AKIA3XQ7Z2PL9KMW4TRB") || !strings.Contains(m.Content, "[REDACTED:") || len(m.Redactions) == 0 {
+		t.Errorf("stored = %q %v", m.Content, m.Redactions)
+	}
+	vs, _ := e.App.Memories.Versions(e.Ctx, e.Alice, m.ID)
+	for _, v := range vs {
+		if strings.Contains(v.Snapshot.Content, "AKIA3XQ7Z2PL9KMW4TRB") {
+			t.Error("secret kept in version history")
+		}
 	}
 }
 

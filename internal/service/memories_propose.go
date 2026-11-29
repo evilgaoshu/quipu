@@ -62,7 +62,17 @@ func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id str
 			return err
 		}
 		res.Memory, res.Review = m, rv
-		return nil
+		meta := map[string]any{"memory_id": m.ID, "action": in.Op, "base_version": m.Version, "fields": sortedKeys(proposed), "proposed_by": "extraction"}
+		if r := auditReason(in.Reason); r != "" {
+			meta["reason"] = r
+		}
+		if in.SessionID != "" {
+			meta["session_id"] = in.SessionID
+		}
+		if len(redacted) > 0 {
+			meta["redactions"] = redacted
+		}
+		return s.audit(ctx, q, p, "review.create", "review", rv.ID, m.ProjectID, meta)
 	})
 	if err != nil {
 		return nil, err

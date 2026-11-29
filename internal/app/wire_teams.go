@@ -14,9 +14,8 @@ type TeamDeps struct {
 	Teams *service.TeamService
 	// Audit reads the audit log with per-caller visibility.
 	Audit *service.AuditService
-	// ImportExport runs imports and exports (quipu-jsonl, mem0, markdown).
-	// Its Scanner is a no-op until the secret scanner (internal/secrets)
-	// is wired in: set a.ImportExport.Scanner during app initialisation.
+	// ImportExport runs imports and exports (quipu-jsonl, mem0, markdown);
+	// imported content is redacted with internal/secrets.
 	ImportExport *importexport.Service
 }
 
@@ -25,7 +24,7 @@ func (a *App) initTeams(ctx context.Context) error {
 	a.TeamDeps = TeamDeps{
 		Teams:        service.NewTeamService(a.Store, a.Authz, a.Logger, a.Users),
 		Audit:        service.NewAuditService(a.Store, a.Authz, a.Logger, a.Users),
-		ImportExport: importexport.New(a.Memories, nil),
+		ImportExport: importexport.New(a.Memories),
 	}
 	return nil
 }

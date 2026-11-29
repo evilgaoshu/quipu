@@ -564,7 +564,7 @@ v0.2 实现于 `internal/importexport`（格式解析与生成）和 `service.Me
   - 只有用户能导入导出（Agent 403）；导入需要目标 Project 的 write，导出需要 read。
   - 整个导入是一个事务；`dry_run` 算出完整报告后回滚，预览与实际结果一致。报告逐条给出 `created / updated / unchanged / duplicate / skipped / error` 和原因。
   - 去重按 content hash（忽略大小写和空白）：目标 Project 已有的非删除记忆、或文件中前面已出现过的，都记为 `duplicate`。向量相似度的"疑似重复"留给后续（需要 embedding，且应在预览页面让人选择）。
-  - 秘钥扫描：疑似含秘钥的记录跳过并写明类型。扫描器是一个小接口 `importexport.Scanner`，默认空实现，等 `internal/secrets` 合入后接上。
+  - 秘钥：与其他写入路径一致，导入内容（正文、来源摘录、quipu-jsonl 的历史快照和 reason）落库前经过 `internal/secrets` 脱敏，命中的值替换为 `[REDACTED:<type>]`，记录照常导入，报告中该条带 `redactions` 并计入 `redacted`。
   - 导入的记忆照常经过 outbox 入队索引，导入后检索立即可用（关键词立即可用，向量由后台补齐）。
   - 每个涉及的 Project 写一条 `import` / `export` 审计。
 - **Quipu JSONL**（`quipu-jsonl`，主格式，无损）：首行 header `{"type":"header","format":"quipu-jsonl","version":1,"exported_at","generator"}`；然后 `project` 行（id、kind、team_id、名称、描述、设置、绑定）、`memory` 行（完整 Memory 及其全部版本，旧的在前，含来源和 `promoted_from`）、末行 `end`（数量，用于发现截断）。不含 Agent、Key、Grant 和 Provider 秘钥。读取方接受不高于自身的版本号，未知行类型忽略。

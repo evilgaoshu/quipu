@@ -331,10 +331,10 @@ CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [
 | POST | `/v1/import` | 两种请求形式：`multipart/form-data`（文件放在 `file` 字段，其余为表单字段），或请求体直接是文件、选项放查询参数。选项：`format=quipu-jsonl|mem0|markdown`（省略则按内容和文件名检测）、`project_id`（目标 project；省略时按文件中的 project 或 `project_by`）、`dry_run=true`、`project_by=app|agent|user`（mem0）、`filename`（非 multipart 时用于检测和 Markdown 标题）。文件上限 64 MiB → 200 ImportReport |
 | GET | `/v1/export` | `?project_id=a,b`（省略为全部可读 project）`&format=quipu-jsonl|markdown&status=...`（`all` 或逗号分隔；quipu-jsonl 默认全部状态，markdown 默认 `active`）。quipu-jsonl → `application/x-ndjson` 附件；markdown 单个 project → `text/markdown`，多个 → `application/zip`（每个 project 一个 .md） |
 
-- **ImportReport**：`{"format","dry_run","total","created","updated","unchanged","duplicates","skipped","errors","projects_created":[{"ref","id","name","kind"}],"items":[{"line","status":"created|updated|unchanged|duplicate|skipped|error","memory_id?","project_id?","external_id?","reason?"}],"items_truncated?"}`。`items` 最多 5000 条。
+- **ImportReport**：`{"format","dry_run","total","created","updated","unchanged","duplicates","skipped","errors","redacted","projects_created":[{"ref","id","name","kind"}],"items":[{"line","status":"created|updated|unchanged|duplicate|skipped|error","memory_id?","project_id?","external_id?","reason?","redactions?":[...]}],"items_truncated?"}`。`items` 最多 5000 条。
 - 整个导入在一个事务里完成；`dry_run` 计算完整报告后回滚，因此预览与实际结果一致。
 - 去重：目标 project 中已有相同 content hash（忽略大小写和空白）的非删除记忆，或文件中前面已出现过 → `duplicate`；quipu-jsonl 中 id 已在目标 project → `duplicate`。
-- 秘钥扫描：疑似含秘钥的记录 `skipped`（reason 写明类型）。扫描器由 hooks 工作流的 `internal/secrets` 提供，接入前为空实现（`importexport.Scanner`）。
+- 秘钥：导入内容（正文、来源摘录、quipu-jsonl 的历史快照）落库前经过 `internal/secrets` 脱敏为 `[REDACTED:<type>]`，记录照常导入（不拒绝），该条带 `redactions`，报告的 `redacted` 计数；导入后的 Memory 也带派生字段 `redactions`。
 - 导出不含 agent、key、grant 和 provider 秘钥；每次导出写审计（`export`）。
 
 CLI：`quipu import <file|-> [--format] [--project] [--project-by] [--dry-run] [--json] [-v]`、`quipu export [--project ...] [--format quipu-jsonl|markdown] [--status ...] [--out 文件或目录]`，直接读写本机数据库，以 `--user`（默认管理员）的身份执行。

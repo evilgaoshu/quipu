@@ -198,6 +198,8 @@ export interface Memory {
   created_at: ISODate
   updated_at: ISODate
   deleted_at?: ISODate
+  /** Kinds of secrets replaced by [REDACTED:<type>] in content or source.excerpt. */
+  redactions?: string[]
   /** Set on a copy made by promotion into a team project. */
   promoted_from?: PromotionRef
   /** Copies promoted from this memory. */
@@ -655,6 +657,8 @@ export interface ImportItem {
   project_id?: string
   external_id?: string
   reason?: string
+  /** Kinds of secrets redacted before the record was stored. */
+  redactions?: string[]
 }
 export interface ImportReport {
   format: string
@@ -666,6 +670,8 @@ export interface ImportReport {
   duplicates: number
   skipped: number
   errors: number
+  /** Records stored with secrets redacted. */
+  redacted: number
   projects_created: { ref?: string; id: string; name: string; kind: ProjectKind }[]
   items: ImportItem[]
   items_truncated?: boolean

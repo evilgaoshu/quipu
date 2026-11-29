@@ -64,7 +64,7 @@ describe('api client', () => {
 
   it('uploads imports as multipart and builds export URLs', async () => {
     setCsrfToken('csrf-mock-token')
-    const report = { format: 'mem0', dry_run: true, total: 0, created: 0, updated: 0, unchanged: 0, duplicates: 0, skipped: 0, errors: 0, projects_created: [], items: [] }
+    const report = { format: 'mem0', dry_run: true, total: 0, created: 0, updated: 0, unchanged: 0, duplicates: 0, skipped: 0, errors: 0, redacted: 0, projects_created: [], items: [] }
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(report), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     try {
       const rep = await importExport.importFile(new Blob(['[]'], { type: 'application/json' }), { format: 'mem0', dry_run: true }, 'memories.json')

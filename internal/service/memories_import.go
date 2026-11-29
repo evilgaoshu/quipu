@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -69,9 +70,6 @@ type ImportOptions struct {
 	TargetProjectID string
 	// DryRun computes the full report and then rolls everything back.
 	DryRun bool
-	// Scan returns the kinds of secrets found in content (nil: no scan).
-	// Records with secrets are skipped.
-	Scan func(content string) []string
 }
 
 // Import item statuses.
@@ -92,6 +90,9 @@ type ImportItem struct {
 	ProjectID  string `json:"project_id,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	// Redactions lists the kinds of secrets replaced by [REDACTED:<type>]
+	// before the record was stored (internal/secrets).
+	Redactions []string `json:"redactions,omitempty"`
 }
 
 // ImportedProject is a project created by an import.
@@ -104,15 +105,17 @@ type ImportedProject struct {
 
 // ImportReport summarises an import.
 type ImportReport struct {
-	Format          string            `json:"format"`
-	DryRun          bool              `json:"dry_run"`
-	Total           int               `json:"total"`
-	Created         int               `json:"created"`
-	Updated         int               `json:"updated"`
-	Unchanged       int               `json:"unchanged"`
-	Duplicates      int               `json:"duplicates"`
-	Skipped         int               `json:"skipped"`
-	Errors          int               `json:"errors"`
+	Format     string `json:"format"`
+	DryRun     bool   `json:"dry_run"`
+	Total      int    `json:"total"`
+	Created    int    `json:"created"`
+	Updated    int    `json:"updated"`
+	Unchanged  int    `json:"unchanged"`
+	Duplicates int    `json:"duplicates"`
+	Skipped    int    `json:"skipped"`
+	Errors     int    `json:"errors"`
+	// Redacted counts records stored with secrets redacted.
+	Redacted        int               `json:"redacted"`
 	ProjectsCreated []ImportedProject `json:"projects_created"`
 	Items           []ImportItem      `json:"items"`
 	ItemsTruncated  bool              `json:"items_truncated,omitempty"`
@@ -135,6 +138,9 @@ func (r *ImportReport) add(it ImportItem) {
 		r.Skipped++
 	case ImportError:
 		r.Errors++
+	}
+	if len(it.Redactions) > 0 && (it.Status == ImportCreated || it.Status == ImportUpdated) {
+		r.Redacted++
 	}
 	if len(r.Items) < maxReportItems {
 		r.Items = append(r.Items, it)
@@ -403,6 +409,12 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 	}
 	item.ProjectID = pid
 	m := rec.Memory
+	// Secrets are redacted (never stored), like on every other write path;
+	// the record is still imported and marked.
+	item.Redactions = secrets.RedactAll(&m.Content, &m.Source.Excerpt)
+	for i := range rec.Versions {
+		secrets.RedactAll(&rec.Versions[i].Snapshot.Content, &rec.Versions[i].Snapshot.Source.Excerpt, &rec.Versions[i].Reason)
+	}
 	content, err := domain.NormalizeContent(m.Content)
 	if err != nil {
 		finish(ImportError, errMsg(err))
@@ -422,11 +434,8 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 		finish(ImportError, fmt.Sprintf("invalid kind/mode/status/trust (%s/%s/%s/%s)", m.Kind, m.Mode, m.Status, m.Trust))
 		return nil
 	}
-	if im.opts.Scan != nil {
-		if found := im.opts.Scan(m.Content); len(found) > 0 {
-			finish(ImportSkipped, "possible secret in content ("+strings.Join(found, ", ")+")")
-			return nil
-		}
+	if len(item.Redactions) > 0 {
+		item.Reason = "secrets redacted: " + strings.Join(item.Redactions, ", ")
 	}
 
 	// Markdown round trip: update the memory the id comment points at.
@@ -445,6 +454,7 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 				proposed: map[string]any{"content": c, "kind": k, "mode": md},
 				apply: func(x *domain.Memory) error {
 					x.Content, x.ContentHash, x.Kind, x.Mode = c, domain.ContentHash(c), k, md
+					x.Redactions = secrets.Markers(x.Content, x.Source.Excerpt)
 					return nil
 				},
 			})
@@ -456,7 +466,7 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 				return err
 			}
 			im.seen[pid+"\x00"+m.ContentHash] = cur.ID
-			finish(ImportUpdated, "")
+			finish(ImportUpdated, item.Reason)
 			return nil
 		} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
@@ -502,6 +512,7 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 		return err
 	}
 	m.UseCount, m.LastUsedAt = 0, nil
+	m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
 	if m.Status == domain.StatusDeleted && m.DeletedAt == nil {
 		m.DeletedAt = &now
 	}
@@ -578,7 +589,7 @@ func (im *importer) memory(ctx context.Context, rec *ImportMemory) error {
 	}
 	im.seen[key] = m.ID
 	item.MemoryID = m.ID
-	finish(ImportCreated, "")
+	finish(ImportCreated, item.Reason)
 	return nil
 }
 

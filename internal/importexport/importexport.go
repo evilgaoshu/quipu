@@ -33,40 +33,15 @@ const (
 // MaxImportBytes bounds an import file.
 const MaxImportBytes = 64 << 20
 
-// Scanner finds secrets in memory content. Scan returns the kinds of
-// secrets found (e.g. "aws_access_key"); an empty result means clean.
-// The hooks milestone provides the real scanner (internal/secrets); until it
-// is wired in, NopScanner is used.
-type Scanner interface {
-	Scan(content string) []string
-}
-
-// NopScanner finds nothing.
-type NopScanner struct{}
-
-// Scan implements Scanner.
-func (NopScanner) Scan(string) []string { return nil }
-
-// ScannerFunc adapts a function to Scanner.
-type ScannerFunc func(string) []string
-
-// Scan implements Scanner.
-func (f ScannerFunc) Scan(s string) []string { return f(s) }
-
-// Service runs imports and exports.
+// Service runs imports and exports. Imported content goes through
+// internal/secrets like every other write path: secrets are replaced by
+// [REDACTED:<type>] and the record is imported and marked in the report.
 type Service struct {
 	Memories *service.MemoryService
-	// Scanner checks imported content for secrets (default NopScanner).
-	Scanner Scanner
 }
 
 // New returns a Service.
-func New(memories *service.MemoryService, sc Scanner) *Service {
-	if sc == nil {
-		sc = NopScanner{}
-	}
-	return &Service{Memories: memories, Scanner: sc}
-}
+func New(memories *service.MemoryService) *Service { return &Service{Memories: memories} }
 
 // ImportOptions control Import.
 type ImportOptions struct {
@@ -111,11 +86,7 @@ func (s *Service) Import(ctx context.Context, p *domain.Principal, r io.Reader, 
 	if err != nil {
 		return nil, err
 	}
-	sc := s.Scanner
-	if sc == nil {
-		sc = NopScanner{}
-	}
-	return s.Memories.Import(ctx, p, batch, service.ImportOptions{TargetProjectID: opts.ProjectID, DryRun: opts.DryRun, Scan: sc.Scan})
+	return s.Memories.Import(ctx, p, batch, service.ImportOptions{TargetProjectID: opts.ProjectID, DryRun: opts.DryRun})
 }
 
 // Detect guesses the format of an import file from its name and content.

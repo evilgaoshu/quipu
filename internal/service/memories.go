@@ -177,6 +177,12 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		if in.AutoCaptured {
 			meta["auto_captured"] = true
 		}
+		if len(redacted) > 0 {
+			meta["redactions"] = redacted
+		}
+		if src.SessionID != "" {
+			meta["session_id"] = src.SessionID
+		}
 		if r := auditReason(in.Reason); r != "" {
 			meta["reason"] = r
 		}
