@@ -1,0 +1,107 @@
+package domain
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Perm is a set of agent permission bits on a project.
+type Perm uint8
+
+// Permission bits (design §3.1).
+const (
+	PermRead   Perm = 1 << iota // search and read on demand
+	PermInject                  // automatically injected by hooks
+	PermWrite                   // create memories
+	PermUpdate                  // modify / archive / restore memories
+	PermDelete                  // soft-delete memories
+
+	PermNone Perm = 0
+	PermAll       = PermRead | PermInject | PermWrite | PermUpdate | PermDelete
+)
+
+// AllPerms lists every single permission bit in canonical order.
+var AllPerms = []Perm{PermRead, PermInject, PermWrite, PermUpdate, PermDelete}
+
+var permNames = map[Perm]string{
+	PermRead:   "read",
+	PermInject: "inject",
+	PermWrite:  "write",
+	PermUpdate: "update",
+	PermDelete: "delete",
+}
+
+// Has reports whether p contains every bit in q.
+func (p Perm) Has(q Perm) bool { return p&q == q }
+
+// Intersect returns p ∩ q.
+func (p Perm) Intersect(q Perm) Perm { return p & q }
+
+// Strings returns the permission names in canonical order.
+func (p Perm) Strings() []string {
+	out := []string{}
+	for _, b := range AllPerms {
+		if p&b != 0 {
+			out = append(out, permNames[b])
+		}
+	}
+	return out
+}
+
+func (p Perm) String() string {
+	if p == PermNone {
+		return "none"
+	}
+	return strings.Join(p.Strings(), ",")
+}
+
+// ParsePerm parses a single permission name.
+func ParsePerm(s string) (Perm, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for b, n := range permNames {
+		if n == s {
+			return b, nil
+		}
+	}
+	return 0, Invalidf("unknown permission %q (want read|inject|write|update|delete)", s)
+}
+
+// ParsePerms parses a list of names. "all" expands to every permission.
+func ParsePerms(names []string) (Perm, error) {
+	var p Perm
+	for _, n := range names {
+		if strings.EqualFold(strings.TrimSpace(n), "all") {
+			p |= PermAll
+			continue
+		}
+		if strings.TrimSpace(n) == "" {
+			continue
+		}
+		b, err := ParsePerm(n)
+		if err != nil {
+			return 0, err
+		}
+		p |= b
+	}
+	return p, nil
+}
+
+// ParsePermList parses a comma-separated list such as "read,inject".
+func ParsePermList(s string) (Perm, error) { return ParsePerms(strings.Split(s, ",")) }
+
+// MarshalJSON encodes the set as a JSON array of names.
+func (p Perm) MarshalJSON() ([]byte, error) { return json.Marshal(p.Strings()) }
+
+// UnmarshalJSON decodes a JSON array of names.
+func (p *Perm) UnmarshalJSON(b []byte) error {
+	var names []string
+	if err := json.Unmarshal(b, &names); err != nil {
+		return Invalidf("permissions must be an array of strings")
+	}
+	v, err := ParsePerms(names)
+	if err != nil {
+		return err
+	}
+	*p = v
+	return nil
+}

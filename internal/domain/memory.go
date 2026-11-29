@@ -1,0 +1,246 @@
+package domain
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Content limits (design §4.1).
+const (
+	MemorySoftLimit = 1000 // recommended maximum, in characters
+	MemoryHardLimit = 4000 // enforced maximum, in characters
+	ExcerptLimit    = 2000 // source excerpt maximum, in characters
+)
+
+// MemoryKind classifies a memory.
+type MemoryKind string
+
+// Memory kinds.
+const (
+	KindFact       MemoryKind = "fact"
+	KindPreference MemoryKind = "preference"
+	KindDecision   MemoryKind = "decision"
+	KindProcedure  MemoryKind = "procedure"
+	KindNote       MemoryKind = "note"
+)
+
+// Valid reports whether k is a known kind.
+func (k MemoryKind) Valid() bool {
+	switch k {
+	case KindFact, KindPreference, KindDecision, KindProcedure, KindNote:
+		return true
+	}
+	return false
+}
+
+// MemoryMode controls when a memory enters the context (design §4.2).
+type MemoryMode string
+
+// Memory modes.
+const (
+	ModePinned MemoryMode = "pinned" // always injected when scope matches
+	ModeAuto   MemoryMode = "auto"   // injected by relevance
+	ModeManual MemoryMode = "manual" // only reachable via search
+)
+
+// Valid reports whether m is a known mode.
+func (m MemoryMode) Valid() bool {
+	switch m {
+	case ModePinned, ModeAuto, ModeManual:
+		return true
+	}
+	return false
+}
+
+// MemoryStatus is the lifecycle state.
+type MemoryStatus string
+
+// Memory statuses.
+const (
+	StatusActive   MemoryStatus = "active"
+	StatusPending  MemoryStatus = "pending" // waiting for review
+	StatusArchived MemoryStatus = "archived"
+	StatusDeleted  MemoryStatus = "deleted" // soft delete
+)
+
+// Valid reports whether s is a known status.
+func (s MemoryStatus) Valid() bool {
+	switch s {
+	case StatusActive, StatusPending, StatusArchived, StatusDeleted:
+		return true
+	}
+	return false
+}
+
+// Trust is the trust level (design §3.3).
+type Trust string
+
+// Trust levels.
+const (
+	TrustHuman Trust = "human" // created, edited or approved by a person
+	TrustAgent Trust = "agent" // written by an agent, not confirmed
+)
+
+// Valid reports whether t is a known trust level.
+func (t Trust) Valid() bool { return t == TrustHuman || t == TrustAgent }
+
+// AtLeast reports whether t is at least min (human > agent).
+func (t Trust) AtLeast(min Trust) bool { return min != TrustHuman || t == TrustHuman }
+
+// Scope narrows where a memory is relevant for injection.
+type Scope struct {
+	Repos []string `json:"repos,omitempty"`
+	Paths []string `json:"paths,omitempty"` // globs
+	Tags  []string `json:"tags,omitempty"`
+}
+
+// IsZero reports whether the scope is empty (applies everywhere in the project).
+func (s Scope) IsZero() bool { return len(s.Repos) == 0 && len(s.Paths) == 0 && len(s.Tags) == 0 }
+
+// Normalize trims, drops empty entries and normalises repos.
+func (s Scope) Normalize() Scope {
+	clean := func(in []string, f func(string) string) []string {
+		var out []string
+		seen := map[string]bool{}
+		for _, v := range in {
+			v = strings.TrimSpace(v)
+			if f != nil {
+				v = f(v)
+			}
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+		return out
+	}
+	return Scope{
+		Repos: clean(s.Repos, NormalizeGitRemote),
+		Paths: clean(s.Paths, nil),
+		Tags:  clean(s.Tags, strings.ToLower),
+	}
+}
+
+// Source is a memory's provenance.
+type Source struct {
+	AgentID   string `json:"agent_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Harness   string `json:"harness,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Cwd       string `json:"cwd,omitempty"`
+	Excerpt   string `json:"excerpt,omitempty"`
+}
+
+// Memory is a single short, self-contained statement.
+type Memory struct {
+	ID          string       `json:"id"`
+	ProjectID   string       `json:"project_id"`
+	Content     string       `json:"content"`
+	ContentHash string       `json:"content_hash"`
+	Kind        MemoryKind   `json:"kind"`
+	Mode        MemoryMode   `json:"mode"`
+	Status      MemoryStatus `json:"status"`
+	Trust       Trust        `json:"trust"`
+	Scope       Scope        `json:"scope"`
+	Source      Source       `json:"source"`
+	CreatedBy   Actor        `json:"created_by"`
+	Version     int          `json:"version"`
+	UseCount    int          `json:"use_count"`
+	LastUsedAt  *time.Time   `json:"last_used_at,omitempty"`
+	ExpiresAt   *time.Time   `json:"expires_at,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
+	DeletedAt   *time.Time   `json:"deleted_at,omitempty"`
+}
+
+// VersionOp is the operation recorded in memory_versions.
+type VersionOp string
+
+// Version operations.
+const (
+	OpCreate  VersionOp = "create"
+	OpUpdate  VersionOp = "update"
+	OpArchive VersionOp = "archive"
+	OpRestore VersionOp = "restore"
+	OpDelete  VersionOp = "delete"
+	OpApprove VersionOp = "approve"
+)
+
+// MemoryVersion is an immutable snapshot taken after a change.
+type MemoryVersion struct {
+	ID        string    `json:"id"`
+	MemoryID  string    `json:"memory_id"`
+	Version   int       `json:"version"`
+	Op        VersionOp `json:"op"`
+	Snapshot  Memory    `json:"snapshot"`
+	Actor     Actor     `json:"actor"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ReviewStatus is the state of a review item.
+type ReviewStatus string
+
+// Review statuses.
+const (
+	ReviewPending    ReviewStatus = "pending"
+	ReviewApproved   ReviewStatus = "approved"
+	ReviewRejected   ReviewStatus = "rejected"
+	ReviewSuperseded ReviewStatus = "superseded"
+)
+
+// Review is a proposed change waiting for a human decision.
+type Review struct {
+	ID           string          `json:"id"`
+	ProjectID    string          `json:"project_id"`
+	MemoryID     string          `json:"memory_id,omitempty"`
+	Op           string          `json:"op"` // add | update | archive | delete | restore
+	Proposed     json.RawMessage `json:"proposed"`
+	BaseVersion  int             `json:"base_version,omitempty"`
+	Proposer     Actor           `json:"proposer"`
+	SessionID    string          `json:"session_id,omitempty"`
+	Reason       string          `json:"reason"`
+	Status       ReviewStatus    `json:"status"`
+	DecidedBy    string          `json:"decided_by,omitempty"`
+	DecidedAt    *time.Time      `json:"decided_at,omitempty"`
+	DecisionNote string          `json:"decision_note,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+// NormalizeContent trims and validates memory content.
+func NormalizeContent(s string) (string, error) {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	if s == "" {
+		return "", Invalidf("content must not be empty")
+	}
+	if n := utf8.RuneCountInString(s); n > MemoryHardLimit {
+		return "", Invalidf("content is %d characters; the limit is %d", n, MemoryHardLimit)
+	}
+	if !utf8.ValidString(s) {
+		return "", Invalidf("content must be valid UTF-8")
+	}
+	return s, nil
+}
+
+// ContentHash returns the SHA-256 hex digest of content with whitespace
+// collapsed and case folded, for exact-duplicate detection.
+func ContentHash(content string) string {
+	norm := strings.ToLower(strings.Join(strings.Fields(content), " "))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
+}
+
+// TruncateRunes shortens s to at most n characters.
+func TruncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n])
+}

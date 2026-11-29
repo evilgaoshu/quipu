@@ -1,0 +1,347 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/textseg"
+)
+
+const memoryCols = `id, project_id, content, content_hash, kind, mode, status, trust, scope,
+	COALESCE(source_agent_id, ''), COALESCE(source_session_id, ''), source_harness, source_repo,
+	source_branch, source_cwd, source_excerpt, created_by_type, created_by_id,
+	version, use_count, last_used_at, expires_at, created_at, updated_at, deleted_at`
+
+func scanMemory(sc interface{ Scan(...any) error }) (*domain.Memory, error) {
+	var (
+		m                                domain.Memory
+		kind, mode, status, trust, scope string
+		createdByType                    string
+		created, updated                 string
+		lastUsed, expires, deleted       sql.NullString
+	)
+	if err := sc.Scan(&m.ID, &m.ProjectID, &m.Content, &m.ContentHash, &kind, &mode, &status, &trust, &scope,
+		&m.Source.AgentID, &m.Source.SessionID, &m.Source.Harness, &m.Source.Repo,
+		&m.Source.Branch, &m.Source.Cwd, &m.Source.Excerpt, &createdByType, &m.CreatedBy.ID,
+		&m.Version, &m.UseCount, &lastUsed, &expires, &created, &updated, &deleted); err != nil {
+		return nil, err
+	}
+	m.Kind, m.Mode, m.Status, m.Trust = domain.MemoryKind(kind), domain.MemoryMode(mode), domain.MemoryStatus(status), domain.Trust(trust)
+	m.CreatedBy.Type = domain.ActorType(createdByType)
+	if err := json.Unmarshal([]byte(scope), &m.Scope); err != nil {
+		return nil, err
+	}
+	m.LastUsedAt, m.ExpiresAt, m.DeletedAt = parseNullTS(lastUsed), parseNullTS(expires), parseNullTS(deleted)
+	m.CreatedAt, m.UpdatedAt = parseTS(created), parseTS(updated)
+	return &m, nil
+}
+
+// InsertMemory inserts a new memory row (version history is written separately
+// with InsertVersion, normally in the same transaction).
+func (q *Q) InsertMemory(ctx context.Context, m *domain.Memory) error {
+	scope, err := toJSON(m.Scope)
+	if err != nil {
+		return err
+	}
+	_, err = q.db.ExecContext(ctx, `INSERT INTO memories (`+memoryInsertCols+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.ProjectID, m.Content, textseg.SegmentForFTS(m.Content), m.ContentHash, string(m.Kind), string(m.Mode), string(m.Status), string(m.Trust), scope,
+		nullStr(m.Source.AgentID), nullStr(m.Source.SessionID), m.Source.Harness, m.Source.Repo,
+		m.Source.Branch, m.Source.Cwd, m.Source.Excerpt, string(m.CreatedBy.Type), m.CreatedBy.ID,
+		m.Version, m.UseCount, tsPtr(m.LastUsedAt), tsPtr(m.ExpiresAt), ts(m.CreatedAt), ts(m.UpdatedAt), tsPtr(m.DeletedAt))
+	return mapErr(err, "memory")
+}
+
+const memoryInsertCols = `id, project_id, content, content_fts, content_hash, kind, mode, status, trust, scope,
+	source_agent_id, source_session_id, source_harness, source_repo,
+	source_branch, source_cwd, source_excerpt, created_by_type, created_by_id,
+	version, use_count, last_used_at, expires_at, created_at, updated_at, deleted_at`
+
+// GetMemory returns a memory by id (any status).
+func (q *Q) GetMemory(ctx context.Context, id string) (*domain.Memory, error) {
+	m, err := scanMemory(q.db.QueryRowContext(ctx, `SELECT `+memoryCols+` FROM memories WHERE id = ?`, id))
+	return m, mapErr(err, "memory")
+}
+
+// MemoryFilter selects memories. ProjectIDs is required by callers that
+// enforce permissions; an empty ProjectIDs means "no restriction".
+type MemoryFilter struct {
+	ProjectIDs []string
+	IDs        []string
+	Statuses   []domain.MemoryStatus // default: active only
+	Kinds      []domain.MemoryKind
+	Modes      []domain.MemoryMode
+	Trust      domain.Trust
+	Limit      int // default 50, max 500
+	Offset     int
+}
+
+// ListMemories returns memories matching f, most recently updated first.
+func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory, error) {
+	var (
+		where []string
+		args  []any
+	)
+	in := func(col string, vals []any) {
+		where = append(where, col+" IN ("+placeholders(len(vals))+")")
+		args = append(args, vals...)
+	}
+	if len(f.ProjectIDs) > 0 {
+		in("project_id", anySlice(f.ProjectIDs))
+	}
+	if len(f.IDs) > 0 {
+		in("id", anySlice(f.IDs))
+	}
+	statuses := f.Statuses
+	if len(statuses) == 0 {
+		statuses = []domain.MemoryStatus{domain.StatusActive}
+	}
+	in("status", anySlice(statuses))
+	if len(f.Kinds) > 0 {
+		in("kind", anySlice(f.Kinds))
+	}
+	if len(f.Modes) > 0 {
+		in("mode", anySlice(f.Modes))
+	}
+	if f.Trust != "" {
+		where = append(where, "trust = ?")
+		args = append(args, string(f.Trust))
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	query := `SELECT ` + memoryCols + ` FROM memories WHERE ` + strings.Join(where, " AND ") +
+		` ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, f.Offset)
+	// database/sql cannot bind named string types; normalise to string.
+	for i, a := range args {
+		switch v := a.(type) {
+		case domain.MemoryStatus:
+			args[i] = string(v)
+		case domain.MemoryKind:
+			args[i] = string(v)
+		case domain.MemoryMode:
+			args[i] = string(v)
+		}
+	}
+	rows, err := q.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapErr(err, "memory")
+	}
+	defer rows.Close()
+	var out []*domain.Memory
+	for rows.Next() {
+		m, err := scanMemory(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// UpdateMemoryRow writes all mutable fields of m, bumping nothing itself.
+// It succeeds only if the stored version equals prevVersion (optimistic
+// concurrency); otherwise it returns domain.ErrConflict.
+func (q *Q) UpdateMemoryRow(ctx context.Context, m *domain.Memory, prevVersion int) error {
+	scope, err := toJSON(m.Scope)
+	if err != nil {
+		return err
+	}
+	res, err := q.db.ExecContext(ctx, `UPDATE memories SET
+		content = ?, content_fts = ?, content_hash = ?, kind = ?, mode = ?, status = ?, trust = ?, scope = ?,
+		version = ?, expires_at = ?, updated_at = ?, deleted_at = ?
+		WHERE id = ? AND version = ?`,
+		m.Content, textseg.SegmentForFTS(m.Content), m.ContentHash, string(m.Kind), string(m.Mode), string(m.Status), string(m.Trust), scope,
+		m.Version, tsPtr(m.ExpiresAt), ts(m.UpdatedAt), tsPtr(m.DeletedAt), m.ID, prevVersion)
+	if err != nil {
+		return mapErr(err, "memory")
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.Conflictf("memory %s was modified concurrently (expected version %d)", m.ID, prevVersion)
+	}
+	return nil
+}
+
+// MarkMemoriesUsed increments use_count and sets last_used_at.
+func (q *Q) MarkMemoriesUsed(ctx context.Context, ids []string, at time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := append([]any{ts(at)}, anySlice(ids)...)
+	_, err := q.db.ExecContext(ctx, `UPDATE memories SET use_count = use_count + 1, last_used_at = ?
+		WHERE id IN (`+placeholders(len(ids))+`)`, args...)
+	return mapErr(err, "memory")
+}
+
+// PurgeMemory hard-deletes a memory and (by cascade) its versions and reviews.
+func (q *Q) PurgeMemory(ctx context.Context, id string) error {
+	res, err := q.db.ExecContext(ctx, `DELETE FROM memories WHERE id = ?`, id)
+	return mustAffect(res, err, "memory")
+}
+
+// FindMemoryByHash returns non-deleted memories in a project with the same content hash.
+func (q *Q) FindMemoryByHash(ctx context.Context, projectID, hash string) ([]*domain.Memory, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT `+memoryCols+` FROM memories
+		WHERE project_id = ? AND content_hash = ? AND status <> 'deleted' ORDER BY created_at`, projectID, hash)
+	if err != nil {
+		return nil, mapErr(err, "memory")
+	}
+	defer rows.Close()
+	var out []*domain.Memory
+	for rows.Next() {
+		m, err := scanMemory(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ---- versions ----
+
+// InsertVersion appends a version snapshot.
+func (q *Q) InsertVersion(ctx context.Context, v *domain.MemoryVersion) error {
+	snap, err := toJSON(v.Snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = q.db.ExecContext(ctx, `INSERT INTO memory_versions
+		(id, memory_id, version, op, snapshot, actor_type, actor_id, reason, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		v.ID, v.MemoryID, v.Version, string(v.Op), snap, string(v.Actor.Type), v.Actor.ID, v.Reason, ts(v.CreatedAt))
+	return mapErr(err, "memory version")
+}
+
+func scanVersion(sc interface{ Scan(...any) error }) (*domain.MemoryVersion, error) {
+	var (
+		v                            domain.MemoryVersion
+		op, snap, actorType, created string
+	)
+	if err := sc.Scan(&v.ID, &v.MemoryID, &v.Version, &op, &snap, &actorType, &v.Actor.ID, &v.Reason, &created); err != nil {
+		return nil, err
+	}
+	v.Op, v.Actor.Type, v.CreatedAt = domain.VersionOp(op), domain.ActorType(actorType), parseTS(created)
+	if err := json.Unmarshal([]byte(snap), &v.Snapshot); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+const versionCols = `id, memory_id, version, op, snapshot, actor_type, actor_id, reason, created_at`
+
+// ListVersions returns all versions of a memory, oldest first.
+func (q *Q) ListVersions(ctx context.Context, memoryID string) ([]*domain.MemoryVersion, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT `+versionCols+` FROM memory_versions WHERE memory_id = ? ORDER BY version`, memoryID)
+	if err != nil {
+		return nil, mapErr(err, "memory version")
+	}
+	defer rows.Close()
+	var out []*domain.MemoryVersion
+	for rows.Next() {
+		v, err := scanVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// GetVersion returns one version of a memory.
+func (q *Q) GetVersion(ctx context.Context, memoryID string, version int) (*domain.MemoryVersion, error) {
+	v, err := scanVersion(q.db.QueryRowContext(ctx, `SELECT `+versionCols+` FROM memory_versions
+		WHERE memory_id = ? AND version = ?`, memoryID, version))
+	return v, mapErr(err, "memory version")
+}
+
+// ---- reviews ----
+
+// InsertReview stores a review item.
+func (q *Q) InsertReview(ctx context.Context, r *domain.Review) error {
+	proposed := string(r.Proposed)
+	if proposed == "" {
+		proposed = "{}"
+	}
+	var base any
+	if r.BaseVersion > 0 {
+		base = r.BaseVersion
+	}
+	_, err := q.db.ExecContext(ctx, `INSERT INTO reviews
+		(id, project_id, memory_id, op, proposed, base_version, proposer_type, proposer_id, session_id, reason,
+		 status, decided_by, decided_at, decision_note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.ProjectID, nullStr(r.MemoryID), r.Op, proposed, base, string(r.Proposer.Type), r.Proposer.ID,
+		nullStr(r.SessionID), r.Reason, string(r.Status), nullStr(r.DecidedBy), tsPtr(r.DecidedAt), r.DecisionNote,
+		ts(r.CreatedAt))
+	return mapErr(err, "review")
+}
+
+// GetReview returns a review by id.
+func (q *Q) GetReview(ctx context.Context, id string) (*domain.Review, error) {
+	var (
+		r                                       domain.Review
+		memoryID, sessionID, decidedBy, decided sql.NullString
+		base                                    sql.NullInt64
+		proposed, proposerType, status, created string
+	)
+	err := q.db.QueryRowContext(ctx, `SELECT id, project_id, memory_id, op, proposed, base_version, proposer_type,
+		proposer_id, session_id, reason, status, decided_by, decided_at, decision_note, created_at
+		FROM reviews WHERE id = ?`, id).Scan(&r.ID, &r.ProjectID, &memoryID, &r.Op, &proposed, &base, &proposerType,
+		&r.Proposer.ID, &sessionID, &r.Reason, &status, &decidedBy, &decided, &r.DecisionNote, &created)
+	if err != nil {
+		return nil, mapErr(err, "review")
+	}
+	r.MemoryID, r.SessionID, r.DecidedBy = memoryID.String, sessionID.String, decidedBy.String
+	r.BaseVersion = int(base.Int64)
+	r.Proposed = json.RawMessage(proposed)
+	r.Proposer.Type, r.Status = domain.ActorType(proposerType), domain.ReviewStatus(status)
+	r.DecidedAt, r.CreatedAt = parseNullTS(decided), parseTS(created)
+	return &r, nil
+}
+
+// ---- audit ----
+
+// AuditEntry is a row of audit_log.
+type AuditEntry struct {
+	Actor      domain.Actor
+	Action     string
+	TargetType string
+	TargetID   string
+	ProjectID  string
+	Meta       map[string]any
+	CreatedAt  time.Time
+}
+
+// InsertAudit appends to the audit log.
+func (q *Q) InsertAudit(ctx context.Context, e *AuditEntry) error {
+	meta := "{}"
+	if len(e.Meta) > 0 {
+		b, err := json.Marshal(e.Meta)
+		if err != nil {
+			return err
+		}
+		meta = string(b)
+	}
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = domain.Now()
+	}
+	_, err := q.db.ExecContext(ctx, `INSERT INTO audit_log
+		(actor_type, actor_id, action, target_type, target_id, project_id, meta, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, string(e.Actor.Type), e.Actor.ID, e.Action, e.TargetType, e.TargetID,
+		nullStr(e.ProjectID), meta, ts(e.CreatedAt))
+	return mapErr(err, "audit entry")
+}
