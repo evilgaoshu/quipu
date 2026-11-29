@@ -53,6 +53,7 @@ type Config struct {
 	LLM       ProviderConfig  `toml:"llm"`
 	Embedding EmbeddingConfig `toml:"embedding"`
 	Index     IndexConfig     `toml:"index"`
+	Search    SearchConfig    `toml:"search"`
 	Client    ClientConfig    `toml:"client"`
 	Auth      AuthConfig      `toml:"auth"`
 }
@@ -108,6 +109,19 @@ type IndexConfig struct {
 	QdrantKey string `toml:"qdrant_api_key" env:"QUIPU_QDRANT_API_KEY"`
 }
 
+// SearchConfig tunes hybrid retrieval (internal/search).
+type SearchConfig struct {
+	// RRFK is the reciprocal rank fusion constant.
+	RRFK int `toml:"rrf_k" env:"QUIPU_SEARCH_RRF_K"`
+	// VectorWeight and FTSWeight weight the vector and keyword legs.
+	VectorWeight float64 `toml:"vector_weight" env:"QUIPU_SEARCH_VECTOR_WEIGHT"`
+	FTSWeight    float64 `toml:"fts_weight" env:"QUIPU_SEARCH_FTS_WEIGHT"`
+	// Candidates is the number of hits taken from each leg before fusion.
+	Candidates int `toml:"candidates" env:"QUIPU_SEARCH_CANDIDATES"`
+	// QueryTimeout bounds the query embedding call (then keyword only).
+	QueryTimeout Duration `toml:"query_timeout" env:"QUIPU_SEARCH_QUERY_TIMEOUT"`
+}
+
 // ClientConfig is used by client-side commands (`quipu hook`, `quipu install`)
 // that talk to a running server.
 type ClientConfig struct {
@@ -138,6 +152,7 @@ func Default(home string) *Config {
 		LLM:       ProviderConfig{MaxTokens: 4096, Timeout: Duration(120 * time.Second)},
 		Embedding: EmbeddingConfig{Timeout: Duration(30 * time.Second)},
 		Index:     IndexConfig{Backend: "sqlite"},
+		Search:    SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
 		Client:    ClientConfig{Timeout: Duration(2 * time.Second)},
 		Auth:      defaultAuth(),
 	}
@@ -281,6 +296,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Embedding.Dim < 0 {
 		errs = append(errs, errors.New("embedding.dim must be >= 0"))
+	}
+	if c.Search.RRFK < 0 || c.Search.Candidates < 0 || c.Search.VectorWeight < 0 || c.Search.FTSWeight < 0 {
+		errs = append(errs, errors.New("search.rrf_k, candidates and weights must be >= 0"))
 	}
 	switch c.Index.Backend {
 	case "sqlite", "qdrant":
