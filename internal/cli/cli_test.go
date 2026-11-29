@@ -109,7 +109,7 @@ func TestVersionAndPlaceholders(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"version"`) {
 		t.Errorf("version --json: %d %s", code, out)
 	}
-	for _, c := range []string{"hook", "install", "import", "export", "reindex"} {
+	for _, c := range []string{"hook", "install", "import", "export"} {
 		code, _, errOut := run(t, c, "x")
 		if code != 2 || !strings.Contains(errOut, "not implemented") {
 			t.Errorf("%s: %d %s", c, code, errOut)

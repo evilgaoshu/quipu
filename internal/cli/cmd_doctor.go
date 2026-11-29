@@ -94,7 +94,7 @@ func runDoctor(ctx context.Context, g *globalFlags, d *doctor) {
 	}
 
 	checkDatabase(ctx, cfg, d)
-	checkProviders(cfg, d)
+	checkRetrieval(ctx, cfg, d)
 	checkServer(ctx, cfg, d)
 }
 
@@ -159,29 +159,6 @@ func checkDatabase(ctx context.Context, cfg *config.Config, d *doctor) {
 		counts["users"], counts["projects"], counts["agents"], counts["memories"])
 	if counts["users"] == 0 {
 		d.report(levelWarn, "data", "no users; run `quipu init`")
-	}
-}
-
-func checkProviders(cfg *config.Config, d *doctor) {
-	if cfg.LLM.Enabled() {
-		lvl := levelOK
-		msg := fmt.Sprintf("%s model=%q base_url=%q", cfg.LLM.Provider, cfg.LLM.Model, cfg.LLM.BaseURL)
-		if cfg.LLM.APIKey == "" || cfg.LLM.Model == "" {
-			lvl, msg = levelWarn, msg+" (api_key or model missing)"
-		}
-		d.report(lvl, "llm", "%s", msg)
-	} else {
-		d.report(levelInfo, "llm", "not configured: automatic extraction disabled")
-	}
-	if cfg.Embedding.Enabled() {
-		lvl := levelOK
-		msg := fmt.Sprintf("%s model=%q dim=%d", cfg.Embedding.Provider, cfg.Embedding.Model, cfg.Embedding.Dim)
-		if cfg.Embedding.APIKey == "" || cfg.Embedding.Model == "" {
-			lvl, msg = levelWarn, msg+" (api_key or model missing)"
-		}
-		d.report(lvl, "embedding", "%s", msg)
-	} else {
-		d.report(levelInfo, "embedding", "not configured: keyword (FTS5) search only")
 	}
 }
 
