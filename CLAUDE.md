@@ -1,0 +1,71 @@
+# Quipu 开发约定（给人和 agent）
+
+设计见 `docs/design.md`，规划见 `docs/roadmap.md`，任务以 GitHub issue 为准（evilgaoshu/quipu）。
+
+## 技术栈（2026-11-28 定，取代设计文档中的 Python 方案）
+
+- **服务端和 CLI：Go，单二进制** `quipu`。子命令：`serve`、`init`、`hook <event>`、`install <harness>`、`agent`、`import`、`export`、`reindex`、`doctor`、`version`。
+- **主存储：SQLite**，驱动 `modernc.org/sqlite`（纯 Go，无 CGO），WAL 模式，FTS5 做关键词检索。`CGO_ENABLED=0` 必须能编译。
+- **向量**：默认存在 SQLite（float32 BLOB）里，进程内暴力余弦检索，规模目标是单实例十万条以内。Qdrant 作为可选后端（`internal/index` 接口）。没有配置 Embedding 时退化为纯 FTS5 检索，不能报错。
+- **LLM / Embedding provider**：默认支持两种
+  - `openai`：OpenAI 兼容接口（`/v1/chat/completions`、`/v1/embeddings`），可配 base_url。
+  - `gemini`：Gemini 原生接口（`/v1beta/models/{m}:generateContent`、`:batchEmbedContents`，头 `x-goog-api-key`），可配 base_url。
+  - 每个 embedding 记录 provider、model、dim。Gemini embedding 用 `outputDimensionality`，默认 768。
+- **HTTP**：标准库 `net/http`（Go 1.22+ 路由模式）。REST 在 `/v1`，MCP（Streamable HTTP，`github.com/modelcontextprotocol/go-sdk`）在 `/mcp`，Web UI 静态文件用 `go:embed` 挂在 `/`。
+- **Web UI**：`web/`，React + Vite + TypeScript，构建产物拷到 `internal/webui/dist` 再 embed。
+- **官网**：`site/`，静态站，部署到 de 上的 quipumem.com。
+- Go 版本：`go 1.25`（de 上是 `/usr/local/go/bin/go` 1.25.1）。
+
+## 目录
+
+```
+cmd/quipu/            main
+internal/config       配置（~/.quipu/config.toml + QUIPU_* 环境变量）
+internal/store        SQLite 打开、迁移（embed 的 migrations/*.sql，按文件名顺序执行并记录）、仓储
+internal/domain       领域类型
+internal/authz        权限计算
+internal/provider     llm、embedding（openai、gemini）
+internal/index        向量索引接口与实现
+internal/search       混合检索（FTS5 + 向量，RRF）
+internal/jobs         jobs 表队列与 worker
+internal/inject       注入策略与 token 预算
+internal/extract      会话提炼
+internal/secrets      秘钥扫描与脱敏
+internal/api          REST handler
+internal/mcpserver    MCP 工具
+internal/webui        embed 的前端产物
+internal/hook         hook 客户端（调用服务端，必须快）
+internal/install      harness 安装器（claude-code、codex、gemini-cli …）
+internal/importexport 导入导出
+internal/audit        审计日志
+web/  site/  evals/  docs/  integrations/
+```
+
+## 构建与测试：一律在远程机 de 上跑
+
+本机只读写代码和做 git 操作。编译、测试、npm install、docker build 都在 de 上：
+
+```bash
+rsync -az --delete --exclude node_modules --exclude .git --exclude dist ./ de:/root/work/quipu-<你的分支名>/
+ssh de 'cd /root/work/quipu-<你的分支名> && export PATH=/usr/local/go/bin:$PATH && go build ./... && go test ./...'
+```
+
+每个 agent 用自己独立的远程目录，避免互相覆盖。长任务用 `nohup` 或 `tmux`。
+
+例外：harness 实测（本机的 `codex`、`claude`）可以在本机跑，需要的二进制从 de 交叉编译好拉回来（本机也是 linux/amd64）。
+
+## 测试用的模型网关
+
+- 凭据在 `~/.config/quipu/dev.env`（本机和 de 上都有，权限 600），变量：`QUIPU_TEST_BASE_URL`、`QUIPU_TEST_API_KEY`、`QUIPU_TEST_LLM_MODEL`（gemini-4-hydrogen）、`QUIPU_TEST_EMBED_MODEL`（gemini-embedding-2）。
+- 网关同时支持 OpenAI 格式和 Gemini 原生格式，两种 provider 都用它测。
+- gemini-4-hydrogen 是思考模型，思考会消耗输出 token，`max_tokens` 至少给 4096。
+- 需要真实模型的测试用 build tag `live` 或环境变量开关，默认 `go test ./...` 不访问网络。
+
+## 规则
+
+- **绝不提交秘钥**。key 只从环境变量或 `dev.env` 读。提交前 `git diff --cached | grep -E 'sk-[A-Za-z0-9]{20,}'` 必须为空。
+- 仓库是公开的。不要提交个人信息、本机路径、真实会话记录。
+- 代码注释和标识符用英文；docs/ 下的设计类文档用中文；README 和用户文档用英文。
+- `gofmt`、`go vet` 通过；新功能要有测试。
+- 提交信息用 Conventional Commits，结尾加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+- 迁移文件命名 `NNNN_name.sql`，已合入 main 的迁移不得修改，只能新增。

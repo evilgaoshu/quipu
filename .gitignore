@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Quipu
+.env
+*.env
+/dist/
+/bin/
+node_modules/
+internal/webui/dist/*
+!internal/webui/dist/.keep
