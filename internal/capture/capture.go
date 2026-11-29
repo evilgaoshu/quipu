@@ -247,7 +247,7 @@ const (
 // transcript (http hooks, Codex --ephemeral) can still record it.
 func (s *Service) RememberPrompt(ctx context.Context, sess *store.HarnessSession, prompt string) error {
 	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
+	if prompt == "" || !s.CaptureEnabled(ctx, sess) {
 		return nil
 	}
 	prompt = domain.TruncateRunes(prompt, harness.MaxMessageChars)

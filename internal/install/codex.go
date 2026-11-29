@@ -79,7 +79,7 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if before == nil && doc.Len() == 0 {
+	if doc.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
 	p.add(hooksPath, before, after, fileMode(hooksPath, 0o644))
@@ -177,7 +177,7 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 		if next != "" || cb != nil {
 			nb = []byte(next)
 		}
-		if cb == nil && strings.TrimSpace(next) == "" {
+		if strings.TrimSpace(next) == "" && (cb == nil || remove) {
 			nb = nil
 		}
 		p.add(cfgPath, cb, nb, fileMode(cfgPath, 0o600))

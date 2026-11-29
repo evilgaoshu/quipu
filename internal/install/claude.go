@@ -98,7 +98,7 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if before == nil && settings.Len() == 0 {
+	if settings.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
 	p.add(settingsPath, before, after, fileMode(settingsPath, 0o644))
@@ -138,7 +138,7 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mb == nil && doc.Len() == 0 {
+	if doc.Len() == 0 && (mb == nil || remove) {
 		mafter = nil
 	}
 	p.add(mcpPath, mb, mafter, fileMode(mcpPath, 0o600))

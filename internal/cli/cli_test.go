@@ -109,10 +109,17 @@ func TestVersionAndPlaceholders(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"version"`) {
 		t.Errorf("version --json: %d %s", code, out)
 	}
-	for _, c := range []string{"hook", "install", "import", "export"} {
+	for _, c := range []string{"import", "export"} {
 		code, _, errOut := run(t, c, "x")
 		if code != 2 || !strings.Contains(errOut, "not implemented") {
 			t.Errorf("%s: %d %s", c, code, errOut)
 		}
+	}
+	// hook fails open: exit 0 and no output even for an unknown harness.
+	if code, out, _ := run(t, "hook", "x"); code != 0 || out != "" {
+		t.Errorf("hook x: %d %q", code, out)
+	}
+	if code, _, errOut := run(t, "install", "x"); code != 1 || !strings.Contains(errOut, "unknown harness") {
+		t.Errorf("install x: %d %s", code, errOut)
 	}
 }

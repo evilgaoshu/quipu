@@ -230,12 +230,12 @@ func Diff(path string, a, b []byte) string {
 			ops = append(ops, line{' ', al[i]})
 			i++
 			j++
-		case j < m && (i == n || lcs[i][j+1] >= lcs[i+1][j]):
-			ops = append(ops, line{'+', bl[j]})
-			j++
-		default:
+		case i < n && (j == m || lcs[i+1][j] >= lcs[i][j+1]):
 			ops = append(ops, line{'-', al[i]})
 			i++
+		default:
+			ops = append(ops, line{'+', bl[j]})
+			j++
 		}
 	}
 	var out strings.Builder

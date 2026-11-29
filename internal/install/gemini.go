@@ -80,7 +80,7 @@ func planGemini(o *Options, remove bool) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if before == nil && doc.Len() == 0 {
+	if doc.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
 	p.add(path, before, after, fileMode(path, 0o644))
