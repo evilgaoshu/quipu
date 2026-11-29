@@ -1,0 +1,72 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// Template is the commented config.toml written by `quipu init`.
+const Template = `# Quipu configuration.
+# Every key can be overridden by an environment variable (shown in brackets).
+# Keep this file private (mode 0600): it may contain API keys.
+
+[server]
+listen = "127.0.0.1:7737"      # [QUIPU_LISTEN]
+# public_url = ""              # [QUIPU_PUBLIC_URL]
+
+[database]
+path = "quipu.db"              # relative to the data directory [QUIPU_DB_PATH]
+
+[log]
+level = "info"                 # debug | info | warn | error [QUIPU_LOG_LEVEL]
+format = "text"                # text | json [QUIPU_LOG_FORMAT]
+
+# LLM used for session extraction. Leave provider empty to disable extraction.
+[llm]
+provider = ""                  # openai | gemini [QUIPU_LLM_PROVIDER]
+# base_url = ""                # [QUIPU_LLM_BASE_URL]
+# api_key = ""                 # prefer the env var [QUIPU_LLM_API_KEY]
+# model = ""                   # [QUIPU_LLM_MODEL]
+# max_tokens = 4096            # [QUIPU_LLM_MAX_TOKENS]
+
+# Embeddings for semantic search. Leave provider empty for keyword-only (FTS5) search.
+[embedding]
+provider = ""                  # openai | gemini [QUIPU_EMBEDDING_PROVIDER]
+# base_url = ""                # [QUIPU_EMBEDDING_BASE_URL]
+# api_key = ""                 # prefer the env var [QUIPU_EMBEDDING_API_KEY]
+# model = ""                   # [QUIPU_EMBEDDING_MODEL]
+# dim = 768                    # [QUIPU_EMBEDDING_DIM]
+
+[index]
+backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
+`
+
+// EnsureHome creates the data directory with mode 0700 if it does not exist.
+func EnsureHome(home string) error {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return fmt.Errorf("config: create %s: %w", home, err)
+	}
+	return nil
+}
+
+// WriteTemplate writes Template to path with mode 0600 unless the file exists.
+// It reports whether a file was written.
+func WriteTemplate(path string) (bool, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := f.WriteString(Template); err != nil {
+		f.Close()
+		return false, err
+	}
+	return true, f.Close()
+}
