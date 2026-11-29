@@ -1,0 +1,123 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+)
+
+// Error codes used in {"error": {"code": ..., "message": ...}}.
+const (
+	CodeInvalidArgument  = "invalid_argument"
+	CodeInvalidJSON      = "invalid_json"
+	CodeUnauthenticated  = "unauthenticated"
+	CodeForbidden        = "forbidden"
+	CodeNotFound         = "not_found"
+	CodeConflict         = "conflict"
+	CodeMethodNotAllowed = "method_not_allowed"
+	CodePayloadTooLarge  = "payload_too_large"
+	CodeInternal         = "internal"
+)
+
+// Error is an HTTP error with a stable machine-readable code.
+type Error struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Errorf builds an *Error.
+func Errorf(status int, code, format string, args ...any) *Error {
+	return &Error{Status: status, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// ErrorBody is the JSON envelope of every error response.
+type ErrorBody struct {
+	Error *Error `json:"error"`
+}
+
+// toAPIError maps any error to an *Error. Unknown errors become 500 with a
+// generic message (details are logged, never sent to the client).
+func toAPIError(err error) (*Error, bool) {
+	var ae *Error
+	if errors.As(err, &ae) {
+		return ae, false
+	}
+	var de *domain.Error
+	msg := err.Error()
+	if errors.As(err, &de) {
+		msg = de.Msg
+	}
+	switch {
+	case errors.Is(err, domain.ErrInvalid):
+		return &Error{Status: http.StatusBadRequest, Code: CodeInvalidArgument, Message: msg}, false
+	case errors.Is(err, domain.ErrUnauthenticated):
+		return &Error{Status: http.StatusUnauthorized, Code: CodeUnauthenticated, Message: msg}, false
+	case errors.Is(err, domain.ErrForbidden):
+		return &Error{Status: http.StatusForbidden, Code: CodeForbidden, Message: msg}, false
+	case errors.Is(err, domain.ErrNotFound):
+		return &Error{Status: http.StatusNotFound, Code: CodeNotFound, Message: msg}, false
+	case errors.Is(err, domain.ErrConflict):
+		return &Error{Status: http.StatusConflict, Code: CodeConflict, Message: msg}, false
+	}
+	return &Error{Status: http.StatusInternalServerError, Code: CodeInternal, Message: "internal server error"}, true
+}
+
+// WriteError writes err as a JSON error response. 5xx errors are logged.
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	ae, internal := toAPIError(err)
+	if internal {
+		LoggerFrom(r.Context()).Error("request failed", "err", err)
+	}
+	if ae.Status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="quipu"`)
+	}
+	WriteJSON(w, ae.Status, ErrorBody{Error: ae})
+}
+
+// WriteJSON writes v as JSON with the given status.
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+}
+
+// MaxBodyBytes bounds JSON request bodies.
+const MaxBodyBytes = 1 << 20
+
+// DecodeJSON decodes the request body into v, rejecting unknown fields,
+// trailing data and bodies over MaxBodyBytes.
+func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/json") {
+		return Errorf(http.StatusUnsupportedMediaType, CodeInvalidJSON, "Content-Type must be application/json")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var mbe *http.MaxBytesError
+		switch {
+		case errors.As(err, &mbe):
+			return Errorf(http.StatusRequestEntityTooLarge, CodePayloadTooLarge, "request body exceeds %d bytes", MaxBodyBytes)
+		case errors.Is(err, io.EOF):
+			return Errorf(http.StatusBadRequest, CodeInvalidJSON, "request body is empty")
+		case errors.Is(err, domain.ErrInvalid):
+			return err
+		default:
+			return Errorf(http.StatusBadRequest, CodeInvalidJSON, "invalid JSON: %v", err)
+		}
+	}
+	if dec.More() {
+		return Errorf(http.StatusBadRequest, CodeInvalidJSON, "unexpected data after JSON body")
+	}
+	return nil
+}

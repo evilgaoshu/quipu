@@ -1,0 +1,194 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+)
+
+type ctxKey int
+
+const (
+	keyPrincipal ctxKey = iota
+	keyRequestInfo
+)
+
+// requestInfo is a mutable per-request record shared between the logging
+// middleware (outermost) and inner layers (auth) that learn more about the
+// request.
+type requestInfo struct {
+	id        string
+	logger    *slog.Logger
+	principal *domain.Principal
+}
+
+// WithPrincipal returns ctx carrying the authenticated principal.
+func WithPrincipal(ctx context.Context, p *domain.Principal) context.Context {
+	if ri, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok {
+		ri.principal = p
+	}
+	return context.WithValue(ctx, keyPrincipal, p)
+}
+
+// PrincipalFrom returns the authenticated principal, or nil.
+func PrincipalFrom(ctx context.Context) *domain.Principal {
+	p, _ := ctx.Value(keyPrincipal).(*domain.Principal)
+	return p
+}
+
+// RequestID returns the request id, or "".
+func RequestID(ctx context.Context) string {
+	if ri, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok {
+		return ri.id
+	}
+	return ""
+}
+
+// LoggerFrom returns a logger annotated with the request id.
+func LoggerFrom(ctx context.Context) *slog.Logger {
+	if ri, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok && ri.logger != nil {
+		return ri.logger
+	}
+	return slog.Default()
+}
+
+// Middleware wraps a handler.
+type Middleware func(http.Handler) http.Handler
+
+// Chain applies middlewares so that the first one is outermost.
+func Chain(h http.Handler, mws ...Middleware) http.Handler {
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
+	}
+	return h
+}
+
+// statusWriter records the status code and size. It supports Flush and
+// Unwrap so streaming (SSE for MCP) keeps working.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
+}
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// RequestLogger assigns a request id (honouring a sane incoming X-Request-ID),
+// and logs one line per request with status, duration and principal.
+func RequestLogger(logger *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			id := r.Header.Get("X-Request-ID")
+			if !validRequestID(id) {
+				id = newRequestID()
+			}
+			w.Header().Set("X-Request-ID", id)
+			ri := &requestInfo{id: id, logger: logger.With("request_id", id)}
+			sw := &statusWriter{ResponseWriter: w}
+			next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), keyRequestInfo, ri)))
+			attrs := []any{
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", sw.status,
+				"bytes", sw.bytes,
+				"duration_ms", float64(time.Since(start).Microseconds()) / 1000,
+			}
+			if p := ri.principal; p != nil {
+				attrs = append(attrs, "actor", string(p.Type), "user_id", p.UserID)
+				if p.AgentID != "" {
+					attrs = append(attrs, "agent_id", p.AgentID)
+				}
+			}
+			level := slog.LevelInfo
+			if sw.status >= 500 {
+				level = slog.LevelError
+			} else if r.URL.Path == "/healthz" {
+				level = slog.LevelDebug
+			}
+			ri.logger.Log(r.Context(), level, "http request", attrs...)
+		})
+	}
+}
+
+func validRequestID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if !(c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func newRequestID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Recoverer turns panics into a 500 JSON error and logs the stack.
+func Recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw, ok := w.(*statusWriter)
+		if !ok {
+			sw = &statusWriter{ResponseWriter: w}
+		}
+		defer func() {
+			rec := recover()
+			if rec == nil {
+				return
+			}
+			if rec == http.ErrAbortHandler {
+				panic(rec)
+			}
+			LoggerFrom(r.Context()).Error("panic serving request", "panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+			if sw.status == 0 {
+				WriteJSON(sw, http.StatusInternalServerError, ErrorBody{Error: &Error{Code: CodeInternal, Message: "internal server error"}})
+			}
+		}()
+		next.ServeHTTP(sw, r)
+	})
+}
+
+// SecurityHeaders sets conservative headers on every response.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
