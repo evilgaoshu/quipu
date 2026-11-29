@@ -230,3 +230,5 @@ __marimo__/
 node_modules/
 internal/webui/dist/*
 !internal/webui/dist/.keep
+.claude/worktrees/
+.claude/settings.local.json
