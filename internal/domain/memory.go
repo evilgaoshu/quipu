@@ -170,6 +170,8 @@ const (
 	OpRestore VersionOp = "restore"
 	OpDelete  VersionOp = "delete"
 	OpApprove VersionOp = "approve"
+	OpConfirm VersionOp = "confirm" // trust raised to human without other changes
+	OpReject  VersionOp = "reject"  // a pending (proposed) memory was rejected in review
 )
 
 // MemoryVersion is an immutable snapshot taken after a change.

@@ -133,6 +133,8 @@ func New(st *store.Store) *Authorizer { return &Authorizer{st: st} }
 type ProjectAccess struct {
 	Project *domain.Project `json:"project"`
 	Perms   domain.Perm     `json:"perms"`
+	// CanManage: the principal may change settings, bindings and archival.
+	CanManage bool `json:"can_manage"`
 }
 
 // Input builds the authz input for a principal and project.
@@ -265,7 +267,7 @@ func (a *Authorizer) Accessible(ctx context.Context, p *domain.Principal, need d
 		if eff == domain.PermNone || !eff.Has(need) {
 			continue
 		}
-		out = append(out, ProjectAccess{Project: proj, Perms: eff})
+		out = append(out, ProjectAccess{Project: proj, Perms: eff, CanManage: CanManage(in)})
 	}
 	return out, nil
 }

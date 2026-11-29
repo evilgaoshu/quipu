@@ -37,33 +37,53 @@ func (p *Project) Archived() bool { return p.ArchivedAt != nil }
 //
 // Add new settings here (with omitempty) and resolve their defaults in Policy.
 type ProjectSettings struct {
+	// AutoCapture enables automatic extraction from sessions (default on).
+	AutoCapture        *bool `json:"auto_capture,omitempty"`
 	AutoCaptureReview  *bool `json:"auto_capture_review,omitempty"`
 	AgentWriteReview   *bool `json:"agent_write_review,omitempty"`
 	InjectMinTrust     Trust `json:"inject_min_trust,omitempty"`
 	SessionStartBudget int   `json:"session_start_budget,omitempty"` // tokens
 	PromptBudget       int   `json:"prompt_budget,omitempty"`        // tokens
+	// AutoInjectLimit caps how many mode=auto memories one injection may add.
+	AutoInjectLimit int `json:"auto_inject_limit,omitempty"`
 }
 
 // Policy is the fully resolved project policy (design §3.3, §8.2).
 type Policy struct {
+	AutoCapture        bool  `json:"auto_capture"`
 	AutoCaptureReview  bool  `json:"auto_capture_review"`
 	AgentWriteReview   bool  `json:"agent_write_review"`
 	InjectMinTrust     Trust `json:"inject_min_trust"`
 	SessionStartBudget int   `json:"session_start_budget"`
 	PromptBudget       int   `json:"prompt_budget"`
+	AutoInjectLimit    int   `json:"auto_inject_limit"`
 }
+
+// Limits for project settings.
+const (
+	MaxInjectBudget     = 100000 // tokens
+	MaxAutoInjectLimit  = 100
+	DefaultAutoInject   = 8
+	DefaultStartBudget  = 1500
+	DefaultPromptBudget = 800
+)
 
 // Policy resolves settings against the defaults for kind.
 func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	p := Policy{
+		AutoCapture:        true,
 		AutoCaptureReview:  kind == ProjectTeam,
 		AgentWriteReview:   false,
 		InjectMinTrust:     TrustAgent,
-		SessionStartBudget: 1500,
-		PromptBudget:       800,
+		SessionStartBudget: DefaultStartBudget,
+		PromptBudget:       DefaultPromptBudget,
+		AutoInjectLimit:    DefaultAutoInject,
 	}
 	if kind == ProjectTeam {
 		p.InjectMinTrust = TrustHuman
+	}
+	if s.AutoCapture != nil {
+		p.AutoCapture = *s.AutoCapture
 	}
 	if s.AutoCaptureReview != nil {
 		p.AutoCaptureReview = *s.AutoCaptureReview
@@ -80,6 +100,9 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	if s.PromptBudget > 0 {
 		p.PromptBudget = s.PromptBudget
 	}
+	if s.AutoInjectLimit > 0 {
+		p.AutoInjectLimit = s.AutoInjectLimit
+	}
 	return p
 }
 
@@ -88,8 +111,11 @@ func (s ProjectSettings) Validate() error {
 	if s.InjectMinTrust != "" && !s.InjectMinTrust.Valid() {
 		return Invalidf("inject_min_trust %q: want human|agent", s.InjectMinTrust)
 	}
-	if s.SessionStartBudget < 0 || s.PromptBudget < 0 {
-		return Invalidf("budgets must be >= 0")
+	if s.SessionStartBudget < 0 || s.PromptBudget < 0 || s.SessionStartBudget > MaxInjectBudget || s.PromptBudget > MaxInjectBudget {
+		return Invalidf("budgets must be between 0 and %d tokens", MaxInjectBudget)
+	}
+	if s.AutoInjectLimit < 0 || s.AutoInjectLimit > MaxAutoInjectLimit {
+		return Invalidf("auto_inject_limit must be between 0 and %d", MaxAutoInjectLimit)
 	}
 	return nil
 }

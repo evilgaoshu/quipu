@@ -126,7 +126,7 @@ func (s *ProjectService) Get(ctx context.Context, p *domain.Principal, id string
 	if eff == domain.PermNone && !authz.CanManage(in) {
 		return nil, domain.NotFoundf("project not found")
 	}
-	return &authz.ProjectAccess{Project: proj, Perms: eff}, nil
+	return &authz.ProjectAccess{Project: proj, Perms: eff, CanManage: authz.CanManage(in)}, nil
 }
 
 // Find resolves a project by id or (case-insensitive) name among the

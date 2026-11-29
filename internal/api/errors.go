@@ -21,6 +21,8 @@ const (
 	CodeConflict         = "conflict"
 	CodeMethodNotAllowed = "method_not_allowed"
 	CodePayloadTooLarge  = "payload_too_large"
+	CodeRateLimited      = "rate_limited"
+	CodeCSRF             = "csrf_failed"
 	CodeInternal         = "internal"
 )
 

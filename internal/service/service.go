@@ -23,6 +23,8 @@ type Services struct {
 	Memories *MemoryService
 	Agents   *AgentService
 	Grants   *GrantService
+	Reviews  *ReviewService
+	Sessions *SessionService
 }
 
 // New wires the services.
@@ -31,12 +33,16 @@ func New(st *store.Store, az *authz.Authorizer, log *slog.Logger) *Services {
 		log = slog.Default()
 	}
 	b := base{st: st, az: az, log: log}
+	users := &UserService{base: b}
+	memories := &MemoryService{base: b}
 	return &Services{
-		Users:    &UserService{base: b},
+		Users:    users,
 		Projects: &ProjectService{base: b},
-		Memories: &MemoryService{base: b},
+		Memories: memories,
 		Agents:   &AgentService{base: b},
 		Grants:   &GrantService{base: b},
+		Reviews:  &ReviewService{base: b, mem: memories},
+		Sessions: &SessionService{base: b, users: users},
 	}
 }
 

@@ -1,0 +1,48 @@
+package mcpserver
+
+import (
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/service"
+)
+
+// ScopeInput narrows where a memory is injected automatically.
+type ScopeInput struct {
+	Repos []string `json:"repos,omitempty" jsonschema:"git remotes the memory applies to, e.g. github.com/org/repo; empty means every repository of the project"`
+	Paths []string `json:"paths,omitempty" jsonschema:"path globs within the repository, e.g. internal/store/**"`
+	Tags  []string `json:"tags,omitempty" jsonschema:"free-form lowercase tags, e.g. testing, release"`
+}
+
+func (s *ScopeInput) domain() *domain.Scope {
+	if s == nil {
+		return nil
+	}
+	return &domain.Scope{Repos: s.Repos, Paths: s.Paths, Tags: s.Tags}
+}
+
+// Write statuses reported by memory_add, memory_update and memory_archive.
+const (
+	statusCreated       = "created"
+	statusUpdated       = "updated"
+	statusArchived      = "archived"
+	statusPendingReview = "pending_review"
+	statusDuplicate     = "duplicate"
+)
+
+// MemoryWriteOutput is the result of a write tool.
+type MemoryWriteOutput struct {
+	Status   string      `json:"status" jsonschema:"created, updated, archived, pending_review (a person must approve; nothing changed yet) or duplicate (identical memory exists; nothing written)"`
+	Memory   MemoryView  `json:"memory" jsonschema:"the memory after the call; for pending_review on an existing memory this is its unchanged current state"`
+	ReviewID string      `json:"review_id,omitempty" jsonschema:"id of the review item when status is pending_review"`
+	Project  *projectRef `json:"project,omitempty" jsonschema:"the project written to (memory_add)"`
+	Message  string      `json:"message" jsonschema:"human-readable summary of what happened"`
+}
+
+func writeOutput(res *service.MutationResult, done, doneMsg string) MemoryWriteOutput {
+	out := MemoryWriteOutput{Status: done, Memory: memoryView(res.Memory), Message: doneMsg}
+	if res.Queued() {
+		out.Status = statusPendingReview
+		out.ReviewID = res.Review.ID
+		out.Message = "The change was queued for human review (review " + res.Review.ID + "); the memory stays as it is until a person approves it."
+	}
+	return out
+}

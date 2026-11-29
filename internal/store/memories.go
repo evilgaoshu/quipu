@@ -76,8 +76,15 @@ type MemoryFilter struct {
 	Kinds      []domain.MemoryKind
 	Modes      []domain.MemoryMode
 	Trust      domain.Trust
-	Limit      int // default 50, max 500
-	Offset     int
+	// Query restricts to memories matching an FTS5 keyword query (segmented
+	// with textseg.MatchQuery). A query without searchable terms matches nothing.
+	Query string
+	// Keyset cursor: only memories strictly after (UpdatedBefore, BeforeID)
+	// in the (updated_at DESC, id DESC) order. Ignored when BeforeID is "".
+	UpdatedBefore time.Time
+	BeforeID      string
+	Limit         int // default 50, max 500
+	Offset        int
 }
 
 // ListMemories returns memories matching f, most recently updated first.
@@ -111,6 +118,19 @@ func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory,
 		where = append(where, "trust = ?")
 		args = append(args, string(f.Trust))
 	}
+	if f.Query != "" {
+		match := textseg.MatchQuery(f.Query)
+		if match == "" {
+			return nil, nil
+		}
+		where = append(where, "seq IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)")
+		args = append(args, match)
+	}
+	if f.BeforeID != "" {
+		c := ts(f.UpdatedBefore)
+		where = append(where, "(updated_at < ? OR (updated_at = ? AND id < ?))")
+		args = append(args, c, c, f.BeforeID)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 50
@@ -134,6 +154,9 @@ func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory,
 	}
 	rows, err := q.db.QueryContext(ctx, query, args...)
 	if err != nil {
+		if f.Query != "" && strings.Contains(err.Error(), "fts5") {
+			return nil, domain.Invalidf("invalid search query")
+		}
 		return nil, mapErr(err, "memory")
 	}
 	defer rows.Close()

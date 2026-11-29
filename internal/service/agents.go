@@ -224,17 +224,30 @@ func (s *AgentService) CreateKey(ctx context.Context, p *domain.Principal, agent
 	return k, plaintext, nil
 }
 
-// ListKeys lists an agent's keys (metadata only).
+// ListKeys lists an agent's keys (metadata only). Users only.
 func (s *AgentService) ListKeys(ctx context.Context, p *domain.Principal, agentID string) ([]*domain.APIKey, error) {
+	if err := requireUser(p); err != nil {
+		return nil, err
+	}
 	if _, err := s.Get(ctx, p, agentID); err != nil {
 		return nil, err
 	}
 	return s.st.ListAPIKeys(ctx, agentID)
 }
 
-// RevokeKey revokes a key. Revocation is immediate.
+// RevokeKey revokes a key. Revocation is immediate. Only the owning user
+// (or the system) can revoke; agents never manage keys.
 func (s *AgentService) RevokeKey(ctx context.Context, p *domain.Principal, keyID string) error {
-	if err := requirePrincipal(p); err != nil {
+	return s.revokeKey(ctx, p, "", keyID)
+}
+
+// RevokeAgentKey revokes a key that must belong to agentID.
+func (s *AgentService) RevokeAgentKey(ctx context.Context, p *domain.Principal, agentID, keyID string) error {
+	return s.revokeKey(ctx, p, agentID, keyID)
+}
+
+func (s *AgentService) revokeKey(ctx context.Context, p *domain.Principal, agentID, keyID string) error {
+	if err := requireUser(p); err != nil {
 		return err
 	}
 	return s.st.InTx(ctx, func(q *store.Q) error {
@@ -242,11 +255,13 @@ func (s *AgentService) RevokeKey(ctx context.Context, p *domain.Principal, keyID
 		if err != nil {
 			return err
 		}
+		if agentID != "" && k.AgentID != agentID {
+			return domain.NotFoundf("api key not found")
+		}
 		a, err := q.GetAgent(ctx, k.AgentID)
 		if err != nil {
 			return err
 		}
-		// An agent may revoke its own keys (e.g. on suspected leak).
 		if !canSeeAgent(p, a) {
 			return domain.NotFoundf("api key not found")
 		}
@@ -397,9 +412,9 @@ type GrantView struct {
 	Effective domain.Perm `json:"effective"`
 }
 
-// List returns an agent's grants with effective permissions.
+// List returns an agent's grants with effective permissions. Users only.
 func (s *GrantService) List(ctx context.Context, p *domain.Principal, agentID string) ([]GrantView, error) {
-	if err := requirePrincipal(p); err != nil {
+	if err := requireUser(p); err != nil {
 		return nil, err
 	}
 	a, err := s.st.GetAgent(ctx, agentID)

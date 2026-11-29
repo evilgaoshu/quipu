@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os/user"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/app"
 	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/domain"
 )
 
 func init() { addCommand(newInitCmd) }
@@ -18,7 +20,10 @@ func init() { addCommand(newInitCmd) }
 var validUsername = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func newInitCmd(g *globalFlags) *cobra.Command {
-	var username string
+	var (
+		username      string
+		passwordStdin bool
+	)
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the data directory, config file, database, admin user and default personal project",
@@ -27,7 +32,11 @@ func newInitCmd(g *globalFlags) *cobra.Command {
 Creates:
   <home>/config.toml   commented configuration (mode 0600)
   <home>/quipu.db      SQLite database with all migrations applied
-  an admin user and its personal project "personal" (no bindings: applies everywhere)`,
+  an admin user and its personal project "personal" (no bindings: applies everywhere)
+
+The admin's Web login password is asked for interactively when the user has
+none yet (leave it empty to skip), or read from the first line of standard
+input with --password-stdin. Change it later with ` + "`quipu user passwd`" + `.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -64,6 +73,27 @@ Creates:
 			if err != nil {
 				return err
 			}
+			passwordState := "set"
+			if passwordStdin || !res.User.HasPassword {
+				_, interactive := terminalFD(cmd)
+				switch {
+				case passwordStdin || interactive:
+					pw, err := readPassword(cmd, passwordStdin, fmt.Sprintf("Web login password for %s (empty to skip): ", res.User.Username), true)
+					switch {
+					case errors.Is(err, errNoPassword):
+						passwordState = "not set (run `quipu user passwd`)"
+					case err != nil:
+						return err
+					default:
+						if err := a.Users.SetPassword(ctx, domain.SystemPrincipal(), res.User.ID, pw); err != nil {
+							return err
+						}
+						passwordState = "set"
+					}
+				default:
+					passwordState = "not set (run `quipu user passwd` or init --password-stdin)"
+				}
+			}
 			status := func(created bool) string {
 				if created {
 					return "created"
@@ -74,6 +104,7 @@ Creates:
 			fmt.Fprintf(out, "Config:         %s (%s)\n", cfgPath, status(wrote))
 			fmt.Fprintf(out, "Database:       %s\n", cfg.DBPath())
 			fmt.Fprintf(out, "Admin user:     %s (%s)\n", res.User.Username, status(res.CreatedUser))
+			fmt.Fprintf(out, "Web password:   %s\n", passwordState)
 			fmt.Fprintf(out, "Project:        %s %s (%s)\n", res.Project.Name, res.Project.ID, status(res.CreatedProject))
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "Next:")
@@ -83,6 +114,7 @@ Creates:
 		},
 	}
 	cmd.Flags().StringVar(&username, "username", "", "admin username (default: your OS username, or \"admin\")")
+	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the admin's Web login password from the first line of standard input")
 	return cmd
 }
 

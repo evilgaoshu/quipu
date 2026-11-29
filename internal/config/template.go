@@ -41,6 +41,12 @@ provider = ""                  # openai | gemini [QUIPU_EMBEDDING_PROVIDER]
 
 [index]
 backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
+
+# Web UI login sessions.
+[auth]
+# session_idle = "168h"        # sliding idle timeout [QUIPU_SESSION_IDLE]
+# session_max_age = "720h"     # absolute lifetime [QUIPU_SESSION_MAX_AGE]
+# cookie_secure = false        # force Secure cookies (automatic over HTTPS) [QUIPU_COOKIE_SECURE]
 `
 
 // EnsureHome creates the data directory with mode 0700 if it does not exist.

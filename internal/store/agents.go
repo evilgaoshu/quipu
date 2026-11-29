@@ -73,6 +73,14 @@ func (q *Q) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	return mustAffect(res, err, "agent")
 }
 
+// DeleteAgent permanently deletes an agent. Its keys, grants and harness
+// sessions go with it (ON DELETE CASCADE); memories keep their content and
+// lose the source_agent_id link (ON DELETE SET NULL).
+func (q *Q) DeleteAgent(ctx context.Context, id string) error {
+	res, err := q.db.ExecContext(ctx, `DELETE FROM agents WHERE id = ?`, id)
+	return mustAffect(res, err, "agent")
+}
+
 // ---- API keys ----
 
 const keyCols = `id, agent_id, name, prefix, created_at, last_used_at, expires_at, revoked_at`

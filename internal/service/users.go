@@ -158,6 +158,39 @@ func (s *UserService) DefaultUser(ctx context.Context) (*domain.User, error) {
 	return nil, domain.NotFoundf("no admin user; run `quipu init` first")
 }
 
+// SetPassword sets a user's Web login password without checking the old one.
+// Allowed for the system principal (local CLI), instance admins, and the user
+// themself. All of the user's Web sessions are signed out.
+func (s *UserService) SetPassword(ctx context.Context, p *domain.Principal, userID, password string) error {
+	if err := requireUser(p); err != nil {
+		return err
+	}
+	if p.Type != domain.ActorSystem && !p.IsAdmin && p.UserID != userID {
+		return domain.Forbiddenf("only an administrator can set another user's password")
+	}
+	return s.setPassword(ctx, p, userID, password, "")
+}
+
+func (s *UserService) setPassword(ctx context.Context, p *domain.Principal, userID, password, keepSessionID string) error {
+	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.st.InTx(ctx, func(q *store.Q) error {
+		if err := q.SetPasswordHash(ctx, userID, hash); err != nil {
+			return err
+		}
+		n, err := q.DeleteUserWebSessions(ctx, userID, keepSessionID)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, q, p, "user.password", "user", userID, "", map[string]any{"sessions_revoked": n})
+	})
+}
+
 // PrincipalFor returns a user principal (for the local CLI acting as a user).
 func PrincipalFor(u *domain.User) *domain.Principal {
 	return &domain.Principal{Type: domain.ActorUser, UserID: u.ID, Username: u.Username, IsAdmin: u.IsAdmin}

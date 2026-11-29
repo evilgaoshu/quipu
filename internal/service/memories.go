@@ -210,18 +210,39 @@ type ListMemoriesInput struct {
 	Kinds      []domain.MemoryKind
 	Modes      []domain.MemoryMode
 	Trust      domain.Trust
-	Limit      int
-	Offset     int
+	// Query filters by keywords (FTS5, terms AND-ed); order stays by recency.
+	Query  string
+	Limit  int
+	Offset int
+	// Cursor continues a ListPage listing (next_cursor of the previous page).
+	Cursor string
 }
 
 // List returns memories in projects the principal can read.
 func (s *MemoryService) List(ctx context.Context, p *domain.Principal, in ListMemoriesInput) ([]*domain.Memory, error) {
-	if err := requirePrincipal(p); err != nil {
+	f, ok, err := s.listFilter(ctx, p, in)
+	if err != nil || !ok {
+		return []*domain.Memory{}, err
+	}
+	out, err := s.st.ListMemories(ctx, f)
+	if err != nil {
 		return nil, err
+	}
+	if out == nil {
+		out = []*domain.Memory{}
+	}
+	return out, nil
+}
+
+// listFilter checks permissions and builds the store filter. ok is false when
+// the result is necessarily empty.
+func (s *MemoryService) listFilter(ctx context.Context, p *domain.Principal, in ListMemoriesInput) (store.MemoryFilter, bool, error) {
+	if err := requirePrincipal(p); err != nil {
+		return store.MemoryFilter{}, false, err
 	}
 	readable, err := s.az.Accessible(ctx, p, domain.PermRead)
 	if err != nil {
-		return nil, err
+		return store.MemoryFilter{}, false, err
 	}
 	allowed := map[string]bool{}
 	for _, pa := range readable {
@@ -235,13 +256,31 @@ func (s *MemoryService) List(ctx context.Context, p *domain.Principal, in ListMe
 	} else {
 		for _, id := range in.ProjectIDs {
 			if !allowed[id] {
-				return nil, domain.NotFoundf("project %s not found", id)
+				return store.MemoryFilter{}, false, domain.NotFoundf("project %s not found", id)
 			}
 			ids = append(ids, id)
 		}
 	}
+	for _, st := range in.Statuses {
+		if !st.Valid() {
+			return store.MemoryFilter{}, false, domain.Invalidf("status %q: want active|pending|archived|deleted", st)
+		}
+	}
+	for _, k := range in.Kinds {
+		if !k.Valid() {
+			return store.MemoryFilter{}, false, domain.Invalidf("kind %q: want fact|preference|decision|procedure|note", k)
+		}
+	}
+	for _, m := range in.Modes {
+		if !m.Valid() {
+			return store.MemoryFilter{}, false, domain.Invalidf("mode %q: want pinned|auto|manual", m)
+		}
+	}
+	if in.Trust != "" && !in.Trust.Valid() {
+		return store.MemoryFilter{}, false, domain.Invalidf("trust %q: want human|agent", in.Trust)
+	}
 	if len(ids) == 0 {
-		return []*domain.Memory{}, nil
+		return store.MemoryFilter{}, false, nil
 	}
 	statuses := in.Statuses
 	if p.IsAgent() {
@@ -252,21 +291,53 @@ func (s *MemoryService) List(ctx context.Context, p *domain.Principal, in ListMe
 			}
 		}
 		if len(statuses) > 0 && len(keep) == 0 {
-			return []*domain.Memory{}, nil
+			return store.MemoryFilter{}, false, nil
 		}
 		statuses = keep
 	}
-	out, err := s.st.ListMemories(ctx, store.MemoryFilter{
+	f := store.MemoryFilter{
 		ProjectIDs: ids, Statuses: statuses, Kinds: in.Kinds, Modes: in.Modes,
-		Trust: in.Trust, Limit: in.Limit, Offset: in.Offset,
-	})
+		Trust: in.Trust, Query: strings.TrimSpace(in.Query), Limit: in.Limit, Offset: in.Offset,
+	}
+	if in.Cursor != "" {
+		t, id, err := decodeCursor(in.Cursor)
+		if err != nil {
+			return store.MemoryFilter{}, false, err
+		}
+		f.UpdatedBefore, f.BeforeID, f.Offset = t, id, 0
+	}
+	return f, true, nil
+}
+
+// MemoryPage is one page of a memory listing.
+type MemoryPage struct {
+	Items      []*domain.Memory `json:"items"`
+	NextCursor string           `json:"next_cursor,omitempty"`
+}
+
+// ListPage is List with keyset pagination (most recently updated first).
+// Pass the returned NextCursor as in.Cursor to get the next page.
+func (s *MemoryService) ListPage(ctx context.Context, p *domain.Principal, in ListMemoriesInput) (*MemoryPage, error) {
+	page := &MemoryPage{Items: []*domain.Memory{}}
+	limit := clampPage(in.Limit)
+	in.Limit = limit + 1
+	f, ok, err := s.listFilter(ctx, p, in)
+	if err != nil || !ok {
+		return page, err
+	}
+	rows, err := s.st.ListMemories(ctx, f)
 	if err != nil {
 		return nil, err
 	}
-	if out == nil {
-		out = []*domain.Memory{}
+	if len(rows) > limit {
+		last := rows[limit-1]
+		page.NextCursor = encodeCursor(last.UpdatedAt, last.ID)
+		rows = rows[:limit]
 	}
-	return out, nil
+	if rows != nil {
+		page.Items = rows
+	}
+	return page, nil
 }
 
 // UpdateMemoryInput holds optional changes (nil = unchanged).

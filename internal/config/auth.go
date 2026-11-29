@@ -1,0 +1,36 @@
+package config
+
+import (
+	"errors"
+	"time"
+)
+
+// AuthConfig configures Web UI login sessions.
+type AuthConfig struct {
+	// SessionIdle is the sliding idle timeout: a session expires after this
+	// long without requests.
+	SessionIdle Duration `toml:"session_idle" env:"QUIPU_SESSION_IDLE"`
+	// SessionMaxAge is the absolute session lifetime (re-login required).
+	SessionMaxAge Duration `toml:"session_max_age" env:"QUIPU_SESSION_MAX_AGE"`
+	// CookieSecure forces the Secure attribute on the session cookie. It is
+	// set automatically for HTTPS requests (TLS, X-Forwarded-Proto: https, or
+	// an https server.public_url).
+	CookieSecure bool `toml:"cookie_secure" env:"QUIPU_COOKIE_SECURE"`
+}
+
+func defaultAuth() AuthConfig {
+	return AuthConfig{
+		SessionIdle:   Duration(7 * 24 * time.Hour),
+		SessionMaxAge: Duration(30 * 24 * time.Hour),
+	}
+}
+
+func (a AuthConfig) validate() error {
+	if a.SessionIdle.D() < time.Minute {
+		return errors.New("auth.session_idle must be at least 1m")
+	}
+	if a.SessionMaxAge.D() < a.SessionIdle.D() {
+		return errors.New("auth.session_max_age must be >= auth.session_idle")
+	}
+	return nil
+}

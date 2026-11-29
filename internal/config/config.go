@@ -54,6 +54,7 @@ type Config struct {
 	Embedding EmbeddingConfig `toml:"embedding"`
 	Index     IndexConfig     `toml:"index"`
 	Client    ClientConfig    `toml:"client"`
+	Auth      AuthConfig      `toml:"auth"`
 }
 
 // ServerConfig configures `quipu serve`.
@@ -138,6 +139,7 @@ func Default(home string) *Config {
 		Embedding: EmbeddingConfig{Timeout: Duration(30 * time.Second)},
 		Index:     IndexConfig{Backend: "sqlite"},
 		Client:    ClientConfig{Timeout: Duration(2 * time.Second)},
+		Auth:      defaultAuth(),
 	}
 }
 
@@ -284,6 +286,9 @@ func (c *Config) Validate() error {
 	case "sqlite", "qdrant":
 	default:
 		errs = append(errs, fmt.Errorf("index.backend %q: want sqlite|qdrant", c.Index.Backend))
+	}
+	if err := c.Auth.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %w", errors.Join(errs...))

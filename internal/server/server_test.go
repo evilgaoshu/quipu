@@ -197,7 +197,7 @@ func TestProjectsAndErrors(t *testing.T) {
 		Projects []struct {
 			Project domain.Project `json:"project"`
 			Perms   []string       `json:"perms"`
-		} `json:"projects"`
+		} `json:"items"`
 	}
 	if err := json.Unmarshal(b, &list); err != nil {
 		t.Fatal(err)

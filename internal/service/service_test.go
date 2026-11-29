@@ -540,8 +540,15 @@ func TestAPIKeys(t *testing.T) {
 	_, err = e.svc.Agents.SetDisabled(e.ctx, e.alice, a.ID, false)
 	e.must(err)
 
-	// Revocation is immediate; an agent may revoke its own key.
-	e.must(e.svc.Agents.RevokeKey(e.ctx, p, k.ID))
+	// Agents cannot manage keys, not even their own.
+	if err := e.svc.Agents.RevokeKey(e.ctx, p, k.ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("agent revoking its key: %v", err)
+	}
+	if _, err := e.svc.Agents.ListKeys(e.ctx, p, a.ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("agent listing keys: %v", err)
+	}
+	// Revocation is immediate.
+	e.must(e.svc.Agents.RevokeKey(e.ctx, e.alice, k.ID))
 	if _, err := e.svc.Agents.Authenticate(e.ctx, key); !errors.Is(err, domain.ErrUnauthenticated) {
 		t.Errorf("revoked key: %v", err)
 	}
