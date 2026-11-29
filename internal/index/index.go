@@ -1,29 +1,117 @@
-// Package index defines the vector index interface.
+// Package index is the vector index.
 //
-// Owned by the retrieval milestone (M2): the default implementation stores
-// float32 vectors in SQLite and does brute-force cosine search in process;
-// Qdrant is an optional backend. The index is always rebuildable from SQLite
-// (`quipu reindex`), and search results must be re-checked against SQLite for
-// status and permissions before being returned. This interface is a starting
-// point and may be changed by that milestone.
+// Vectors live in embedding spaces: one space per (provider, model, dim).
+// Exactly one space is active and answers queries. When the embedding model
+// changes, vectors for the new model are written to a new space in state
+// 'building'; once a background rebuild has filled it, Activate switches
+// atomically (one transaction) and retires the old space. Retired vectors
+// are kept until Prune (`quipu reindex --prune`), so switching back to a
+// previous model only re-embeds what changed.
+//
+// The default implementation (NewSQLite) stores float32 vectors in SQLite
+// and searches them by brute-force cosine similarity in memory, loading a
+// space lazily on first use. The index is derived data: it can always be
+// rebuilt from the memories table, and callers must re-check search hits
+// against SQLite (status, permissions) before returning them.
+//
+// A Qdrant backend (one collection per space) is planned for v0.3; it will
+// implement the same interface.
 package index
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
 
-// Hit is a search result.
+	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/provider"
+	"github.com/evilgaoshu/quipu/internal/store"
+)
+
+// SpaceStatus is the lifecycle state of a space.
+type SpaceStatus string
+
+// Space states.
+const (
+	SpaceBuilding SpaceStatus = "building"
+	SpaceActive   SpaceStatus = "active"
+	SpaceRetired  SpaceStatus = "retired"
+)
+
+// Space is an embedding space.
+type Space struct {
+	ID          int64                   `json:"id"`
+	Model       provider.EmbeddingModel `json:"model"`
+	Status      SpaceStatus             `json:"status"`
+	CreatedAt   time.Time               `json:"created_at"`
+	ActivatedAt *time.Time              `json:"activated_at,omitempty"`
+	RetiredAt   *time.Time              `json:"retired_at,omitempty"`
+	// Vectors is filled by Spaces.
+	Vectors int `json:"vectors"`
+}
+
+// Item is a vector to store.
+type Item struct {
+	MemoryID string
+	// ContentHash is the memory's content hash at embedding time. The write
+	// is skipped when the memory is no longer active or its content changed
+	// meanwhile (a newer index job will embed the new content).
+	ContentHash string
+	Vector      []float32
+}
+
+// Hit is a search result. Score is the cosine similarity.
 type Hit struct {
 	MemoryID string
 	Score    float32
 }
 
-// Filter restricts a search.
+// Filter restricts a search. ProjectIDs is required: an empty list matches
+// nothing.
 type Filter struct {
 	ProjectIDs []string
 }
 
 // Index stores and searches memory vectors.
 type Index interface {
-	Upsert(ctx context.Context, memoryID, projectID string, vec []float32) error
-	Delete(ctx context.Context, memoryID string) error
-	Search(ctx context.Context, vec []float32, f Filter, k int) ([]Hit, error)
+	// Spaces lists every space with its vector count.
+	Spaces(ctx context.Context) ([]Space, error)
+	// Active returns the active space, or nil.
+	Active(ctx context.Context) (*Space, error)
+	// Lookup returns the space for a model, or nil.
+	Lookup(ctx context.Context, m provider.EmbeddingModel) (*Space, error)
+	// EnsureSpace returns the space for a model, creating it if needed. A
+	// new space is active when no space is active yet, building otherwise;
+	// a retired space is moved back to building.
+	EnsureSpace(ctx context.Context, m provider.EmbeddingModel) (*Space, error)
+	// Activate makes a space active and retires the previously active one,
+	// atomically.
+	Activate(ctx context.Context, spaceID int64) error
+	// Retire retires a building space that is no longer wanted.
+	Retire(ctx context.Context, spaceID int64) error
+	// Prune deletes retired spaces and their vectors.
+	Prune(ctx context.Context) (spaces, vectors int, err error)
+
+	// Upsert stores vectors in a space and reports how many were written.
+	Upsert(ctx context.Context, spaceID int64, items []Item) (int, error)
+	// Delete removes the memories' vectors from every space.
+	Delete(ctx context.Context, memoryIDs []string) error
+	// Hashes returns memory id -> content hash for a space's vectors,
+	// restricted to memoryIDs unless nil.
+	Hashes(ctx context.Context, spaceID int64, memoryIDs []string) (map[string]string, error)
+	// Search returns the k nearest vectors in a space.
+	Search(ctx context.Context, spaceID int64, vec []float32, f Filter, k int) ([]Hit, error)
+}
+
+// Open returns the index backend selected by cfg.
+func Open(st *store.Store, cfg config.IndexConfig, log *slog.Logger) (Index, error) {
+	switch cfg.Backend {
+	case "", "sqlite":
+		return NewSQLite(st, log), nil
+	case "qdrant":
+		return nil, fmt.Errorf("index.backend %q is not implemented yet (planned for v0.3); use \"sqlite\"", cfg.Backend)
+	default:
+		return nil, fmt.Errorf("unknown index.backend %q", cfg.Backend)
+	}
 }
