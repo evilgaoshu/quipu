@@ -58,7 +58,7 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 # Automatic injection at session start and per prompt (budgets are per project).
 [inject]
 # max_chars = 6000             # hard cap per injection [QUIPU_INJECT_MAX_CHARS]
-# min_score = 0.62             # minimum similarity for prompt injection [QUIPU_INJECT_MIN_SCORE]
+# min_score = 0.66             # minimum similarity for prompt injection [QUIPU_INJECT_MIN_SCORE]
 `
 
 // EnsureHome creates the data directory with mode 0700 if it does not exist.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -47,9 +48,30 @@ func checkHooks(ctx context.Context, cfg *config.Config, d *doctor) {
 			checkCodexTrust(m, d)
 		}
 	}
-	if st, err := os.Stat(filepath.Join(home, hook.LogFile)); err == nil && time.Since(st.ModTime()) < 24*time.Hour {
-		d.report(levelWarn, "hook", "the hook client logged errors in the last 24h; see %s", filepath.Join(home, hook.LogFile))
+	if n, last := recentHookErrors(filepath.Join(home, hook.LogFile), 24*time.Hour); n > 0 {
+		d.report(levelWarn, "hook", "%d hook client error(s) in the last 24h (hooks failed open); last: %s", n, last)
 	}
+}
+
+// recentHookErrors counts ERROR lines newer than maxAge in the hook log.
+func recentHookErrors(path string, maxAge time.Duration) (int, string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, ""
+	}
+	cutoff := time.Now().Add(-maxAge)
+	n, last := 0, ""
+	for _, line := range strings.Split(string(b), "\n") {
+		ts, rest, ok := strings.Cut(line, " ")
+		if !ok || !strings.HasPrefix(rest, "ERROR ") {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && t.After(cutoff) {
+			n++
+			last = strings.TrimPrefix(rest, "ERROR ")
+		}
+	}
+	return n, last
 }
 
 func checkHookActivity(ctx context.Context, st *store.Store, d *doctor) {

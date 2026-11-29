@@ -175,6 +175,13 @@ func TestLoadSettings(t *testing.T) {
 	if err != nil || s.URL != "http://h:1" || s.Key != "qp_file" || s.InjectTimeout != time.Second || s.ReportTimeout != ReportTimeout {
 		t.Fatalf("%+v %v", s, err)
 	}
+	os.WriteFile(filepath.Join(home, ClientFile), []byte("api_key = \"qp_file\"\n[keys]\ncodex = \"qp_codex\"\n"), 0o600)
+	if s, _ := LoadSettingsFor(home, env(nil), harness.Codex); s.Key != "qp_codex" {
+		t.Fatalf("per-harness key: %+v", s)
+	}
+	if s, _ := LoadSettingsFor(home, env(nil), harness.ClaudeCode); s.Key != "qp_file" {
+		t.Fatalf("fallback key: %+v", s)
+	}
 	s, _ = LoadSettings(home, env(map[string]string{"QUIPU_SERVER_URL": "http://e", "QUIPU_API_KEY": "qp_env"}))
 	if s.URL != "http://e" || s.Key != "qp_env" {
 		t.Fatalf("%+v", s)

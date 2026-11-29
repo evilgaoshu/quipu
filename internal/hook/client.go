@@ -53,6 +53,9 @@ type ClientConfig struct {
 	// Timeouts override the defaults ("2s").
 	InjectTimeout string `toml:"inject_timeout,omitempty"`
 	ReportTimeout string `toml:"report_timeout,omitempty"`
+	// Keys holds per-harness keys ([keys] codex = "qp_..."), so each
+	// harness reports as its own agent; api_key is the fallback.
+	Keys map[string]string `toml:"keys,omitempty"`
 }
 
 // Options configure Run.
@@ -96,6 +99,12 @@ func ResolveHome(explicit string, getenv func(string) string) string {
 // LoadSettings resolves the server URL and key: QUIPU_URL (or
 // QUIPU_SERVER_URL) and QUIPU_API_KEY win over client.toml.
 func LoadSettings(home string, getenv func(string) string) (Settings, error) {
+	return LoadSettingsFor(home, getenv, "")
+}
+
+// LoadSettingsFor is LoadSettings for one harness: client.toml's
+// [keys].<harness> is preferred over api_key.
+func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (Settings, error) {
 	s := Settings{URL: DefaultURL, InjectTimeout: InjectTimeout, ReportTimeout: ReportTimeout}
 	var cc ClientConfig
 	if b, err := os.ReadFile(filepath.Join(home, ClientFile)); err == nil {
@@ -107,6 +116,9 @@ func LoadSettings(home string, getenv func(string) string) (Settings, error) {
 		s.URL = cc.ServerURL
 	}
 	s.Key = cc.APIKey
+	if k := cc.Keys[string(h)]; h != "" && k != "" {
+		s.Key = k
+	}
 	if d, err := time.ParseDuration(cc.InjectTimeout); err == nil && d > 0 {
 		s.InjectTimeout = d
 	}
@@ -183,7 +195,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 			return nil // not an event Quipu handles
 		}
 	}
-	st, err := LoadSettings(home, o.Getenv)
+	st, err := LoadSettingsFor(home, o.Getenv, o.Harness)
 	if err != nil {
 		return err
 	}

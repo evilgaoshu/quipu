@@ -179,7 +179,7 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		return err
 	}
 	if key != "" {
-		path, err := saveClientConfig(quipuHome, server, key)
+		path, err := saveClientConfig(quipuHome, server, string(h), key)
 		if err != nil {
 			return err
 		}
@@ -242,9 +242,9 @@ func createAgentWithKey(ctx context.Context, a *app.App, h harness.Name, name st
 	return key, nil
 }
 
-// saveClientConfig merges server_url and api_key into <home>/client.toml
-// (mode 0600).
-func saveClientConfig(home, server, key string) (string, error) {
+// saveClientConfig merges server_url and the harness's key ([keys]) into
+// <home>/client.toml (mode 0600); api_key is set when there is none yet.
+func saveClientConfig(home, server, h, key string) (string, error) {
 	path := filepath.Join(home, hook.ClientFile)
 	var cc hook.ClientConfig
 	if b, err := os.ReadFile(path); err == nil {
@@ -255,7 +255,13 @@ func saveClientConfig(home, server, key string) (string, error) {
 	if server != "" {
 		cc.ServerURL = server
 	}
-	cc.APIKey = key
+	if cc.Keys == nil {
+		cc.Keys = map[string]string{}
+	}
+	cc.Keys[h] = key
+	if cc.APIKey == "" {
+		cc.APIKey = key
+	}
 	if err := config.EnsureHome(home); err != nil {
 		return "", err
 	}

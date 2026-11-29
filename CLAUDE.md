@@ -28,8 +28,11 @@ internal/provider     llm、embedding（openai、gemini）
 internal/index        向量索引接口与实现
 internal/search       混合检索（FTS5 + 向量，RRF）
 internal/jobs         jobs 表队列与 worker
+internal/harness      各 harness 的事件、hook 输入/输出格式、transcript 解析、读 .git（服务端与 hook 客户端共用）
+internal/capture      hook 会话记录、Project 绑定、片段存储、提炼入队、保留期
 internal/inject       注入策略与 token 预算
 internal/extract      会话提炼
+internal/tokens       token 估算
 internal/secrets      秘钥扫描与脱敏
 internal/api          REST handler
 internal/mcpserver    MCP 工具

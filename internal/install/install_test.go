@@ -82,6 +82,7 @@ func TestClaudeInstallMergeIdempotentUninstall(t *testing.T) {
 	s := read(t, settings)
 	for _, want := range []string{`"model": "opus"`, "notify-send done", `"type": "http"`, "/v1/hooks/claude-code",
 		`"Bearer $QUIPU_API_KEY"`, "/opt/quipu/bin/quipu hook claude-code Stop", "/opt/quipu/bin/quipu hook claude-code SessionEnd",
+		"/opt/quipu/bin/quipu hook claude-code SessionStart",
 		"mcp__quipu__memory_search", "Bash(ls:*)"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("settings lack %q:\n%s", want, s)

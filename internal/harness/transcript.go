@@ -236,6 +236,10 @@ func blockText(raw json.RawMessage) string {
 
 func toolCall(name string, input json.RawMessage) string {
 	in := strings.TrimSpace(string(input))
+	var raw string
+	if json.Unmarshal(input, &raw) == nil {
+		in = strings.TrimSpace(raw) // free-form tool input (Codex custom tools)
+	}
 	// Prefer the command / file of common tools for readability.
 	var m map[string]any
 	if json.Unmarshal(input, &m) == nil {
@@ -312,6 +316,14 @@ func parseCodex(raw map[string]json.RawMessage) []Message {
 			}
 			if json.Unmarshal([]byte(s), &inner) == nil && inner.Output != "" {
 				out = inner.Output
+			}
+		} else if t := blockText(p.Output); t != "" {
+			// custom_tool_call_output: [{"type":"input_text","text":...}]
+			out = strings.TrimSpace(t)
+			if strings.HasPrefix(out, "Script completed") {
+				if i := strings.Index(out, "Output:"); i >= 0 {
+					out = strings.TrimSpace(out[i+len("Output:"):])
+				}
 			}
 		} else {
 			var inner struct {

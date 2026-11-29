@@ -12,12 +12,13 @@ import (
 // in ~/.claude.json (user scope, what `claude mcp add --scope user` writes)
 // or .mcp.json (project scope).
 //
-// Hooks: injection events (SessionStart, UserPromptSubmit) use `type: http`
-// hooks that POST straight to the server when it is local (no process
-// start; the server reads git info from cwd itself), command hooks
-// otherwise. Report events (Stop, PreCompact, SessionEnd) always use the
-// `quipu hook` command, because only a local process can read the
-// transcript file.
+// Hooks: UserPromptSubmit uses a `type: http` hook that POSTs straight to
+// the server when it is local (no process start on the per-prompt hot
+// path). SessionStart is a command hook: Claude Code 2.1 does not run http
+// hooks on SessionStart (measured), and the command also supplies the git
+// remote for project binding. Report events (Stop, PreCompact,
+// SessionEnd) always run `quipu hook`, because only a local process can
+// read the transcript file.
 func planClaude(o *Options, remove bool) (*Plan, error) {
 	p := &Plan{Harness: o.Harness, Scope: o.Scope}
 	var settingsPath, mcpPath string
@@ -50,7 +51,9 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 		ev := harness.HookEventName(harness.ClaudeCode, k)
 		order = append(order, ev)
 		h := NewObject()
-		if k.Injects() && useHTTP {
+		// Claude Code 2.1 does not run http hooks on SessionStart (measured:
+		// the request never arrives), so only the prompt hook can be http.
+		if k == harness.Prompt && useHTTP {
 			h.Set("type", "http")
 			h.Set("url", o.ServerURL+"/v1/hooks/claude-code")
 			hdr := NewObject()
@@ -147,7 +150,7 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: []string{settingsPath, mcpPath},
 			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin}
 		if useHTTP {
-			p.Notes = append(p.Notes, fmt.Sprintf("SessionStart and UserPromptSubmit use http hooks to %s; Stop, PreCompact and SessionEnd run %s.",
+			p.Notes = append(p.Notes, fmt.Sprintf("UserPromptSubmit uses an http hook to %s; SessionStart, Stop, PreCompact and SessionEnd run %s.",
 				o.ServerURL, hookCommand(o, "<event>")))
 		}
 		p.Notes = append(p.Notes, fmt.Sprintf("Claude Code must see the API key: export %s=qp_... in the shell that starts claude (the MCP server and http hooks read it from the environment).", o.KeyEnv))

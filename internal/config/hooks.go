@@ -68,14 +68,14 @@ func defaultCapture() CaptureConfig {
 		ChunkTokens:       12000,
 		ExtractMaxTokens:  8192,
 		DedupeThreshold:   0.92,
-		ConflictThreshold: 0.80,
+		ConflictThreshold: 0.85,
 	}
 }
 
 func defaultInject() InjectConfig {
 	return InjectConfig{
 		MaxChars:       6000,
-		MinScore:       0.62,
+		MinScore:       0.66,
 		PromptTimeout:  Duration(1500 * time.Millisecond),
 		MinPromptChars: 4,
 	}

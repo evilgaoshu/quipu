@@ -95,6 +95,8 @@ const codexTranscript = `{"timestamp":"t","type":"session_meta","payload":{"id":
 {"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the bug"}]}}
 {"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"go test ./...\"]}"}}
 {"timestamp":"t","type":"response_item","payload":{"type":"function_call_output","output":"{\"output\":\"PASS\",\"metadata\":{}}"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.exec_command({cmd:\"ls\"}))\n"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call_output","output":[{"type":"input_text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"calc.py"}]}}
 {"timestamp":"t","type":"event_msg","payload":{"type":"user_message","message":"Fix the bug"}}
 {"timestamp":"t","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed."}]}}
 `
@@ -123,7 +125,8 @@ func TestReadTranscript(t *testing.T) {
 	check(ClaudeCode, claudeTranscript, []string{
 		"user: Run the tests please", "assistant: Running them.", "tool: [tool Bash] make test", "tool: [tool result] ok all passed"})
 	check(Codex, codexTranscript, []string{
-		"user: Fix the bug", "tool: [tool shell] bash -lc go test ./...", "tool: [tool result] PASS", "assistant: Fixed."})
+		"user: Fix the bug", "tool: [tool shell] bash -lc go test ./...", "tool: [tool result] PASS",
+		"tool: [tool exec] text(await tools.exec_command({cmd:\"ls\"}))", "tool: [tool result] calc.py", "assistant: Fixed."})
 	check(GeminiCLI, `{"type":"user","content":"hello"}
 {"type":"gemini","content":"hi there"}
 {"role":"model","parts":[{"text":"thinking","thought":true},{"text":"answer"}]}
