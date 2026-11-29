@@ -1,6 +1,6 @@
 # Quipu 设计文档
 
-> 状态：草案 v0.1 · 2026-11-28
+> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）
 >
 > Quipu（奇普）是印加人的结绳记事：主绳挂分支绳，绳结记录信息，由记录官保管、供社群查阅。
 > 本项目借这个结构：**Project 是主绳，标签是分支绳，每条记忆是一个绳结，Agent 是持证的记录官。**
@@ -17,7 +17,7 @@
 |---|---|---|
 | 静默改写 | LLM 自动决定 ADD/UPDATE/DELETE，记错、删错用户无感知 | 所有变更有版本和审计；agent 不能直接覆盖人工确认过的记忆；没有硬删除 |
 | 来源不明 | 不知道一条记忆来自哪次会话、是否已过时 | 每条记忆记录 agent、会话、仓库、分支和原文摘录 |
-| 写入成本高 | 每次 add 都调 LLM | 会话按批次异步提炼；LLM 可选、可用本地模型 |
+| 写入成本高 | 每次 add 都调 LLM | 会话按批次异步提炼；LLM 可选（任何 OpenAI 兼容接口或 Gemini，含本地模型） |
 | 不透明 | 不知道这次给模型塞了什么 | 注入日志：每次注入了哪些记忆、为什么、占多少 token |
 | 权限粗糙 | 个人记忆和团队知识混在一起；agent 权限一刀切 | Personal / Team Project + 按 agent、按 project 的细粒度授权 |
 | 与 harness 集成浅 | 主要靠 MCP 让模型"自己想起来去搜" | hooks 驱动的自动注入和自动提炼，MCP 负责按需检索 |
@@ -28,7 +28,7 @@
 
 ### 1.3 目标
 
-- G1：`pip install` 加一条命令即可在本机跑起来，不要求任何外部服务。
+- G1：下载一个二进制（`quipu`，无 CGO、无运行时依赖），`quipu init && quipu serve` 即可在本机跑起来，不要求任何外部服务；不配置模型时也能用（关键词检索）。
 - G2：Claude Code 开箱可用（插件形式：hooks + MCP），其他 harness 至少能通过 MCP 使用。
 - G3：每条记忆的创建、修改、注入都可追溯、可回滚。
 - G4：权限模型能覆盖"个人私有 + 团队共享 + 多 agent 分权"。
@@ -96,7 +96,10 @@ Instance（一次部署）
   | `admin` / `owner` | 全部，另可管理成员和项目设置 |
 
 - User 被移出 Team 时，其名下所有 Agent 对该 Team 的 Project 立即失去权限，不需要额外清理 Grant。
-- 权限检查在 SQLite 侧完成。向量库的过滤只作为性能优化，**检索结果在返回前一律回到 SQLite 复核状态和权限**，避免索引不一致导致越权泄露。
+- 权限检查在 SQLite 侧完成。向量索引的过滤只作为性能优化，**检索结果在返回前一律回到 SQLite 复核状态和权限**，避免索引不一致导致越权泄露。
+- 有效权限的计算是 `internal/authz` 中的纯函数（`authz.Effective`），所有入口（REST、MCP、CLI、后台任务）都经过 `internal/service`，权限检查只在这一处实现。
+- 归档的 Project 只读（有效权限再与 `read` 取交集）；被禁用的 User 或 Agent 没有任何权限。
+- 对完全不可见的 Project / 记忆返回"不存在"而不是"无权限"，避免泄露其存在。
 
 ### 3.3 信任级别与注入策略
 
@@ -162,85 +165,105 @@ Project 级策略：
 
 ```
  ┌────────────── Harness ──────────────┐
- │ Claude Code / Gemini CLI / Cursor … │
- │   hooks ──► quipu hook <event>      │      ┌──────────── Web UI ───────────┐
- │   MCP   ──► Streamable HTTP         │      │ React + Vite（静态文件随包发布） │
- └──────────────┬──────────────────────┘      └───────────────┬───────────────┘
-                │ Bearer API Key                              │ Session Cookie + CSRF
+ │ Claude Code / Gemini CLI / Codex …  │      ┌──────────── Web UI ────────────┐
+ │   hooks ──► quipu hook <event>      │      │ React + Vite（go:embed 进二进制）│
+ │   MCP   ──► Streamable HTTP         │      └───────────────┬────────────────┘
+ └──────────────┬──────────────────────┘                      │ Session Cookie + CSRF
+                │ Bearer API Key (qp_…)                       │
                 ▼                                             ▼
- ┌──────────────────────────── quipu server（单进程）────────────────────────────┐
- │  FastAPI  /v1/*  REST          FastMCP  /mcp（挂载在同一个 ASGI 应用上）        │
- │      │                               │                                          │
- │      └──────────► Service 层（权限、策略、检索、注入、提炼、导入导出）           │
- │                          │                          │                           │
- │                 ┌────────┴────────┐        ┌────────┴────────┐                  │
- │                 │ SQLite（WAL）    │        │ Worker（asyncio）│                  │
- │                 │ 主数据 + FTS5    │◄──────►│ jobs 表驱动       │                  │
- │                 │ + jobs 队列      │        │ 提炼 / 索引 / 重建 │                  │
- │                 └─────────────────┘        └────────┬────────┘                  │
- │                                                     │                           │
- │                 ┌─────────────────┐        ┌────────┴────────┐                  │
- │                 │ Qdrant           │◄───────│ Providers        │                  │
- │                 │ 本地模式 / 服务端 │        │ LLM / Embedding  │                  │
- │                 └─────────────────┘        └─────────────────┘                  │
- └──────────────────────────────────────────────────────────────────────────────────┘
+ ┌──────────────────────── quipu serve（单个 Go 进程、单个二进制）─────────────────────┐
+ │  net/http ServeMux                                                                  │
+ │   /healthz    /v1/* REST（internal/api/*）   /mcp MCP（go-sdk）   / Web UI（embed）  │
+ │      │                 │                          │                                 │
+ │      └─────────────────┴──► 中间件：请求日志、panic 恢复、认证（Principal）          │
+ │                                   │                                                 │
+ │                    Service 层（internal/service：权限、信任策略、版本、审核）         │
+ │                                   │                                                 │
+ │        ┌──────────────────────────┼─────────────────────────┐                       │
+ │        ▼                          ▼                         ▼                       │
+ │  SQLite（WAL，modernc 纯 Go）  检索（FTS5 + 向量，RRF）  Worker（goroutine）          │
+ │  主数据 + FTS5 + jobs 队列     internal/search            jobs 表驱动：提炼/索引/重建 │
+ │  + 向量（float32 BLOB）◄────── internal/index ◄──────────  internal/jobs             │
+ │                                  可选 Qdrant 后端                │                   │
+ │                                                          Providers（internal/provider）│
+ │                                                          openai 兼容 / gemini 原生    │
+ └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 5.1 技术选型
 
 | 组件 | 选型 | 说明 |
 |---|---|---|
-| Web 框架 | FastAPI | REST API、Web 静态资源 |
-| MCP | FastMCP | Streamable HTTP，挂载到 FastAPI 的 `/mcp` |
-| 主存储 | SQLite（WAL）+ SQLAlchemy 2 + Alembic | 唯一事实来源；FTS5 做关键词检索 |
-| 向量库 | Qdrant | 默认用 `qdrant-client` **本地模式**（`path=`，零外部依赖）；团队部署可切换为 Qdrant 服务端 |
-| 任务队列 | SQLite `jobs` 表 + 进程内 asyncio worker | 不引入 Redis 或 Celery |
-| LLM | OpenAI 兼容 Chat API（覆盖 OpenAI、DeepSeek、Ollama、vLLM、OpenRouter 等）+ Anthropic 原生 | 可选，不配置时关闭自动提炼 |
-| Embedding | 默认本地 `fastembed`（ONNX，多语言小模型）；可选 OpenAI 兼容 Embedding API | 具体默认模型在评测后确定，需要中英文都可用 |
-| 前端 | React + Vite + TypeScript | 构建产物打进 Python wheel |
-| 打包 | `uv`，PyPI 包名 `quipu-mem`，CLI 命令 `quipu` | |
+| 语言与分发 | Go 1.25，单二进制 `quipu` | `CGO_ENABLED=0` 交叉编译 linux / darwin / windows × amd64 / arm64；服务端、CLI、hook 客户端是同一个二进制 |
+| HTTP | 标准库 `net/http`（Go 1.22+ 路由模式） | REST 在 `/v1`；各功能包通过 `api.RegisterModule` 分散注册路由 |
+| MCP | `github.com/modelcontextprotocol/go-sdk` | Streamable HTTP 挂在 `/mcp`，无状态模式、JSON 响应；工具通过 `mcpserver.RegisterTools` 分散注册 |
+| 主存储 | SQLite（WAL）+ `modernc.org/sqlite`（纯 Go） | 唯一事实来源；迁移为 embed 的 `migrations/NNNN_name.sql`，按文件名顺序执行，记录在 `schema_migrations`（含校验和） |
+| 关键词检索 | SQLite FTS5（unicode61） | 中日韩文本由应用切成重叠二字片段（bigram）后写入 `content_fts` 列再索引；查询做同样切分，词之间取 AND |
+| 向量 | 默认存在 SQLite（float32 BLOB），进程内暴力余弦检索；Qdrant 为可选后端 | 单实例目标规模十万条以内；`internal/index` 接口 |
+| 任务队列 | SQLite `jobs` 表 + 进程内 goroutine worker | 不引入 Redis 或其他中间件 |
+| LLM | `openai`（OpenAI 兼容 `/v1/chat/completions`，可配 base_url，覆盖 OpenAI、DeepSeek、Ollama、vLLM、OpenRouter 等）与 `gemini`（原生 `generateContent`） | 可选，不配置时关闭自动提炼 |
+| Embedding | `openai`（`/v1/embeddings`）与 `gemini`（`batchEmbedContents`，`outputDimensionality` 默认 768） | 可选；**没有配置 Embedding 时退化为纯 FTS5 检索，不报错**；每条向量记录 provider、model、dim |
+| 前端 | React + Vite + TypeScript（`web/`） | 构建产物拷到 `internal/webui/dist`，`go:embed` 进二进制；未构建时 `/` 返回占位页 |
+| CLI | cobra | `serve`、`init`、`agent`、`doctor`、`version`、`hook`、`install`、`import`、`export`、`reindex` |
 
 ### 5.2 一致性
 
-- SQLite 是唯一事实来源，Qdrant 是可以随时重建的索引。
-- 记忆写入 SQLite 时，在同一事务中写入一条 `index` job（outbox 模式）；worker 异步更新 Qdrant。
-- Qdrant 每个 embedding 模型一个 collection：`memories__{model_slug}__{dim}`。更换模型时新建 collection 并后台重建，完成后切换，旧 collection 保留到下次手动清理。
+- SQLite 是唯一事实来源，向量索引是可以随时重建的派生数据。
+- 记忆写入 SQLite 时，在同一事务中写入一条 `index` job（outbox 模式，通过 `service.MemoryHook` 挂入）；worker 异步计算 embedding 并更新索引。
+- 每个 embedding 记录 provider、model、dim。更换模型时后台为全部记忆重建向量，完成后切换；Qdrant 后端则每个模型一个 collection：`memories__{model_slug}__{dim}`。
 - `quipu reindex` 可以从 SQLite 完整重建向量索引。
+- FTS5 是外部内容表，由触发器随 `memories.content_fts` 同步；软删除和归档的记忆保留在索引中，检索时一律连回 `memories` 按状态和权限过滤。
 
 ### 5.3 部署形态
 
-- **单人**：`uvx quipu-mem serve`。数据目录 `~/.quipu/`（可用 `QUIPU_HOME` 覆盖），包含 `quipu.db`、`qdrant/`、`config.toml`。默认只监听 `127.0.0.1`。
-- **小团队**：Docker Compose（quipu + Qdrant 服务端），前面加反向代理提供 TLS。
-- v0.x 只支持单进程。SQLite 写入和 Qdrant 本地模式都不适合多进程，这对目标规模足够。
+- **单人**：下载二进制，`quipu init && quipu serve`。数据目录 `~/.quipu/`（可用 `QUIPU_HOME` 覆盖），包含 `quipu.db`、`config.toml`（权限 0600）。默认只监听 `127.0.0.1:7737`。配置项都可用 `QUIPU_*` 环境变量覆盖。
+- **小团队**：同一个二进制跑在一台服务器上（或容器），前面加反向代理提供 TLS；需要时接 Qdrant 服务端。
+- v0.x 只支持单进程。SQLite 单写者对目标规模足够；CLI 命令（如 `quipu agent create`）可以在服务运行时直接操作同一个数据库（WAL + busy_timeout）。
 
 ---
 
 ## 6. 数据模型（主要表）
 
+迁移文件：`internal/store/migrations/0001_identity.sql` … `0006_jobs_providers.sql`。约定：id 为 ULID 字符串；时间为 UTC 文本 `2006-01-02T15:04:05.000Z`（可排序）；JSON 列为 TEXT 并用 `json_valid` 约束；软删除 / 归档用可空的 `*_at` 列。易扩展的枚举（`kind`、`op`）在 Go 中校验，不写成 CHECK，避免以后加值时重建表。
+
 ```
-users(id, username, display_name, password_hash, is_admin, created_at, disabled_at)
-teams(id, name, created_at)
-team_members(team_id, user_id, role, created_at)                    PK(team_id, user_id)
-projects(id, kind, owner_user_id NULL, team_id NULL, name, description,
-         bindings JSON, settings JSON, created_at, archived_at)     CHECK(personal↔owner, team↔team_id)
-agents(id, user_id, name, harness, created_at, disabled_at)
-agent_keys(id, agent_id, prefix, key_hash, created_at, last_used_at, expires_at, revoked_at)
-grants(agent_id, project_id, perms JSON)                            PK(agent_id, project_id)
-memories(id, project_id, content, kind, mode, scope JSON, status, trust, source JSON,
-         version, use_count, last_used_at, expires_at, created_at, updated_at)
-memories_fts(content)                                               FTS5，外部内容表指向 memories
-memory_versions(id, memory_id, version, snapshot JSON, op, actor_type, actor_id, reason, created_at)
-review_items(id, memory_id, proposed JSON, op, proposer_agent_id, status, decided_by, decided_at)
-sessions(id, agent_id, harness, repo, branch, cwd, started_at, ended_at, last_event_offset)
-session_events(id, session_id, seq, role, content_redacted, created_at)   保留期可配置，默认 7 天
-injection_log(id, session_id, event, memory_ids JSON, scores JSON, tokens, created_at)
-jobs(id, type, payload JSON, status, attempts, run_after, last_error, created_at)
-audit_log(id, actor_type, actor_id, action, target_type, target_id, meta JSON, created_at)
-provider_configs(id, kind, name, base_url, model, api_key_enc, params JSON, is_default)
+users(id, username UNIQUE NOCASE, display_name, email, password_hash NULL, is_admin,
+      created_at, updated_at, disabled_at)
+teams(id, name UNIQUE, description, created_at, updated_at, archived_at)
+team_members(team_id, user_id, role∈owner|admin|member|viewer, created_at, updated_at)   PK(team_id, user_id)
+projects(id, kind∈personal|team, owner_user_id NULL, team_id NULL, name, description,
+         settings JSON, created_at, updated_at, archived_at)
+         CHECK(personal↔owner_user_id, team↔team_id)；同一属主 / 团队下未归档的项目名唯一
+project_bindings(id, project_id, type∈git_remote|path, pattern, created_at)   UNIQUE(project_id, type, pattern)
+agents(id, user_id, name, harness, description, created_at, updated_at, disabled_at)   UNIQUE(user_id, name)
+api_keys(id, agent_id, name, prefix, key_hash UNIQUE, created_at, last_used_at, expires_at, revoked_at)
+grants(agent_id, project_id, perms JSON 数组, created_at, updated_at)   PK(agent_id, project_id)
+sessions(id, agent_id, harness, external_id, repo, branch, cwd, meta JSON, started_at, last_seen_at,
+         ended_at, last_event_offset, extracted_seq)   UNIQUE(agent_id, harness, external_id)
+session_events(id, session_id, seq, role, content_redacted, tokens, created_at)   保留期可配置，默认 7 天
+injection_log(id, session_id, agent_id, event, query, memory_ids JSON, scores JSON, tokens, created_at)
+memories(seq INTEGER PK, id UNIQUE, project_id, content, content_fts, content_hash, kind, mode, status, trust,
+         scope JSON, source_agent_id, source_session_id, source_harness, source_repo, source_branch,
+         source_cwd, source_excerpt, created_by_type, created_by_id, version, use_count, last_used_at,
+         expires_at, created_at, updated_at, deleted_at)
+memories_fts(content_fts)   FTS5 外部内容表（content_rowid = seq），由触发器同步
+memory_versions(id, memory_id, version, op, snapshot JSON, actor_type, actor_id, reason, created_at)
+         UNIQUE(memory_id, version)
+reviews(id, project_id, memory_id, op, proposed JSON, base_version, proposer_type, proposer_id, session_id,
+        reason, status∈pending|approved|rejected|superseded, decided_by, decided_at, decision_note, created_at)
+jobs(id, type, payload JSON, status∈queued|running|done|failed|cancelled, priority, attempts, max_attempts,
+     run_after, dedupe_key, locked_by, locked_at, last_error, created_at, updated_at, finished_at)
+audit_log(id, actor_type, actor_id, action, target_type, target_id, project_id, meta JSON, created_at)
+provider_configs(id, kind∈llm|embedding, name, provider∈openai|gemini, base_url, model, dim, api_key_enc,
+                 params JSON, is_default, created_at, updated_at)
+schema_migrations(version, name, checksum, applied_at)
 ```
 
-- API Key 格式为 `qp_<随机 32 字节 base62>`，只保存前缀（用于展示）和 SHA-256 哈希。Key 本身是高熵随机串，不需要慢哈希。
-- Provider 的 API Key 用主密钥加密存储（Fernet）。主密钥来自环境变量 `QUIPU_SECRET_KEY`，没有设置时自动生成，保存在数据目录下，文件权限 0600。
+- 与早期草案的差异：Project 绑定拆成独立的 `project_bindings` 表（便于按仓库反查）；`agent_keys` 改名 `api_keys`、`review_items` 改名 `reviews`；记忆来源从 `source JSON` 拆成独立列（便于按 agent / 仓库筛选和建索引）；`memories` 用显式 `seq INTEGER PRIMARY KEY` 作为 FTS 的 rowid（隐式 rowid 在 VACUUM 时可能变化）。
+- 向量表（embedding BLOB、provider、model、dim）由检索里程碑在迁移 0010–0019 中新增。
+- 迁移编号按工作流分区段（见 CLAUDE.md），分支以任意顺序合入时，未执行的低编号迁移也会被执行；已合入 main 的迁移不得修改（校验和不符会拒绝启动）。
+- API Key 格式为 `qp_<随机 32 字节 base62，43 个字符>`，只保存前 12 个字符（用于展示）和 SHA-256 哈希，明文只在创建时返回一次。Key 本身是高熵随机串，不需要慢哈希。
+- Provider 的 API Key 用主密钥加密存储（AES-256-GCM）。主密钥来自环境变量 `QUIPU_SECRET_KEY`，没有设置时自动生成，保存在数据目录下，文件权限 0600。
 
 ---
 
@@ -274,7 +297,7 @@ SessionEnd hook ─────────────────────�
                  - 去重：add 与已有记忆高度相似时，降级为 update 或丢弃
                  - 目标 Project：偏好类写入个人 Project；
                    项目事实写入与当前仓库绑定的 Project
-                 - 无写权限时跳过；需要审核时进入 review_items
+                 - 无写权限时跳过；需要审核时进入 reviews
                  - 修改 trust=human 的记忆时一律进入审核
               ⑤ 写入版本和审计日志
 ```
@@ -290,8 +313,8 @@ SessionEnd hook ─────────────────────�
 ### 8.1 检索（按需）
 
 1. 根据有效权限确定可访问的 Project 集合。
-2. 并行执行：Qdrant 向量检索 top-50（按 project_id 和 status 过滤），以及 FTS5 BM25 检索 top-50。
-3. 用 RRF 融合两路结果，再叠加小幅的新近度和使用频率加权。
+2. 并行执行：向量检索 top-50（默认 SQLite 中的向量做进程内暴力余弦，可选 Qdrant；按 project_id 和 status 过滤），以及 FTS5 BM25 检索 top-50（查询经 `textseg.MatchQuery` 切分，词之间 AND）。
+3. 用 RRF 融合两路结果，再叠加小幅的新近度和使用频率加权。**没有配置 Embedding 时只走 FTS5 一路，不报错。**
 4. 回到 SQLite 复核状态和权限，取 top-k 返回，同时更新 `use_count`。
 5. 可选的 LLM 重排序，默认关闭。
 
@@ -318,7 +341,7 @@ SessionEnd hook ─────────────────────�
 
 - 每次注入都写入 `injection_log`，在 Web 上可以按会话回放。
 - **失败放行（fail open）**：hook 调用超时（默认 2 秒）或服务不可用时什么也不注入，绝不阻塞用户操作。
-- **性能目标**：本地部署下 `UserPromptSubmit` 的 p95 延迟低于 300ms。hook 客户端要避免导入重依赖，降低 Python 启动开销。
+- **性能目标**：本地部署下 `UserPromptSubmit` 的 p95 延迟低于 300ms。hook 客户端就是同一个 Go 二进制（`quipu hook`），不打开数据库、只用短超时调用本地服务，进程启动开销在毫秒级。
 
 ---
 
@@ -337,6 +360,8 @@ SessionEnd hook ─────────────────────�
 
 认证方式：Streamable HTTP 请求头 `Authorization: Bearer qp_…`。MCP OAuth 留待后续版本。
 
+服务端以无状态模式运行（每个 POST 自成一体，不需要会话粘连，吊销 Key 在下一次调用即生效），响应为 `application/json`。工具错误（无权限、不存在、参数无效）以 `isError` 的工具结果返回，内部错误只返回通用信息。
+
 ### 9.2 REST API（`/v1`）
 
 ```
@@ -353,14 +378,20 @@ Agent       /agents  /agents/{id}/keys  /agents/{id}/grants
 导入导出    POST /import   GET /export
 统计        GET /stats/overview  /stats/injections  /stats/usage
 设置        /settings/providers   POST /settings/providers/{id}/test
+健康检查    GET /healthz（不在 /v1 下，无需认证）
 ```
+
+- 错误统一为 `{"error": {"code": "...", "message": "..."}}`，`code` 取值：`invalid_argument`、`invalid_json`、`unauthenticated`、`forbidden`、`not_found`、`conflict`、`method_not_allowed`、`payload_too_large`、`internal`。领域错误自动映射到对应 HTTP 状态码；未知路由返回 JSON 404，路径存在但方法不对返回 405 并带 `Allow` 头。
+- 每个响应带 `X-Request-ID`（可由客户端传入），请求日志用 slog 记录方法、路径、状态码、耗时和调用方。
 
 ### 9.3 CLI
 
 ```
 quipu serve                        启动服务
 quipu init                         初始化数据目录、创建管理员和默认个人 Project
-quipu agent create <name>          创建 Agent 并输出 API Key（只显示一次）
+quipu agent create <name>          创建 Agent、授权（默认个人 Project 的 read,inject,write,update）并输出 API Key（只显示一次）
+quipu agent list | grant | key     列出 Agent；设置授权；创建或吊销 Key
+quipu version                      版本信息
 quipu install claude-code          安装 Claude Code 插件（hooks + MCP 配置）
 quipu hook <event>                 hook 入口：从 stdin 读取事件 JSON，调用服务端
 quipu import <file> [--format …]   导入（quipu-jsonl / mem0 / markdown）
@@ -463,32 +494,51 @@ quipu doctor                       检查配置、连通性、索引一致性
 |---|---|
 | **v0.1** | 单用户；Personal Project 和绑定；Agent、Key、Grant；记忆增删改查和版本；混合检索；MCP；Claude Code 插件（注入和提炼）；秘钥扫描；Web：记忆、审核、Agent、设置 |
 | **v0.2** | Team 和成员角色；Team Project 与信任策略；审计日志；导入导出（JSONL / Mem0 / Markdown）；注入日志页面 |
-| **v0.3** | 统计面板；更多 harness 适配器；Qdrant 服务端部署和 Docker Compose；评测集与 CI |
+| **v0.3** | 统计面板；更多 harness 适配器；可选 Qdrant 后端与容器部署示例；评测集与 CI |
 | **v1.0** | 接口稳定；数据迁移保证；MCP OAuth；完整文档 |
 
 ---
 
-## 16. 仓库结构（规划）
+## 16. 仓库结构
 
 ```
 quipu/
-├── src/quipu/
-│   ├── api/            FastAPI 路由
-│   ├── mcp/            FastMCP 工具
-│   ├── services/       权限、策略、检索、注入、提炼、导入导出
-│   ├── store/          SQLAlchemy 模型、Alembic 迁移、Qdrant 封装
-│   ├── providers/      LLM 与 Embedding 适配
-│   ├── worker/         jobs 队列与任务
-│   ├── security/       秘钥扫描、认证
-│   ├── hooks/          hook 客户端（轻量，避免重依赖）
-│   └── cli.py
-├── web/                React 前端
+├── cmd/quipu/              main：调用 internal/cli
+├── internal/
+│   ├── app/                依赖装配 *app.App；每个工作流一个 wire_<area>.go
+│   ├── config/             ~/.quipu/config.toml + QUIPU_* 环境变量
+│   ├── buildinfo/          版本信息（ldflags 注入）
+│   ├── domain/             领域类型、枚举、校验、错误
+│   ├── authz/              有效权限计算（纯函数 + 从存储加载输入）
+│   ├── service/            领域服务：Project、Memory（版本 / 软删除 / 恢复 / 信任规则）、Agent、Key、Grant
+│   ├── store/              SQLite 打开与迁移（migrations/NNNN_name.sql）、仓储方法、FTS 查询
+│   ├── textseg/            FTS 文本切分（CJK bigram）与查询构造
+│   ├── provider/           LLM、Embedding（openai、gemini）
+│   ├── index/              向量索引接口与实现（SQLite 暴力检索、可选 Qdrant）
+│   ├── search/             混合检索（FTS5 + 向量，RRF）
+│   ├── jobs/               jobs 表队列与 worker
+│   ├── inject/             注入策略与 token 预算
+│   ├── extract/            会话提炼
+│   ├── secrets/            秘钥扫描与脱敏
+│   ├── audit/              审计日志查询
+│   ├── api/                HTTP 核心（路由注册、中间件、认证、错误格式）
+│   │   └── <feature>/      各功能的 REST 模块（projects、whoami、memories …）
+│   ├── mcpserver/          MCP 服务端与工具（tool_<name>.go）
+│   ├── server/             组装 handler、serve 生命周期；module_<feature>.go 链接 REST 模块
+│   ├── webui/              embed 的前端产物（dist/）
+│   ├── cli/                cobra 子命令（cmd_<name>.go）
+│   ├── hook/               hook 客户端（快、失败放行）
+│   ├── install/            harness 安装器
+│   └── importexport/       导入导出
+├── web/                    React + Vite 前端
+├── site/                   官网静态站
 ├── integrations/
-│   └── claude-code/    Claude Code 插件
+│   └── claude-code/        Claude Code 插件
 ├── evals/
-├── tests/
 └── docs/
 ```
+
+扩展方式（新增 REST 模块、MCP 工具、认证方式、依赖字段、迁移区段）见 CLAUDE.md "扩展点"一节。
 
 ---
 
@@ -498,5 +548,5 @@ quipu/
 2. **个人记忆提升为团队记忆**：是复制一份，还是移动并保留原有版本历史？提升后 trust 如何设置？
 3. **会话片段保留**：默认 7 天是否合适？是否需要提供"完全不保留原文、实时提炼"的模式？
 4. **多实例同步**：个人在多台机器上使用时，是共用一个服务端，还是需要同步机制？
-5. **默认 Embedding 模型**：选哪个多语言小模型，需要通过中英文检索评测来决定。
+5. **默认 Embedding 模型**：Embedding 改为调用 provider（openai 兼容 / gemini），不再内置本地模型；默认推荐哪个模型和维度，需要通过中英文检索评测来决定。
 6. **关系**：是否需要记忆之间的轻量关系（比如"取代""相关"），以此替代图数据库？

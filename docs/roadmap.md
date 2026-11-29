@@ -46,11 +46,11 @@ M4 和 M5 可以同时开发。
 | 里程碑 | 内容 | 验收标准 |
 |---|---|---|
 | **M1 存储与领域** | SQLite（modernc，WAL）+ 内嵌 SQL 迁移；User、Project、绑定；Memory 的增删改查、版本表、软删除；Agent、Key（只存哈希）、Grant；权限服务（有效权限取交集） | 权限矩阵单测覆盖每种权限位与角色的组合 |
-| **M2 检索** | Embedding provider；Qdrant 本地模式；jobs 表、outbox、worker；FTS5；混合检索（RRF）；返回前回到 SQLite 复核权限；`quipu reindex` | 删掉 Qdrant 目录后 reindex 能完全恢复；没有权限的记忆一条都搜不出来 |
+| **M2 检索** | Embedding provider（openai / gemini）；SQLite 向量存储与暴力余弦检索（Qdrant 可选）；jobs 表、outbox、worker；FTS5（CJK bigram）；混合检索（RRF）；无 Embedding 时退化为纯 FTS5；返回前回到 SQLite 复核权限；`quipu reindex` | 清空向量后 reindex 能完全恢复；没有权限的记忆一条都搜不出来 |
 | **M3 接口** | REST `/v1`；MCP 的 6 个工具；CLI 命令 `serve`、`init`、`agent create`、`doctor` | Claude Code 能通过 MCP 增删改查和搜索记忆 |
 | **M4 Claude Code 集成** | 轻量 `quipu hook` 客户端；SessionStart 和 UserPromptSubmit 注入（含 token 预算和排序）；PreCompact、Stop、SessionEnd 收集会话片段并批量提炼、去重；审核队列；秘钥扫描；插件打包；`quipu install claude-code` | hook p95 < 300ms；测试用的 token 不会出现在记忆里；注入不超出预算 |
 | **M5 Web** | 登录；记忆列表、编辑、版本对比、恢复；审核队列；Agent 和 Grant 管理；模型设置和连通性测试 | 日常管理不用再碰 CLI |
-| **M6 发布** | 前端构建产物用 go:embed 打进二进制；Quickstart 文档；作者连续使用 2 周并修掉发现的问题；发布 `0.1.0` | 新机器上 下载单二进制后 `quipu serve` 加 `quipu install claude-code` 在 5 分钟内跑通 |
+| **M6 发布** | 前端构建产物 embed 进二进制；各平台二进制发布到 GitHub Releases；Quickstart 文档；作者连续使用 2 周并修掉发现的问题；发布 `0.1.0` | 新机器上下载二进制，`quipu init && quipu serve` 加 `quipu install claude-code` 在 5 分钟内跑通 |
 
 **进入 M4 之前要定的**：待决问题 3（会话片段保留多久）。
 
@@ -63,7 +63,7 @@ M4 和 M5 可以同时开发。
 - 注入日志页面：本次会话注入了哪些记忆、各占多少 token、为什么被选中。这是差异化卖点，优先做。
 - 导入导出：quipu-jsonl、Mem0、Markdown。
 - 个人记忆提升为团队记忆（先定待决问题 2）。
-- Docker Compose（quipu + Qdrant 服务端），附反向代理示例。
+- 容器镜像与部署示例（可选接 Qdrant 服务端），附反向代理示例。
 
 **验收**：3 人团队试用 1 周，没有出现越权访问或记忆被静默改写；从 Mem0 导入的数据检索结果正常。
 
@@ -91,6 +91,6 @@ M4 和 M5 可以同时开发。
 |---|---|
 | 提炼质量差，记忆全是噪音 | 放到 P0 先试验；默认进审核队列；按 project 配置提炼开关 |
 | hook 拖慢 harness | Go 二进制冷启动快；`quipu hook` 只发一个 HTTP 请求，设短超时，服务端不可用时静默降级 |
-| Qdrant 本地模式会锁文件，只能单进程 | v0.x 明确只支持单进程，`quipu doctor` 检测到冲突时给出提示 |
-| 没配置 Embedding 时检索效果差 | 退化为 FTS5 关键词检索并在 `quipu doctor` 和 Web 上提示；Embedding 配置后后台补建索引 |
+| 暴力向量检索在规模变大后变慢 | 目标规模十万条以内；超出时切换到可选的 Qdrant 后端（`internal/index` 接口） |
+| 没配置 Embedding 时检索效果差 | 退化为 FTS5 关键词检索（CJK bigram 切分）并在 `quipu doctor` 和 Web 上提示；Embedding 配置后后台补建索引 |
 | 功能铺得太宽，迟迟发不了版 | v0.1 只服务作者本人，团队功能一律留到 v0.2 |

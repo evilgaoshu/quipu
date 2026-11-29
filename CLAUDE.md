@@ -38,8 +38,40 @@ internal/hook         hook 客户端（调用服务端，必须快）
 internal/install      harness 安装器（claude-code、codex、gemini-cli …）
 internal/importexport 导入导出
 internal/audit        审计日志
+internal/service      领域服务（Project/Memory/Agent/Key/Grant），权限与信任规则只在这里检查
+internal/app          依赖装配（*app.App），各工作流的 wire_<area>.go
+internal/server       组装 HTTP handler（/healthz、/v1、/mcp、/）与 serve 生命周期
+internal/cli          cobra 子命令，每个命令一个 cmd_<name>.go
+internal/buildinfo    版本信息（ldflags 注入）
+internal/textseg      FTS 切分：CJK 连续串转重叠 bigram；查询必须用 textseg.MatchQuery（词之间 AND）
 web/  site/  evals/  docs/  integrations/
 ```
+
+## 扩展点（多个 agent 并行开发时不改同一个文件）
+
+- **REST 路由**：新建 `internal/api/<feature>/`，在 `init()` 里 `api.RegisterModule("<feature>", Register)`，`Register(r *api.Router, a *app.App)` 里用 `r.Handle("GET /v1/...", handler)` 挂路由（默认要求认证，公开路由加 `api.Public()`）。handler 返回 error 即可，领域错误自动映射为 `{"error":{"code","message"}}`。再加一个一行文件 `internal/server/module_<feature>.go`：`import _ ".../internal/api/<feature>"`。参考 `internal/api/projects`。
+- **MCP 工具**：在 `internal/mcpserver/tool_<name>.go` 里 `init()` 调 `RegisterTools("<name>", fn)`，`fn` 里用 `AddTool(s, a, &mcp.Tool{...}, func(ctx, p *domain.Principal, in In) (Out, error))`。输入输出结构体只用普通 JSON 类型（时间用 string，权限用 []string）。参考 `tool_memory_get.go`。
+- **认证方式**：Web 会话等新认证用 `api.RegisterAuthenticator(name, order, fn)`，Bearer API Key 内置且最先尝试。
+- **依赖**：每个工作流一个 `internal/app/wire_<area>.go`（retrieval、api、hooks、teams、web），里面是嵌入 `App` 的依赖结构体和 `init<Area>`。只改自己的文件；后台 goroutine 用 `a.AddBackground`，清理用 `a.OnClose`。
+- **记忆变更钩子**：`a.Memories.AddHook(func(ctx, q *store.Q, ev service.MemoryEvent) error)` 在同一事务内执行（outbox：入队索引 job 等）。
+- **CLI**：每个子命令一个 `internal/cli/cmd_<name>.go`，`init()` 里 `addCommand(...)`。占位命令（hook、install、import、export、reindex）各自一个文件，实现时直接替换。
+- **仓储方法**：加在 `internal/store/<aggregate>.go` 的 `*store.Q` 上，事务用 `st.InTx(ctx, func(q *store.Q) error)`。
+
+## 迁移编号分配
+
+迁移在 `internal/store/migrations/NNNN_name.sql`（小写蛇形），按文件名顺序执行，每个文件一个事务，记录在 `schema_migrations`（含 checksum，已应用的迁移被修改会拒绝启动）。为避免并行分支撞号，按工作流分区段：
+
+| 区段 | 归属 |
+|---|---|
+| 0001–0009 | 核心 schema（地基） |
+| 0010–0019 | provider / 检索 / 向量索引 / jobs |
+| 0020–0029 | REST / MCP 接口 |
+| 0030–0039 | hooks / 注入 / 提炼 / 秘钥扫描 |
+| 0040–0049 | 团队功能 |
+| 0050–0059 | Web UI（登录会话等） |
+| 0060+ | 之后按需分配，先在此表登记 |
+
+分支可能以任意顺序合入，编号较小但未执行的迁移也会被执行，所以各区段的迁移只能依赖核心区段（0001–0009），不能依赖其他区段。
 
 ## 构建与测试：一律在远程机 de 上跑
 
