@@ -1,0 +1,40 @@
+# Caddy in front of Quipu: automatic HTTPS (Let's Encrypt) and a reverse
+# proxy to the container bound on 127.0.0.1:7737.
+#
+#   caddy run --config deploy/Caddyfile
+#
+# Replace memory.example.com with your host name and set QUIPU_PUBLIC_URL to
+# https://memory.example.com.
+
+memory.example.com {
+	# Compression buffers, so it is off for MCP.
+	@compressible not path /mcp /mcp/*
+	encode @compressible zstd gzip
+
+	# MCP (Streamable HTTP): never buffer, so streamed responses reach the
+	# agent as they are written.
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy 127.0.0.1:7737 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:7737
+	}
+
+	# Imports can be large (the server accepts up to 64 MiB).
+	request_body {
+		max_size 70MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}
