@@ -1,0 +1,213 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { Link } from 'react-router'
+import { reviews } from '../api/endpoints'
+import { qk, useAgents, useMe, useReviews } from '../api/queries'
+import type { Review } from '../api/types'
+import { DiffView } from '../components/DiffView'
+import { useToast } from '../components/Toast'
+import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Time } from '../components/ui'
+import { useI18n, type MessageKey } from '../i18n'
+import { useCurrentProject } from '../lib/currentProject'
+import { actorLabel, errorMessage } from '../lib/util'
+import { useTitle } from '../lib/useTitle'
+
+const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', delete: 'red', restore: 'ochre' }
+
+function ReviewCard({ review, projectName }: { review: Review; projectName: string }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const agents = useAgents()
+  const me = useMe()
+  const noteId = useId()
+  const editId = useId()
+  const current = review.current ?? null
+  const proposedContent = review.proposed?.content ?? current?.content ?? ''
+  const [note, setNote] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [edited, setEdited] = useState(proposedContent)
+
+  const done = (msg: string) => {
+    void qc.invalidateQueries({ queryKey: qk.reviewsAll })
+    void qc.invalidateQueries({ queryKey: qk.memoriesAll })
+    if (review.memory_id) void qc.invalidateQueries({ queryKey: qk.memory(review.memory_id) })
+    toast(msg)
+  }
+  const approve = useMutation({
+    mutationFn: () => {
+      const body: { note?: string; edited_content?: string } = {}
+      if (note.trim()) body.note = note.trim()
+      if (editing && edited.trim() !== proposedContent) body.edited_content = edited.trim()
+      return reviews.approve(review.id, body)
+    },
+    onSuccess: () => done(t('review.approved')),
+    onError: (e) => toast(errorMessage(t, e), 'error'),
+  })
+  const reject = useMutation({
+    mutationFn: () => reviews.reject(review.id, note.trim() ? { note: note.trim() } : {}),
+    onSuccess: () => done(t('review.rejected')),
+    onError: (e) => toast(errorMessage(t, e), 'error'),
+  })
+  const busy = approve.isPending || reject.isPending
+  const action = t(`review.action.${review.action}` as MessageKey)
+  const headingId = useId()
+  const p = review.proposed ?? {}
+  const showsContent = review.action === 'add' || review.action === 'update' || review.action === 'restore'
+
+  return (
+    <article className="card review" aria-labelledby={headingId}>
+      <header className="review-head">
+        <h2 id={headingId} className="review-title">
+          <Badge tone={ACTION_TONE[review.action] ?? 'muted'} solid>
+            {action}
+          </Badge>{' '}
+          <span>{projectName}</span>
+        </h2>
+        <div className="muted small review-meta">
+          <span>{t('review.proposedBy', { actor: actorLabel(t, review.proposed_by, agents.data, me.data?.principal.user_id) })}</span>
+          <span aria-hidden="true">·</span>
+          <Time iso={review.created_at} />
+          {review.memory_id ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <Link to={`/memories/${review.memory_id}`}>{t('review.openMemory')}</Link>
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      <p className="review-reason">{review.reason ? `“${review.reason}”` : <span className="muted">{t('review.noReason')}</span>}</p>
+
+      {(p.kind && current && p.kind !== current.kind) || (p.mode && current && p.mode !== current.mode) ? (
+        <ul className="field-changes">
+          {p.kind && current && p.kind !== current.kind ? (
+            <li>
+              {t('filter.kind')}: <KindBadge kind={current.kind} /> → <KindBadge kind={p.kind} />
+            </li>
+          ) : null}
+          {p.mode && current && p.mode !== current.mode ? (
+            <li>
+              {t('filter.mode')}: <ModeBadge mode={current.mode} /> → <ModeBadge mode={p.mode} />
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+
+      {showsContent ? (
+        current && p.content === undefined && !editing ? (
+          <div className="review-diff">
+            <p className="small muted">{t('review.current')}</p>
+            <blockquote className="excerpt">{current.content}</blockquote>
+          </div>
+        ) : current ? (
+          <div className="review-diff">
+            <p className="small muted">{t('review.diff')}</p>
+            <DiffView before={current.content} after={editing ? edited : proposedContent} label={t('review.diff')} />
+          </div>
+        ) : (
+          <div className="review-diff">
+            <p className="small muted">
+              {t('review.proposed')} {p.kind ? <KindBadge kind={p.kind} /> : null} {p.mode ? <ModeBadge mode={p.mode} /> : null}
+            </p>
+            <div className="diff">
+              <ins>{editing ? edited : proposedContent}</ins>
+            </div>
+          </div>
+        )
+      ) : current ? (
+        <div className="review-diff">
+          <p className="small muted">{t('review.current')}</p>
+          <blockquote className="excerpt">{current.content}</blockquote>
+          <p className="warn small">{review.action === 'delete' ? t('review.deleteWarning') : t('review.archiveWarning')}</p>
+        </div>
+      ) : null}
+
+      {showsContent ? (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={editing}
+            onChange={(e) => {
+              setEditing(e.target.checked)
+              if (!e.target.checked) setEdited(proposedContent)
+            }}
+          />
+          {t('review.editBefore')}
+        </label>
+      ) : null}
+      {editing ? (
+        <div className="field">
+          <label htmlFor={editId}>{t('review.editedContent')}</label>
+          <textarea id={editId} rows={5} value={edited} onChange={(e) => setEdited(e.target.value)} />
+        </div>
+      ) : null}
+
+      <div className="field">
+        <label htmlFor={noteId}>
+          {t('review.note')} <span className="muted small">({t('common.optional')})</span>
+        </label>
+        <input id={noteId} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('review.notePlaceholder')} />
+      </div>
+
+      <div className="btn-row">
+        <button type="button" className="btn btn-primary" onClick={() => approve.mutate()} disabled={busy || (editing && !edited.trim())}>
+          {editing && edited.trim() !== proposedContent ? t('review.approveEdited') : t('review.approve')}
+        </button>
+        <button type="button" className="btn btn-danger-outline" onClick={() => reject.mutate()} disabled={busy}>
+          {t('review.reject')}
+        </button>
+      </div>
+    </article>
+  )
+}
+
+export function ReviewsPage() {
+  const { t } = useI18n()
+  useTitle(t('reviews.title'))
+  const { projects } = useCurrentProject()
+  const [projectId, setProjectId] = useState('')
+  const list = useReviews('pending', projectId || undefined)
+  const filterId = useId()
+  const names = new Map(projects.map((p) => [p.id, p.name]))
+  const items = list.data?.pages.flatMap((p) => p.items) ?? []
+
+  return (
+    <>
+      <PageHeader title={t('reviews.title')}>
+        {items.length ? <p className="muted">{t('reviews.count', { n: items.length + (list.hasNextPage ? '+' : '') })}</p> : null}
+      </PageHeader>
+      <div className="toolbar">
+        <div className="filter">
+          <label htmlFor={filterId}>{t('reviews.project')}</label>
+          <select id={filterId} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="">{t('reviews.allProjects')}</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {list.isPending ? (
+        <Loading />
+      ) : list.isError ? (
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      ) : items.length === 0 ? (
+        <Empty title={t('reviews.empty.title')}>{t('reviews.empty.body')}</Empty>
+      ) : (
+        <div className="review-list">
+          {items.map((r) => (
+            <ReviewCard key={r.id} review={r} projectName={names.get(r.project_id) ?? r.project_id} />
+          ))}
+          {list.hasNextPage ? (
+            <button type="button" className="btn" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+              {t('common.loadMore')}
+            </button>
+          ) : null}
+        </div>
+      )}
+    </>
+  )
+}

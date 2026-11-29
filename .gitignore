@@ -13,6 +13,9 @@ internal/webui/dist/*
 # Web / site tooling (site/ itself holds the quipumem.com sources)
 node_modules/
 web/dist/
+web/dist-mock/
+web/test-results/
+web/playwright-report/
 site/dist/
 .vite/
 

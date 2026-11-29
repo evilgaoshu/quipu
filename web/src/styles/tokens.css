@@ -1,0 +1,86 @@
+/* Quipu palette, shared with the site (site/public/assets/style.css):
+   natural Andean dyes — cotton, walnut brown, cochineal red, indigo, ochre,
+   chilca green, undyed alpaca. Light and dark. */
+
+:root {
+  --bg: #f6f1e7;
+  --surface: #fffdf8;
+  --surface-2: #eee6d6;
+  --surface-3: #e4d9c5;
+  --text: #261c16;
+  --muted: #5e5046;
+  --line: #ddd2c0;
+  --line-strong: #c9bba4;
+  --red: #a23b27;
+  --indigo: #2c4673;
+  --ochre: #85600f;
+  --green: #4b5e31;
+  --brown: #765843;
+  --c-main: #5a4334;
+  --c-red: #a8412c;
+  --c-indigo: #2f4c7e;
+  --c-ochre: #b5841f;
+  --on-accent: #fffdf8;
+  --tint: 13%;
+  --shadow: 0 1px 2px rgba(38, 28, 22, .06), 0 8px 24px -12px rgba(38, 28, 22, .18);
+  --shadow-lg: 0 2px 6px rgba(38, 28, 22, .08), 0 24px 48px -16px rgba(38, 28, 22, .35);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --serif: "Charter", "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", Palatino, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --focus: var(--red);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #17120f;
+  --surface: #211a15;
+  --surface-2: #2b221c;
+  --surface-3: #352a22;
+  --text: #efe6d8;
+  --muted: #b3a592;
+  --line: #3b3029;
+  --line-strong: #54463b;
+  --red: #e8836a;
+  --indigo: #9bb2e0;
+  --ochre: #e2b457;
+  --green: #afc087;
+  --brown: #c9a88a;
+  --c-main: #cdb497;
+  --c-red: #d9705a;
+  --c-indigo: #7f9bd3;
+  --c-ochre: #d7a743;
+  --on-accent: #17120f;
+  --tint: 16%;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .6);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 24px 48px -16px rgba(0, 0, 0, .7);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #17120f;
+    --surface: #211a15;
+    --surface-2: #2b221c;
+    --surface-3: #352a22;
+    --text: #efe6d8;
+    --muted: #b3a592;
+    --line: #3b3029;
+    --line-strong: #54463b;
+    --red: #e8836a;
+    --indigo: #9bb2e0;
+    --ochre: #e2b457;
+    --green: #afc087;
+    --brown: #c9a88a;
+    --c-main: #cdb497;
+    --c-red: #d9705a;
+    --c-indigo: #7f9bd3;
+    --c-ochre: #d7a743;
+    --on-accent: #17120f;
+    --tint: 16%;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .6);
+    --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 24px 48px -16px rgba(0, 0, 0, .7);
+    color-scheme: dark;
+  }
+}

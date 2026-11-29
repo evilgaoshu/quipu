@@ -5,7 +5,8 @@
 // holds .keep and a placeholder page is served.
 //
 // Unknown paths without a file extension fall back to index.html so client
-// side routing works.
+// side routing works. Paths under the API (/v1) and MCP (/mcp) prefixes never
+// fall back: a typo in an API URL must yield 404, not the HTML app.
 package webui
 
 import (
@@ -45,6 +46,10 @@ func Handler(fsys fs.FS) http.Handler {
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if reserved(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
 		if !built {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
@@ -74,6 +79,20 @@ func Handler(fsys fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// reservedPrefixes are owned by other handlers and must never be answered
+// with the SPA.
+var reservedPrefixes = []string{"/v1", "/mcp", "/healthz"}
+
+func reserved(p string) bool {
+	p = path.Clean("/" + p)
+	for _, pre := range reservedPrefixes {
+		if p == pre || strings.HasPrefix(p, pre+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Mount registers the UI as the catch-all route on mux.

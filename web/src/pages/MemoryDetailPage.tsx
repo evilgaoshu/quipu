@@ -1,0 +1,522 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { isApiError } from '../api/client'
+import { memories } from '../api/endpoints'
+import { qk, useAgents, useMe, useMemory, useVersions } from '../api/queries'
+import type { Memory, MemoryVersion, UpdateMemoryRequest } from '../api/types'
+import { ConfirmDialog } from '../components/Dialog'
+import { DiffView } from '../components/DiffView'
+import { draftFrom, MemoryFields, validateDraft, type MemoryDraft } from '../components/MemoryFields'
+import { useToast } from '../components/Toast'
+import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
+import { useI18n, type MessageKey } from '../i18n'
+import { useCurrentProject } from '../lib/currentProject'
+import { actorLabel, agentName, cleanScope, errorMessage, summary } from '../lib/util'
+import { useTitle } from '../lib/useTitle'
+
+function sameList(a: string[] | undefined, b: string[] | undefined) {
+  return (a ?? []).join('\u0000') === (b ?? []).join('\u0000')
+}
+
+/** The PATCH body for the fields that changed between base and draft, or null. */
+function changes(base: Memory, d: MemoryDraft): Omit<UpdateMemoryRequest, 'reason'> | null {
+  const out: Omit<UpdateMemoryRequest, 'reason'> = {}
+  const content = d.content.trim()
+  if (content !== base.content) out.content = content
+  if (d.kind !== base.kind) out.kind = d.kind
+  if (d.mode !== base.mode) out.mode = d.mode
+  const scope = cleanScope(d)
+  if (!sameList(scope.repos, base.scope?.repos) || !sameList(scope.paths, base.scope?.paths) || !sameList(scope.tags, base.scope?.tags)) {
+    out.scope = scope
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function invalidateMemory(qc: ReturnType<typeof useQueryClient>, id: string) {
+  void qc.invalidateQueries({ queryKey: qk.versions(id) })
+  void qc.invalidateQueries({ queryKey: qk.memoriesAll })
+  void qc.invalidateQueries({ queryKey: ['search'] })
+}
+
+export function MemoryDetailPage() {
+  const { id = '' } = useParams()
+  const { t } = useI18n()
+  const memory = useMemory(id)
+  useTitle(memory.data ? summary(memory.data.content, 40) : t('memory.title'))
+
+  if (memory.isPending) return <Loading />
+  if (memory.isError) {
+    if (isApiError(memory.error) && memory.error.isNotFound) {
+      return (
+        <>
+          <PageHeader title={t('memory.title')} />
+          <Empty
+            title={t('memory.notFound')}
+            action={
+              <Link className="btn" to="/memories">
+                {t('memory.back')}
+              </Link>
+            }
+          />
+        </>
+      )
+    }
+    return <ErrorState error={memory.error} onRetry={() => void memory.refetch()} />
+  }
+  return <MemoryDetail key={memory.data.id} memory={memory.data} />
+}
+
+function MemoryDetail({ memory }: { memory: Memory }) {
+  const { t, formatDate } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const agents = useAgents()
+  const me = useMe()
+  const { projects } = useCurrentProject()
+  const project = projects.find((p) => p.id === memory.project_id)
+  const perms = project?.perms ?? []
+  const canEdit = !project?.archived_at && (perms.length === 0 || perms.includes('update'))
+
+  // `base` is the version the user started editing from; it only moves when
+  // the user has no unsaved edits, so a concurrent change surfaces as 409.
+  const [base, setBase] = useState<Memory>(memory)
+  const [draft, setDraft] = useState<MemoryDraft>(() => draftFrom(memory))
+  const [reason, setReason] = useState('')
+  const [touched, setTouched] = useState(false)
+  const [conflict, setConflict] = useState<Memory | null>(null)
+  const [showConflictDiff, setShowConflictDiff] = useState(false)
+  const pending = changes(base, draft)
+  const dirty = pending !== null
+
+  useEffect(() => {
+    if (!dirty && memory.version !== base.version) {
+      setBase(memory)
+      setDraft(draftFrom(memory))
+    }
+  }, [memory, dirty, base.version])
+
+  const save = useMutation({
+    mutationFn: (expected: number) => memories.update(memory.id, { ...pending!, reason: reason.trim(), expected_version: expected }),
+    onSuccess: (res) => {
+      setConflict(null)
+      setShowConflictDiff(false)
+      setTouched(false)
+      setReason('')
+      if (res.kind === 'review') {
+        toast(t('memory.submittedForReview'), 'info')
+        void qc.invalidateQueries({ queryKey: qk.reviewsAll })
+        setDraft(draftFrom(base))
+        return
+      }
+      qc.setQueryData(qk.memory(memory.id), res.memory)
+      setBase(res.memory)
+      setDraft(draftFrom(res.memory))
+      invalidateMemory(qc, memory.id)
+      toast(t('memory.saved', { n: res.memory.version }))
+    },
+    onError: async (err) => {
+      if (isApiError(err) && err.isConflict) {
+        try {
+          const latest = await memories.get(memory.id)
+          qc.setQueryData(qk.memory(memory.id), latest)
+          setConflict(latest)
+        } catch {
+          setConflict(null)
+        }
+      }
+    },
+  })
+
+  const contentError = touched ? validateDraft(t, draft) : undefined
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    setTouched(true)
+    if (validateDraft(t, draft)) return
+    if (!pending) {
+      toast(t('memory.unchanged'), 'info')
+      return
+    }
+    save.mutate(base.version)
+  }
+
+  function discard() {
+    const latest = conflict ?? memory
+    setBase(latest)
+    setDraft(draftFrom(latest))
+    setConflict(null)
+    setShowConflictDiff(false)
+    save.reset()
+  }
+
+  // ---- actions ------------------------------------------------------------
+  const [dialog, setDialog] = useState<null | 'archive' | 'delete'>(null)
+  const [archiveReason, setArchiveReason] = useState('')
+  const [deleteAck, setDeleteAck] = useState(false)
+
+  const apply = (m: Memory, msg: string) => {
+    qc.setQueryData(qk.memory(memory.id), m)
+    invalidateMemory(qc, memory.id)
+    toast(msg)
+  }
+  const confirm = useMutation({
+    mutationFn: () => memories.confirm(memory.id),
+    onSuccess: (m) => apply(m, t('memory.confirmed')),
+    onError: (e) => toast(errorMessage(t, e), 'error'),
+  })
+  const unarchive = useMutation({
+    mutationFn: () => memories.restore(memory.id, 0),
+    onSuccess: (m) => apply(m, t('memory.unarchived')),
+    onError: (e) => toast(errorMessage(t, e), 'error'),
+  })
+
+  const source = memory.source ?? {}
+  const sourceRows: [MessageKey, string | undefined][] = [
+    ['memory.sourceAgent', agentName(agents.data, source.agent_id) ?? source.agent_id],
+    ['memory.sourceHarness', source.harness],
+    ['memory.sourceRepo', source.repo],
+    ['memory.sourceBranch', source.branch],
+    ['memory.sourceCwd', source.cwd],
+    ['memory.sourceSession', source.session_id],
+  ]
+  const hasSource = sourceRows.some(([, v]) => v) || Boolean(source.excerpt)
+  const archived = memory.status === 'archived' || memory.status === 'deleted'
+
+  return (
+    <>
+      <p className="crumb">
+        <Link to="/memories">← {t('memory.back')}</Link>
+      </p>
+      <PageHeader title={t('memory.title')}>
+        <div className="badges">
+          <Badge tone="muted">{t('memory.version', { n: memory.version })}</Badge>
+          <KindBadge kind={memory.kind} />
+          <ModeBadge mode={memory.mode} />
+          <TrustBadge trust={memory.trust} />
+          <StatusBadge status={memory.status} />
+          {project ? <span className="muted small">{project.name}</span> : null}
+        </div>
+      </PageHeader>
+
+      <div className="detail-grid">
+        <div className="detail-main">
+          {conflict ? (
+            <div className="alert alert-warn" role="alert">
+              <p className="alert-title">{t('memory.conflict.title')}</p>
+              <p>{t('memory.conflict.body', { version: conflict.version })}</p>
+              <div className="btn-row">
+                <button type="button" className="btn btn-sm" aria-expanded={showConflictDiff} onClick={() => setShowConflictDiff((v) => !v)}>
+                  {t('memory.conflict.compare')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    setBase(conflict)
+                    save.mutate(conflict.version)
+                  }}
+                  disabled={save.isPending}
+                >
+                  {t('memory.conflict.overwrite', { version: conflict.version })}
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={discard}>
+                  {t('memory.conflict.discard')}
+                </button>
+              </div>
+              {showConflictDiff ? (
+                <div className="conflict-diff">
+                  <p className="small muted">{t('memory.conflict.diffTitle', { version: conflict.version })}</p>
+                  <DiffView before={conflict.content} after={draft.content.trim()} label={t('memory.conflict.diffTitle', { version: conflict.version })} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <form className="card form-card" onSubmit={submit} noValidate aria-label={t('memory.edit')}>
+            {!canEdit ? <p className="muted small">{t('memory.readOnly')}</p> : null}
+            <MemoryFields draft={draft} onChange={setDraft} contentError={contentError} disabled={!canEdit} />
+            {canEdit ? (
+              <>
+                <div className="field">
+                  <label htmlFor="edit-reason">
+                    {t('common.reason')} <span className="muted small">({t('common.optional')})</span>
+                  </label>
+                  <input id="edit-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t('common.reasonPlaceholder')} />
+                </div>
+                {save.isError && !(isApiError(save.error) && save.error.isConflict) ? <ErrorState error={save.error} /> : null}
+                <div className="form-actions">
+                  <button type="button" className="btn btn-ghost" onClick={discard} disabled={!dirty}>
+                    {t('common.reset')}
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={save.isPending || !dirty}>
+                    {save.isPending ? t('common.saving') : t('memory.save')}
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </form>
+
+          <History memory={memory} canRestore={canEdit} />
+        </div>
+
+        <aside className="detail-side">
+          <section className="card" aria-labelledby="mem-actions">
+            <h2 id="mem-actions">{t('memory.actions')}</h2>
+            <div className="stack">
+              {memory.trust === 'agent' && !archived ? (
+                <div>
+                  <button type="button" className="btn btn-block" onClick={() => confirm.mutate()} disabled={confirm.isPending || !canEdit}>
+                    ✓ {t('memory.confirm')}
+                  </button>
+                  <p className="help">{t('memory.confirmHelp')}</p>
+                </div>
+              ) : null}
+              {archived ? (
+                <button type="button" className="btn btn-block" onClick={() => unarchive.mutate()} disabled={unarchive.isPending || !canEdit}>
+                  {t('memory.unarchive')}
+                </button>
+              ) : (
+                <button type="button" className="btn btn-block" onClick={() => setDialog('archive')} disabled={!canEdit}>
+                  {t('memory.archive')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-block btn-danger-outline"
+                onClick={() => {
+                  setDeleteAck(false)
+                  setDialog('delete')
+                }}
+              >
+                {t('memory.delete')}
+              </button>
+            </div>
+          </section>
+
+          <section className="card" aria-labelledby="mem-details">
+            <h2 id="mem-details">{t('memory.details')}</h2>
+            <dl className="meta">
+              <dt>{t('memory.id')}</dt>
+              <dd className="mono small">{memory.id}</dd>
+              <dt>{t('memory.createdBy')}</dt>
+              <dd>{actorLabel(t, memory.created_by, agents.data, me.data?.principal.user_id)}</dd>
+              <dt>{t('common.created')}</dt>
+              <dd title={formatDate(memory.created_at)}>
+                <Time iso={memory.created_at} />
+              </dd>
+              <dt>{t('common.updated')}</dt>
+              <dd>
+                <Time iso={memory.updated_at} />
+              </dd>
+              <dt>{t('memory.useCount')}</dt>
+              <dd>{t('memory.useCountValue', { n: memory.use_count })}</dd>
+              <dt>{t('memory.lastUsed')}</dt>
+              <dd>
+                <Time iso={memory.last_used_at} />
+              </dd>
+              {memory.expires_at ? (
+                <>
+                  <dt>{t('memory.expires')}</dt>
+                  <dd>
+                    <Time iso={memory.expires_at} />
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+          </section>
+
+          <section className="card" aria-labelledby="mem-source">
+            <h2 id="mem-source">{t('memory.source')}</h2>
+            {hasSource ? (
+              <dl className="meta">
+                {sourceRows
+                  .filter(([, v]) => v)
+                  .map(([k, v]) => (
+                    <div key={k} className="meta-row">
+                      <dt>{t(k)}</dt>
+                      <dd className="mono small">{v}</dd>
+                    </div>
+                  ))}
+                {source.excerpt ? (
+                  <div className="meta-row meta-block">
+                    <dt>{t('memory.sourceExcerpt')}</dt>
+                    <dd>
+                      <blockquote className="excerpt">{source.excerpt}</blockquote>
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+            ) : (
+              <p className="muted small">{t('memory.noSource')}</p>
+            )}
+          </section>
+        </aside>
+      </div>
+
+      <ConfirmDialog
+        open={dialog === 'archive'}
+        onOpenChange={(o) => setDialog(o ? 'archive' : null)}
+        title={t('memory.archiveTitle')}
+        body={t('memory.archiveBody')}
+        confirmLabel={t('memory.archive')}
+        onConfirm={async () => {
+          const m = await memories.archive(memory.id, archiveReason.trim())
+          setArchiveReason('')
+          apply(m, t('memory.archived'))
+        }}
+      >
+        <div className="field">
+          <label htmlFor="archive-reason">
+            {t('common.reason')} <span className="muted small">({t('common.optional')})</span>
+          </label>
+          <input id="archive-reason" value={archiveReason} onChange={(e) => setArchiveReason(e.target.value)} placeholder={t('common.reasonPlaceholder')} />
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dialog === 'delete'}
+        onOpenChange={(o) => setDialog(o ? 'delete' : null)}
+        title={t('memory.deleteTitle')}
+        body={t('memory.deleteBody')}
+        confirmLabel={t('memory.deleteConfirm')}
+        danger
+        canConfirm={deleteAck}
+        onConfirm={async () => {
+          await memories.hardDelete(memory.id)
+          qc.removeQueries({ queryKey: qk.memory(memory.id) })
+          void qc.invalidateQueries({ queryKey: qk.memoriesAll })
+          toast(t('memory.deleted'))
+          navigate('/memories', { replace: true })
+        }}
+      >
+        <blockquote className="excerpt">{summary(memory.content, 240)}</blockquote>
+        <label className="check">
+          <input type="checkbox" checked={deleteAck} onChange={(e) => setDeleteAck(e.target.checked)} />
+          {t('memory.deleteAck')}
+        </label>
+      </ConfirmDialog>
+    </>
+  )
+}
+
+// ---- version history --------------------------------------------------------
+
+const FIELDS = ['kind', 'mode', 'trust', 'status'] as const
+
+function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }) {
+  const { t } = useI18n()
+  const versions = useVersions(memory.id)
+  const agents = useAgents()
+  const me = useMe()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const fromName = useId()
+  const toName = useId()
+  const [from, setFrom] = useState<number | null>(null)
+  const [to, setTo] = useState<number | null>(null)
+  const [restoring, setRestoring] = useState<MemoryVersion | null>(null)
+
+  const list = useMemo(() => versions.data ?? [], [versions.data])
+  const latest = list[0]?.version
+  // Default comparison: previous version -> newest.
+  const effFrom = from ?? list[1]?.version ?? list[0]?.version ?? null
+  const effTo = to ?? latest ?? null
+  const a = list.find((v) => v.version === effFrom)
+  const b = list.find((v) => v.version === effTo)
+
+  return (
+    <section className="card" aria-labelledby="history-title">
+      <div className="card-head">
+        <h2 id="history-title">{t('history.title')}</h2>
+      </div>
+      {versions.isPending ? (
+        <Loading />
+      ) : versions.isError ? (
+        <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
+      ) : list.length === 0 ? (
+        <p className="muted">{t('history.empty')}</p>
+      ) : (
+        <>
+          <ol className="timeline">
+            {list.map((v) => (
+              <li key={v.id} className={`tl-item tl-${v.op}`}>
+                <span className="tl-dot" aria-hidden="true" />
+                <div className="tl-body">
+                  <div className="tl-head">
+                    <strong>{t('memory.version', { n: v.version })}</strong>
+                    <Badge tone={v.op === 'archive' || v.op === 'delete' ? 'muted' : v.op === 'restore' ? 'indigo' : v.op === 'approve' ? 'green' : 'brown'}>
+                      {t(`op.${v.op}`)}
+                    </Badge>
+                    {v.version === memory.version ? <Badge tone="green">{t('history.current')}</Badge> : null}
+                    <span className="muted small">{actorLabel(t, v.actor, agents.data, me.data?.principal.user_id)}</span>
+                    <span className="muted small">
+                      <Time iso={v.created_at} />
+                    </span>
+                  </div>
+                  {v.reason ? <p className="tl-reason">“{v.reason}”</p> : null}
+                  <p className="tl-snippet small">{summary(v.snapshot.content, 140)}</p>
+                  <div className="tl-controls">
+                    <label className="check small">
+                      <input type="radio" name={fromName} checked={effFrom === v.version} onChange={() => setFrom(v.version)} aria-label={t('history.fromLabel', { n: v.version })} />
+                      {t('history.from')}
+                    </label>
+                    <label className="check small">
+                      <input type="radio" name={toName} checked={effTo === v.version} onChange={() => setTo(v.version)} aria-label={t('history.toLabel', { n: v.version })} />
+                      {t('history.to')}
+                    </label>
+                    {canRestore && v.version !== memory.version && v.op !== 'delete' ? (
+                      <button type="button" className="btn btn-sm" onClick={() => setRestoring(v)} aria-label={t('history.restoreLabel', { n: v.version })}>
+                        {t('history.restore')}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          <div className="compare" aria-live="polite">
+            <h3>{t('history.compare')}</h3>
+            {a && b && a.version !== b.version ? (
+              <>
+                <p className="small muted">{t('history.diffTitle', { a: a.version, b: b.version })}</p>
+                <ul className="field-changes">
+                  {FIELDS.filter((f) => a.snapshot[f] !== b.snapshot[f]).map((f) => (
+                    <li key={f}>
+                      {t('history.field', {
+                        field: t(`filter.${f}`),
+                        from: t(`${f}.${a.snapshot[f]}` as MessageKey),
+                        to: t(`${f}.${b.snapshot[f]}` as MessageKey),
+                      })}
+                    </li>
+                  ))}
+                </ul>
+                <DiffView before={a.snapshot.content} after={b.snapshot.content} label={t('history.diffTitle', { a: a.version, b: b.version })} />
+              </>
+            ) : (
+              <p className="muted small">{t('history.pickTwo')}</p>
+            )}
+          </div>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={restoring !== null}
+        onOpenChange={(o) => !o && setRestoring(null)}
+        title={t('history.restoreTitle', { n: restoring?.version ?? 0 })}
+        body={t('history.restoreBody', { n: restoring?.version ?? 0 })}
+        confirmLabel={t('history.restore')}
+        onConfirm={async () => {
+          const v = restoring!.version
+          const m = await memories.restore(memory.id, v)
+          qc.setQueryData(qk.memory(memory.id), m)
+          invalidateMemory(qc, memory.id)
+          setFrom(null)
+          setTo(null)
+          toast(t('history.restored', { n: v }))
+        }}
+      />
+    </section>
+  )
+}

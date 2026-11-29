@@ -1,0 +1,83 @@
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it, vi } from 'vitest'
+import { server, testDB } from '../test/server'
+import { ApiError, buildURL, getAll, request, setCsrfToken, setUnauthenticatedHandler, toPage } from './client'
+import { auth, memories, normalizeProject, projects } from './endpoints'
+
+describe('api client', () => {
+  it('builds query strings, skipping empty values', () => {
+    expect(buildURL('/v1/x', { a: 'b', c: undefined, d: '', e: 3 })).toBe('/v1/x?a=b&e=3')
+    expect(buildURL('/v1/x', {})).toBe('/v1/x')
+  })
+
+  it('stores the CSRF token from login and sends it on mutations', async () => {
+    testDB.session.loggedIn = false
+    let seen: string | null = null
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST' && request.url.endsWith('/confirm')) seen = request.headers.get('X-CSRF-Token')
+    })
+    await auth.login({ username: 'admin', password: 'quipu' })
+    const id = testDB.memories[2]!.id
+    await memories.confirm(id)
+    expect(seen).toBe('csrf-mock-token')
+    server.events.removeAllListeners()
+  })
+
+  it('rejects mutations without CSRF (server-side check works)', async () => {
+    setCsrfToken(null)
+    await expect(memories.confirm(testDB.memories[2]!.id)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+  })
+
+  it('maps the error envelope to ApiError', async () => {
+    const err = await request('GET', '/v1/memories/nope').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 404, code: 'not_found', message: 'memory not found' })
+  })
+
+  it('falls back to a status-derived code when the body is not the envelope', async () => {
+    server.use(http.get('/v1/broken', () => new HttpResponse('upstream exploded', { status: 502 })))
+    const err = (await request('GET', '/v1/broken').catch((e: unknown) => e)) as ApiError
+    expect(err.status).toBe(502)
+    expect(err.code).toBe('internal')
+  })
+
+  it('calls the unauthenticated handler on 401, except for opted-out calls', async () => {
+    const onAuth = vi.fn()
+    setUnauthenticatedHandler(onAuth)
+    testDB.session.loggedIn = false
+    await expect(auth.me()).resolves.toBeNull()
+    expect(onAuth).not.toHaveBeenCalled()
+    await expect(projects.list()).rejects.toMatchObject({ status: 401 })
+    expect(onAuth).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows next_cursor across pages', async () => {
+    let calls = 0
+    server.use(
+      http.get('/v1/things', ({ request }) => {
+        calls++
+        const cursor = new URL(request.url).searchParams.get('cursor')
+        return HttpResponse.json(cursor ? { items: [3], next_cursor: '' } : { items: [1, 2], next_cursor: 'c1' })
+      }),
+    )
+    await expect(getAll<number>('/v1/things')).resolves.toEqual([1, 2, 3])
+    expect(calls).toBe(2)
+  })
+
+  it('normalises list envelopes and project shapes', () => {
+    expect(toPage([1, 2])).toEqual({ items: [1, 2] })
+    expect(toPage({ items: [1], next_cursor: 'x' })).toEqual({ items: [1], next_cursor: 'x' })
+    expect(toPage({ projects: [1] }, 'projects')).toEqual({ items: [1] })
+    const flat = normalizeProject({ id: 'p', name: 'n', perms: ['read'] })
+    const nested = normalizeProject({ project: { id: 'p', name: 'n' }, perms: ['read'] })
+    expect(flat).toMatchObject({ id: 'p', name: 'n', perms: ['read'] })
+    expect(nested).toMatchObject({ id: 'p', name: 'n', perms: ['read'] })
+  })
+
+  it('reports 409 on a stale expected_version', async () => {
+    setCsrfToken('csrf-mock-token')
+    const m = testDB.memories[0]!
+    const err = (await memories.update(m.id, { content: 'x', reason: '', expected_version: m.version - 1 }).catch((e: unknown) => e)) as ApiError
+    expect(err.isConflict).toBe(true)
+  })
+})

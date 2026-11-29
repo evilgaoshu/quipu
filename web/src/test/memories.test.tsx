@@ -1,0 +1,98 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { testDB } from './server'
+import { currentLocation, renderApp } from './utils'
+
+const rows = () => screen.getAllByRole('row').slice(1)
+
+describe('memory list', () => {
+  it('lists active memories of the current project with badges and source', async () => {
+    renderApp('/memories')
+    const table = await screen.findByRole('table', { name: 'Memories in quipu' })
+    const active = testDB.memories.filter((m) => m.project_id === testDB.projects[0]!.id && m.status === 'active')
+    expect(within(table).getAllByRole('row')).toHaveLength(active.length + 1)
+    const first = within(table).getByRole('link', { name: /Heavy work/ }).closest('tr')!
+    expect(within(first).getByText('Pinned')).toBeInTheDocument()
+    expect(within(first).getByText('Human')).toBeInTheDocument()
+    expect(within(first).getByText('Fact')).toBeInTheDocument()
+    expect(await within(first).findByText('claude-code@laptop')).toBeInTheDocument()
+    expect(within(first).getByText('github.com/evilgaoshu/quipu @ main')).toBeInTheDocument()
+    expect(within(first).getByText('41')).toBeInTheDocument()
+    // Archived and pending memories are not in the default (active) view.
+    expect(screen.queryByText(/0\.0\.0\.0:8080/)).toBeNull()
+  })
+
+  it('filters by kind, trust and status through the URL', async () => {
+    const { user } = renderApp('/memories')
+    await screen.findByRole('table')
+    await user.selectOptions(screen.getByLabelText('Kind'), 'decision')
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect(currentLocation).toBe('/memories?kind=decision')
+    await user.selectOptions(screen.getByLabelText('Trust'), 'agent')
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(screen.getByRole('link', { name: /reciprocal rank fusion/ })).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Kind'), '')
+    await user.selectOptions(screen.getByLabelText('Trust'), '')
+    await user.selectOptions(screen.getByLabelText('Status'), 'archived')
+    expect(await screen.findByRole('link', { name: /0\.0\.0\.0:8080/ })).toBeInTheDocument()
+  })
+
+  it('shows a friendly empty state for filters with no match', async () => {
+    const { user } = renderApp('/memories?kind=note&mode=pinned')
+    expect(await screen.findByText('No memories match these filters.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+  })
+
+  it('searches through /v1/search and shows mode and signals', async () => {
+    const { user } = renderApp('/memories')
+    await screen.findByRole('table')
+    await user.type(screen.getByRole('searchbox', { name: 'Search memories' }), 'remote build')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText('Hybrid (keyword + vector)')).toBeInTheDocument()
+    expect(screen.getByText(/results for “remote build”/, { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getAllByText(/^Keyword #1$/)).toHaveLength(1)
+    expect(screen.getAllByText(/^Vector #\d+/).length).toBeGreaterThan(0)
+    expect(currentLocation).toBe('/memories?q=remote+build')
+
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(await screen.findByRole('table', { name: 'Memories in quipu' })).toBeInTheDocument()
+  })
+
+  it('reports keyword-only search when no embedding provider is set', async () => {
+    testDB.providers.embedding.provider = 'none'
+    renderApp('/memories?q=SQLite')
+    expect(await screen.findByText('Keyword only')).toBeInTheDocument()
+    expect(screen.getByText(/No embedding provider is configured/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Vector #/)).toBeNull()
+  })
+
+  it('shows an empty search result', async () => {
+    renderApp('/memories?q=kubernetes')
+    expect(await screen.findByText('Nothing found for “kubernetes”.')).toBeInTheDocument()
+  })
+
+  it('switches project', async () => {
+    const { user } = renderApp('/memories')
+    await screen.findByRole('table', { name: 'Memories in quipu' })
+    await user.selectOptions(screen.getByLabelText('Project'), testDB.projects[1]!.id)
+    expect(await screen.findByRole('table', { name: 'Memories in dotfiles' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /ripgrep/ })).toBeInTheDocument()
+  })
+
+  it('creates a memory', async () => {
+    const { user } = renderApp('/memories/new')
+    const content = await screen.findByLabelText('Content')
+    await user.click(screen.getByRole('button', { name: 'Create memory' }))
+    expect(screen.getByText('Content must not be empty.')).toBeInTheDocument()
+    await user.type(content, 'Run go vet before committing.')
+    await user.selectOptions(screen.getByLabelText('Kind'), 'procedure')
+    await user.click(screen.getByRole('radio', { name: /Pinned/ }))
+    await user.click(screen.getByRole('button', { name: 'Create memory' }))
+    expect(await screen.findByText('Memory created')).toBeInTheDocument()
+    const created = testDB.memories.at(-1)!
+    expect(created).toMatchObject({ content: 'Run go vet before committing.', kind: 'procedure', mode: 'pinned', trust: 'human' })
+    expect(currentLocation).toBe(`/memories/${created.id}`)
+  })
+})

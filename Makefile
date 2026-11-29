@@ -14,7 +14,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 win
 
 export CGO_ENABLED ?= 0
 
-.PHONY: all build test race lint fmt vet web cross release clean
+.PHONY: all build test race lint fmt vet web web-test web-e2e cross release clean
 
 all: lint test build
 
@@ -44,6 +44,14 @@ web:
 	else \
 		echo "web/ not present yet; the binary serves a placeholder page"; \
 	fi
+
+## web-test: type-check and unit-test the UI (Vitest + Testing Library, mock backend)
+web-test:
+	cd web && npm ci && npm run typecheck && npm test
+
+## web-e2e: Playwright smoke test against the mock build (needs `npx playwright install chromium`)
+web-e2e:
+	cd web && npm ci && npm run build:mock && npm run e2e
 
 ## cross: cross-compile for every release platform into dist/
 cross:
