@@ -75,10 +75,8 @@ func Register(r *api.Router, a *app.App) {
 			return err
 		}
 		var in RebuildRequest
-		if req.ContentLength != 0 {
-			if err := api.DecodeJSON(w, req, &in); err != nil {
-				return err
-			}
+		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
+			return err
 		}
 		id, err := a.Search.Rebuild(req.Context(), in.Force)
 		if err != nil {

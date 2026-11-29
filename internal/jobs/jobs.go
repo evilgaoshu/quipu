@@ -19,7 +19,8 @@
 //     for inspection). Permanent(err) fails it immediately.
 //   - On shutdown (context cancelled) in-flight jobs are put back to
 //     'queued' without consuming an attempt.
-//   - Finished ('done') jobs are deleted after RetainDone.
+//   - Finished ('done') jobs are deleted after RetainDone, failed ones
+//     after 30 days.
 //
 // Handlers are registered by job type; batch handlers receive up to
 // MaxBatch claimed jobs of their type at once (the index worker embeds a
@@ -291,7 +292,12 @@ func (q *Queue) sweepLoop(ctx context.Context) {
 
 func (q *Queue) sweep(ctx context.Context) error {
 	cutoff := store.FormatTime(q.now().Add(-q.opts.RetainDone))
-	_, err := q.st.Exec(ctx, `DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND finished_at < ?`, cutoff)
+	if _, err := q.st.Exec(ctx, `DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND finished_at < ?`, cutoff); err != nil {
+		return err
+	}
+	// Dead letters are kept longer for inspection (`quipu doctor`).
+	failedCutoff := store.FormatTime(q.now().Add(-30 * 24 * time.Hour))
+	_, err := q.st.Exec(ctx, `DELETE FROM jobs WHERE status = 'failed' AND finished_at < ?`, failedCutoff)
 	return err
 }
 
