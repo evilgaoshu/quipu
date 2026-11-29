@@ -78,7 +78,8 @@ web/  site/  evals/  docs/  integrations/
 本机只读写代码和做 git 操作。编译、测试、npm install、docker build 都在 de 上：
 
 ```bash
-rsync -az --delete --exclude node_modules --exclude .git --exclude dist ./ de:/root/work/quipu-<你的分支名>/
+rsync -az --delete --exclude node_modules --exclude .git --exclude /dist --exclude /web/dist ./ de:/root/work/quipu-<你的分支名>/
+# 注意：不要写成 --exclude dist，那会把 internal/webui/dist/.keep 也排除掉，导致 go:embed 编译失败。
 ssh de 'cd /root/work/quipu-<你的分支名> && export PATH=/usr/local/go/bin:$PATH && go build ./... && go test ./...'
 ```
 
