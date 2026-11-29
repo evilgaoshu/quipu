@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .m{stroke:#5a4334}.r{stroke:#a8412c}.i{stroke:#2f4c7e}.o{stroke:#b5841f}
+    .kr{fill:#a8412c}.ki{fill:#2f4c7e}.ko{fill:#b5841f}
+    @media (prefers-color-scheme:dark){.m{stroke:#d9c3a8}.r{stroke:#e8836a}.i{stroke:#9bb2e0}.o{stroke:#e2b457}.kr{fill:#e8836a}.ki{fill:#9bb2e0}.ko{fill:#e2b457}}
+  </style>
+  <g fill="none" stroke-linecap="round">
+    <path class="m" d="M3 7.5Q16 10 29 7.5" stroke-width="3"/>
+    <path class="r" d="M8.5 8.6V28" stroke-width="2.2"/>
+    <path class="i" d="M16 9.2V25" stroke-width="2.2"/>
+    <path class="o" d="M23.5 8.6V29" stroke-width="2.2"/>
+  </g>
+  <ellipse class="kr" cx="8.5" cy="14" rx="2.6" ry="2.1"/>
+  <ellipse class="kr" cx="8.5" cy="22" rx="2.6" ry="2.1"/>
+  <ellipse class="ki" cx="16" cy="18" rx="2.6" ry="2.1"/>
+  <g class="ko"><ellipse cx="23.5" cy="17.5" rx="2.6" ry="1.3"/><ellipse cx="23.5" cy="20.3" rx="2.6" ry="1.3"/><ellipse cx="23.5" cy="23.1" rx="2.6" ry="1.3"/></g>
+</svg>

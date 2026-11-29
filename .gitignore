@@ -170,7 +170,7 @@ conda-meta/
 .ropeproject
 
 # mkdocs/Zensical documentation
-/site
+# (not ignored: /site holds the quipumem.com website sources)
 
 # mypy
 .mypy_cache/
