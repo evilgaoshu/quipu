@@ -211,8 +211,20 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+// joinURL appends an API path ("/v1/...", "/v1beta/...") to a base URL. A
+// base that already ends with the path's version segment
+// ("https://api.openai.com/v1", as many providers document it) is accepted
+// too: the segment is not doubled.
 func joinURL(base, path string) string {
-	return strings.TrimRight(base, "/") + path
+	base = strings.TrimRight(base, "/")
+	if strings.HasPrefix(path, "/") {
+		if i := strings.Index(path[1:], "/"); i > 0 {
+			if seg := path[:i+1]; strings.HasSuffix(base, seg) {
+				base = strings.TrimSuffix(base, seg)
+			}
+		}
+	}
+	return base + path
 }
 
 func newHTTPClient() *http.Client {
