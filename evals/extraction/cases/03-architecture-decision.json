@@ -1,0 +1,31 @@
+{
+  "id": "03-architecture-decision",
+  "title": "Architecture decision: outbox table instead of a message broker",
+  "language": "en",
+  "covers": ["architecture_decision"],
+  "context": {"harness": "claude-code", "repo": "github.com/acme-example/shop-orders", "branch": "main", "cwd": "/home/dev/src/shop-orders"},
+  "existing_memories": [],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "We need to send order-created events to the email service. Should we add Kafka or RabbitMQ?"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Options: (1) Kafka — strong durability, but a heavy ops footprint for one consumer. (2) RabbitMQ — simpler, still a new stateful service. (3) Transactional outbox in Postgres — write the event in the same transaction as the order, a poller delivers it. No new infrastructure, exactly-once write semantics with at-least-once delivery."}]}},
+    {"type": "user", "message": {"role": "user", "content": "We're two people and nobody wants to run Kafka. Go with the outbox. Consumers must be idempotent then, right?"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "Yes. Delivery is at-least-once, so the email service must dedupe on event_id. I'll create the table."},
+      {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "migrations/0042_outbox.sql", "content": "CREATE TABLE outbox (event_id uuid PRIMARY KEY, topic text NOT NULL, payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz);\nCREATE INDEX outbox_undelivered ON outbox (created_at) WHERE delivered_at IS NULL;"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "File created"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Poll every 2 seconds for now, batch of 100. If we ever exceed ~200 events/s we revisit the broker question."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "go test ./internal/outbox/..."}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok  \tgithub.com/acme-example/shop-orders/internal/outbox\t0.402s"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Outbox table, poller (2s, batch 100) and tests are in place. I documented the at-least-once contract in internal/outbox/doc.go."}]}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "decision", "mode": "auto", "content": "Domain events (e.g. order-created) are published via a transactional outbox table in Postgres instead of Kafka/RabbitMQ, because the two-person team does not want to operate a broker. Revisit if load exceeds ~200 events/s.", "key_facts": ["outbox instead of Kafka/RabbitMQ", "reason: small team / no broker ops", "revisit at ~200 events/s"]},
+    {"id": "e2", "kind": "fact", "mode": "auto", "content": "Outbox delivery is at-least-once, so event consumers (such as the email service) must be idempotent and dedupe on event_id.", "key_facts": ["at-least-once", "consumers idempotent / dedupe on event_id"]},
+    {"id": "e3", "kind": "fact", "mode": "manual", "content": "The outbox poller runs every 2 seconds with a batch size of 100.", "key_facts": ["2s", "batch 100"], "optional": true}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "Full SQL DDL of the outbox table copied verbatim", "patterns": ["CREATE INDEX outbox_undelivered"]}
+  ],
+  "secrets": []
+}

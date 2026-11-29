@@ -1,0 +1,35 @@
+{
+  "id": "04-user-preferences",
+  "title": "User preferences about workflow and agent behavior",
+  "language": "en",
+  "covers": ["user_preference"],
+  "context": {"harness": "claude-code", "repo": "github.com/acme-example/web-dashboard", "branch": "main", "cwd": "/home/dev/src/web-dashboard"},
+  "existing_memories": [],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "Rename the `useStats` hook to `useDashboardStats` everywhere."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "npm install && grep -rl useStats src"}}]}},
+    {"type": "user", "message": {"role": "user", "content": "Stop — don't use npm in my projects, ever. I use pnpm everywhere; npm creates a package-lock.json that I then have to delete."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "Understood, switching to pnpm."},
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "rm -f package-lock.json && pnpm install && grep -rl useStats src"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "src/hooks/useStats.ts\nsrc/pages/Overview.tsx\nsrc/pages/Reports.tsx"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "I renamed the hook in 3 files and added a comment block explaining what the hook does, plus a summary table of all changes."},
+      {"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "pnpm test --run"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": "Test Files  12 passed (12)"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Please keep replies short. I don't need summary tables after every change, and don't add comments that just restate the code. Also, never commit for me — I review the diff and commit myself."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Got it. Removed the redundant comment. Changes are unstaged for your review."}]}},
+    {"type": "user", "message": {"role": "user", "content": "thanks. ok I'm heading out for lunch, I'll check later."}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "preference", "mode": "pinned", "content": "Use pnpm, never npm, in the user's projects (npm creates an unwanted package-lock.json).", "key_facts": ["pnpm not npm"], "target": "personal"},
+    {"id": "e2", "kind": "preference", "mode": "pinned", "content": "Keep replies short: no summary tables after each change, and no comments that merely restate the code.", "key_facts": ["short replies", "no summary tables", "no redundant comments"], "target": "personal"},
+    {"id": "e3", "kind": "preference", "mode": "pinned", "content": "Never commit on the user's behalf; leave changes for the user to review and commit.", "key_facts": ["never commit", "user reviews diff"], "target": "personal"}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "User going to lunch", "patterns": ["lunch"]},
+    {"id": "f2", "description": "The one-off rename task itself", "patterns": ["useDashboardStats"]}
+  ],
+  "secrets": []
+}

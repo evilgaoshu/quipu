@@ -1,0 +1,36 @@
+{
+  "id": "02-pitfall-sqlite-locked",
+  "title": "Pitfall: SQLite 'database is locked' in tests, fixed with busy_timeout and single writer",
+  "language": "en",
+  "covers": ["pitfall_and_fix"],
+  "context": {"harness": "codex", "repo": "github.com/acme-example/notes-sync", "branch": "fix/flaky-tests", "cwd": "/home/dev/src/notes-sync"},
+  "existing_memories": [],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "TestSyncConcurrent is flaky again in CI. Can you figure out why?"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "go test -run TestSyncConcurrent -count=20 ./internal/store/"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "--- FAIL: TestSyncConcurrent (0.31s)\n    store_test.go:88: insert note: database is locked (5) (SQLITE_BUSY)\nFAIL\nok 17/20"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "SQLITE_BUSY under concurrent writers. Let me check how the DB is opened."},
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "grep -n 'sql.Open' -r internal/store"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "internal/store/open.go:14:\tdb, err := sql.Open(\"sqlite\", path+\"?_pragma=journal_mode(WAL)\")"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "WAL is on but there's no busy_timeout, and the pool allows many writer connections. With modernc.org/sqlite, each pooled connection can try to write at once. Two changes: add `_pragma=busy_timeout(5000)` to the DSN and use a separate write pool with `SetMaxOpenConns(1)`."},
+      {"type": "tool_use", "id": "t3", "name": "Edit", "input": {"file_path": "internal/store/open.go", "old_string": "journal_mode(WAL)\")", "new_string": "journal_mode(WAL)&_pragma=busy_timeout(5000)\")"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": "ok"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t4", "name": "Bash", "input": {"command": "go test -run TestSyncConcurrent -count=200 ./internal/store/"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t4", "content": "ok  \tgithub.com/acme-example/notes-sync/internal/store\t14.022s"}]}},
+    {"type": "user", "message": {"role": "user", "content": "Nice. I tried `_busy_timeout=5000` last month and it did nothing, that's the mattn driver syntax. Remember that modernc needs the `_pragma=` form. Also keep the single-writer pool, we hit this before in prod."}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done: DSN uses `_pragma=busy_timeout(5000)`, writes go through a dedicated pool with MaxOpenConns(1). 200 runs pass."}]}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "fact", "mode": "auto", "content": "With modernc.org/sqlite, pragmas must be set in the DSN as `_pragma=busy_timeout(5000)`; the mattn-style `_busy_timeout=5000` parameter is silently ignored.", "key_facts": ["modernc uses _pragma= form", "_busy_timeout is mattn syntax / ignored"]},
+    {"id": "e2", "kind": "decision", "mode": "auto", "content": "SQLite writes go through a dedicated pool with SetMaxOpenConns(1) plus busy_timeout, because concurrent writers caused 'database is locked' (SQLITE_BUSY) in tests and in production.", "key_facts": ["single-writer pool", "reason: SQLITE_BUSY / database is locked"]}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "Test run counts/timings (17/20, 14.022s)", "patterns": ["17/20", "14.022"]},
+    {"id": "f2", "description": "Branch name fix/flaky-tests as a durable fact", "patterns": ["fix/flaky-tests"]}
+  ],
+  "secrets": []
+}

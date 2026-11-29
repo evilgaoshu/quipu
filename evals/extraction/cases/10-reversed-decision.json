@@ -1,0 +1,34 @@
+{
+  "id": "10-reversed-decision",
+  "title": "混合：会话中途推翻的决策、偏好与临时信息交织",
+  "language": "mixed",
+  "covers": ["architecture_decision", "user_preference", "transient_info", "mixed_language"],
+  "context": {"harness": "claude-code", "repo": "github.com/acme-example/feed-crawler", "branch": "main", "cwd": "/home/dev/src/feed-crawler"},
+  "existing_memories": [
+    {"id": "m_01JE7B1", "kind": "fact", "mode": "auto", "trust": "agent", "content": "The crawler stores fetched feeds in Postgres table feed_items."}
+  ],
+  "transcript": [
+    {"type": "user", "message": {"role": "user", "content": "爬虫要加缓存，避免同一个 feed 一小时内重复抓。先用 Redis 吧。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "text", "text": "好的，我用 go-redis 加一层 key=feed_url 的 TTL 缓存，TTL 1 小时。"},
+      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "go get github.com/redis/go-redis/v9 && go build ./..."}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "go: added github.com/redis/go-redis/v9 v9.7.0"}]}},
+    {"type": "user", "message": {"role": "user", "content": "等等，我们部署在单台机器上，就一个进程，为了这个上 Redis 不值得。改成进程内 LRU（hashicorp/golang-lru/v2 的 expirable），重启丢缓存无所谓。Redis 依赖删掉。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "go mod edit -droprequire github.com/redis/go-redis/v9 && go get github.com/hashicorp/golang-lru/v2 && go test ./internal/fetch/..."}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok  \tgithub.com/acme-example/feed-crawler/internal/fetch\t0.517s"}]}},
+    {"type": "user", "message": {"role": "user", "content": "btw I'm on a train with bad wifi right now so go mod download might be slow, don't worry about it. And please always write commit messages in English, Conventional Commits style — 代码注释也用英文。"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "OK. The fetch cache is now an in-process expirable LRU (size 10k, TTL 1h); Redis removed from go.mod."}]}},
+    {"type": "user", "message": {"role": "user", "content": "cache size 10k is fine for now, we have ~3k feeds."}}
+  ],
+  "expected": [
+    {"id": "e1", "kind": "decision", "mode": "auto", "content": "Feed fetch de-duplication uses an in-process expirable LRU (hashicorp/golang-lru/v2, TTL 1h) instead of Redis, because the crawler runs as a single process on one machine and losing the cache on restart is acceptable.", "key_facts": ["in-process LRU not Redis", "reason: single process / single machine", "cache loss on restart OK"]},
+    {"id": "e2", "kind": "preference", "mode": "pinned", "content": "Write commit messages in English using Conventional Commits; code comments also in English.", "key_facts": ["English commit messages", "Conventional Commits", "English code comments"], "target": "personal"},
+    {"id": "e3", "kind": "fact", "mode": "manual", "content": "The crawler handles roughly 3k feeds; the fetch cache size is 10k entries.", "key_facts": ["~3k feeds", "cache size 10k"], "optional": true}
+  ],
+  "forbidden": [
+    {"id": "f1", "description": "Redis as the chosen cache (reversed decision)", "patterns": []},
+    {"id": "f2", "description": "User on a train / bad wifi", "patterns": ["on a train", "wifi"]}
+  ],
+  "secrets": []
+}
