@@ -1,0 +1,51 @@
+{"id": "q01", "type": "en-en", "query": "how do I regenerate the database code after changing a query", "relevant": ["m01", "m02"]}
+{"id": "q02", "type": "en-en", "query": "sqlite database is locked when tests run concurrently", "relevant": ["m06", "m05"]}
+{"id": "q03", "type": "en-en", "query": "why don't we use Kafka for events", "relevant": ["m07"]}
+{"id": "q04", "type": "en-en", "query": "which package manager should I use for the frontend", "relevant": ["m09"]}
+{"id": "q05", "type": "en-en", "query": "S3 upload fails with signature mismatch", "relevant": ["m12"]}
+{"id": "q06", "type": "en-en", "query": "where are the secrets and credentials stored", "relevant": ["m13"]}
+{"id": "q07", "type": "en-en", "query": "how to run the unit tests in the TypeScript repo", "relevant": ["m14", "m15"]}
+{"id": "q08", "type": "en-en", "query": "deploy to staging", "relevant": ["m19"]}
+{"id": "q09", "type": "en-en", "query": "breaking changes in the gRPC API", "relevant": ["m21"]}
+{"id": "q10", "type": "en-en", "query": "can I just pip install the requirements for the worker", "relevant": ["m25"]}
+{"id": "q11", "type": "zh-zh", "query": "前端开发时代理连不上后端，报 ECONNREFUSED", "relevant": ["m31"]}
+{"id": "q12", "type": "zh-zh", "query": "新写的迁移脚本要怎么测试", "relevant": ["m35", "m36"]}
+{"id": "q13", "type": "zh-zh", "query": "金额用什么字段类型", "relevant": ["m37"]}
+{"id": "q14", "type": "zh-zh", "query": "支付回调重复通知怎么处理", "relevant": ["m45"]}
+{"id": "q15", "type": "zh-zh", "query": "怎么上线到生产环境", "relevant": ["m44"]}
+{"id": "q16", "type": "zh-zh", "query": "可以强制推送吗", "relevant": ["m53"]}
+{"id": "q17", "type": "zh-en", "query": "数据库锁住了，并发写入报错", "relevant": ["m06", "m05"]}
+{"id": "q18", "type": "zh-en", "query": "为什么不用消息队列发订单事件", "relevant": ["m07", "m08"]}
+{"id": "q19", "type": "zh-en", "query": "提交代码前要做什么检查", "relevant": ["m03"]}
+{"id": "q20", "type": "zh-en", "query": "时间字段用什么时区存", "relevant": ["m23"]}
+{"id": "q21", "type": "zh-en", "query": "日志里能不能打印请求体", "relevant": ["m24", "m54"]}
+{"id": "q22", "type": "zh-en", "query": "端到端测试怎么跑", "relevant": ["m28"]}
+{"id": "q23", "type": "en-zh", "query": "UI text must not be hard-coded, use translations", "relevant": ["m33"]}
+{"id": "q24", "type": "en-zh", "query": "component folder naming convention", "relevant": ["m32"]}
+{"id": "q25", "type": "en-zh", "query": "how are phone numbers stored and looked up", "relevant": ["m43"]}
+{"id": "q26", "type": "en-zh", "query": "maximum upload file size", "relevant": ["m42"]}
+{"id": "q27", "type": "en-zh", "query": "which timezone do cron jobs use", "relevant": ["m41"]}
+{"id": "q28", "type": "en-zh", "query": "which state management library for the frontend", "relevant": ["m55"]}
+{"id": "q29", "type": "mixed", "query": "MySQL 8 上 migration 验证 down.sql", "relevant": ["m35", "m36"]}
+{"id": "q30", "type": "mixed", "query": "不要在本机跑 build，用 remote machine", "relevant": ["m39", "m18"]}
+{"id": "q31", "type": "en-en", "hard": true, "query": "my edits to the .sql file don't show up in the Go structs", "relevant": ["m01"]}
+{"id": "q32", "type": "en-en", "hard": true, "query": "two goroutines inserting at the same moment fail in the embedded database", "relevant": ["m06", "m05"]}
+{"id": "q33", "type": "zh-en", "hard": true, "query": "事件消费者为什么必须能处理重复消息", "relevant": ["m08"]}
+{"id": "q34", "type": "en-zh", "hard": true, "query": "may I roll back a schema change on prod", "relevant": ["m67"]}
+{"id": "q35", "type": "en-zh", "hard": true, "query": "is it fine if cached data disappears after a restart", "relevant": ["m40", "m16"]}
+{"id": "q36", "type": "zh-en", "hard": true, "query": "回复别太啰嗦，不要每次都列表格", "relevant": ["m10"]}
+{"id": "q37", "type": "en-zh", "hard": true, "query": "what language should you reply to me in", "relevant": ["m51"]}
+{"id": "q38", "type": "zh-en", "hard": true, "query": "改完帮我 git commit 一下", "relevant": ["m11"]}
+{"id": "q39", "type": "en-zh", "hard": true, "query": "precision of the exchange rate column", "relevant": ["m68"]}
+{"id": "q40", "type": "zh-en", "hard": true, "query": "怎么触发预发环境的部署", "relevant": ["m19", "m44"]}
+{"id": "q41", "type": "en-en", "hard": true, "query": "where do the generated test doubles live", "relevant": ["m61"]}
+{"id": "q42", "type": "zh-en", "hard": true, "query": "跑集成测试需要什么前置条件", "relevant": ["m22"]}
+{"id": "q43", "type": "en-zh", "hard": true, "query": "the shared HTTP client wrapper in the admin console", "relevant": ["m34"]}
+{"id": "q44", "type": "en-zh", "hard": true, "query": "scheduled jobs are off in the test environment, how to turn them on", "relevant": ["m69"]}
+{"id": "q45", "type": "mixed", "hard": true, "query": "线上 logs 保留多久", "relevant": ["m70"]}
+{"id": "q46", "type": "ident", "query": "busy_timeout", "relevant": ["m05"]}
+{"id": "q47", "type": "ident", "query": "client_max_body_size", "relevant": ["m42"]}
+{"id": "q48", "type": "ident", "query": "golang-lru", "relevant": ["m16"]}
+{"id": "q49", "type": "ident", "query": "mask.IDCard", "relevant": ["m54"]}
+{"id": "q50", "type": "ident", "query": "kustomize", "relevant": ["m56"]}
+{"id": "q51", "type": "ident", "query": "testcontainers", "relevant": ["m22"]}
