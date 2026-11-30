@@ -388,10 +388,10 @@ input[type="file"] { padding: 5px 8px; }
 
 .bar-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .bar-table caption { text-align: left; font-weight: 650; font-size: .85rem; padding: 0 0 6px; }
-.bar-table th { text-align: left; font-weight: 500; padding: 3px 10px 3px 0; white-space: nowrap; width: 1%; }
+.bar-table th { text-align: left; font-weight: 500; padding: 3px 10px 3px 0; width: 1%; max-width: 14em; overflow-wrap: break-word; }
 .bar-table td { padding: 3px 0; }
 .bar-table tr:hover .bar-fill { filter: brightness(1.12); }
-.bar-cell { width: 99%; min-width: 60px; }
+.bar-cell { width: 99%; min-width: 40px; }
 .bar-track { display: block; height: 12px; }
 .bar-fill { display: block; height: 100%; background: var(--viz-1); border-radius: 0 4px 4px 0; }
 .bar-value { white-space: nowrap; padding-left: 10px !important; font-variant-numeric: tabular-nums; }
@@ -427,7 +427,7 @@ input[type="file"] { padding: 5px 8px; }
 .stats-section > h2 { font-family: var(--serif); font-size: 1.3rem; font-weight: 600; margin: 8px 0 0; }
 .stats-section > * { min-width: 0; }
 /* A narrow bar list beside a wide table; stacked when there is no room. */
-.stats-split { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.stats-split { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr); gap: 18px; align-items: start; }
 .stats-split > * { min-width: 0; }
 @media (max-width: 1180px) { .stats-split { grid-template-columns: minmax(0, 1fr); } }
 .chart-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; }

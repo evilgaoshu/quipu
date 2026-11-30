@@ -160,13 +160,12 @@ test('statistics, injection details, relations and decay against the real server
 
   // Filter to the project: the URL and the numbers follow.
   await page.locator('.project-picker summary').click()
-  // click, not check: the box follows the URL, which updates in a transition.
-  await page.getByRole('checkbox', { name: 'stats-e2e', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'stats-e2e', exact: true }).check()
   await expect(page).toHaveURL(new RegExp(`project=${projectId}`))
   await expect(page.getByRole('checkbox', { name: 'stats-e2e', exact: true })).toBeChecked()
   await expect(tile(page, 'Memories', 'Memories')).toHaveText(/^[1-9]/)
   await page.keyboard.press('Escape')
-  await page.getByRole('radio', { name: '7 days' }).click()
+  await page.getByRole('radio', { name: '7 days' }).check()
   await expect(page).toHaveURL(/days=7/)
   await shot(page, '03-stats-filtered')
 

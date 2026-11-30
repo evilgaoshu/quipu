@@ -2,7 +2,7 @@
 // effectiveness and model usage, scoped by projects and a time window
 // (docs/api.md "统计").
 
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useMe, useStatsInjections, useStatsOverview, useStatsUsage } from '../api/queries'
 import {
@@ -105,12 +105,23 @@ function Filters({ params, onChange }: { params: StatsParams & { days: number };
       document.removeEventListener('keydown', close)
     }
   }, [])
-  const selected = new Set(params.project_id ?? [])
+  // Local copies so the controls answer at once; the URL update that drives
+  // the queries runs in a transition.
+  const urlProjects = (params.project_id ?? []).join(',')
+  const [picked, setPicked] = useState(urlProjects)
+  const [days, setDays] = useState(params.days)
+  useEffect(() => setPicked(urlProjects), [urlProjects])
+  useEffect(() => setDays(params.days), [params.days])
+  const selected = new Set(picked.split(',').filter(Boolean))
+  const setProjects = (ids: string[]) => {
+    setPicked(ids.join(','))
+    onChange({ project: ids })
+  }
   const toggle = (id: string, on: boolean) => {
     const next = new Set(selected)
     if (on) next.add(id)
     else next.delete(id)
-    onChange({ project: projects.filter((p) => next.has(p.id)).map((p) => p.id) })
+    setProjects(projects.filter((p) => next.has(p.id)).map((p) => p.id))
   }
   const label =
     selected.size === 0
@@ -131,7 +142,7 @@ function Filters({ params, onChange }: { params: StatsParams & { days: number };
           <fieldset className="picker-panel">
             <legend className="sr-only">{t('stats.projects')}</legend>
             <label className="check">
-              <input type="checkbox" checked={selected.size === 0} onChange={() => onChange({ project: [] })} />
+              <input type="checkbox" checked={selected.size === 0} onChange={() => setProjects([])} />
               {t('stats.allProjects')}
             </label>
             {projects.map((p) => (
@@ -149,7 +160,15 @@ function Filters({ params, onChange }: { params: StatsParams & { days: number };
         <div className="segmented">
           {WINDOWS.map((d) => (
             <label key={d}>
-              <input type="radio" name="stats-days" checked={params.days === d} onChange={() => onChange({ days: d })} />
+              <input
+                type="radio"
+                name="stats-days"
+                checked={days === d}
+                onChange={() => {
+                  setDays(d)
+                  onChange({ days: d })
+                }}
+              />
               {t('stats.days', { n: d })}
             </label>
           ))}
