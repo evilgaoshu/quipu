@@ -67,6 +67,13 @@ import type {
   UpdateAgentRequest,
   UpdateMemoryRequest,
   UpdateProjectRequest,
+  AddRelationRequest,
+  MemoryRelation,
+  RemoveRelationRequest,
+  StatsInjections,
+  StatsOverview,
+  StatsParams,
+  StatsUsage,
 } from './types'
 
 const enc = encodeURIComponent
@@ -188,12 +195,48 @@ export const memories = {
   confirm(id: string): Promise<Memory> {
     return request('POST', `/v1/memories/${enc(id)}/confirm`, { body: {} })
   },
+  /** v0.3 batch lookup (any status, at most 200 ids; unreadable ids are left out). */
+  byIds(ids: string[]): Promise<Memory[]> {
+    if (!ids.length) return Promise.resolve([])
+    return getPage<Memory>('/v1/memories', { ids: ids.join(','), limit: ids.length }).then((p) => p.items)
+  },
+  /** v0.3 relations of a memory (supersedes | related | contradicts). */
+  relations(id: string): Promise<MemoryRelation[]> {
+    return list<MemoryRelation>(`/v1/memories/${enc(id)}/relations`)
+  },
+  addRelation(id: string, body: AddRelationRequest): Promise<MemoryRelation> {
+    return request('POST', `/v1/memories/${enc(id)}/relations`, { body })
+  },
+  removeRelation(id: string, body: RemoveRelationRequest): Promise<void> {
+    return request('DELETE', `/v1/memories/${enc(id)}/relations`, { body })
+  },
+}
+
+// ---- statistics (v0.3) ------------------------------------------------------
+
+function statsQuery(p: StatsParams & { top?: number }) {
+  return { query: { project_id: p.project_id?.length ? p.project_id.join(',') : undefined, days: p.days, top: p.top } }
+}
+
+export const stats = {
+  overview(params: StatsParams = {}): Promise<StatsOverview> {
+    return request('GET', '/v1/stats/overview', statsQuery(params))
+  },
+  /** top: length of the most-injected list (1–50, default 10). */
+  injections(params: StatsParams & { top?: number } = {}): Promise<StatsInjections> {
+    return request('GET', '/v1/stats/injections', statsQuery(params))
+  },
+  usage(params: StatsParams = {}): Promise<StatsUsage> {
+    return request('GET', '/v1/stats/usage', statsQuery(params))
+  },
 }
 
 // ---- reviews --------------------------------------------------------------
 
 export const reviews = {
-  list(params: { status?: ReviewStatus | 'all'; project_id?: string; memory_id?: string } & PageParams = {}): Promise<Page<Review>> {
+  list(
+    params: { status?: ReviewStatus | 'all'; project_id?: string; memory_id?: string; session_id?: string } & PageParams = {},
+  ): Promise<Page<Review>> {
     return getPage<Review>('/v1/reviews', { status: 'pending', ...params })
   },
   get(id: string): Promise<Review> {
@@ -277,6 +320,10 @@ export const users = {
   /** Admins: every user. Others: themselves and their team mates. ids resolves names. */
   list(ids?: string[]): Promise<User[]> {
     return list<User>(ids && ids.length ? `/v1/users?ids=${ids.map(enc).join(',')}` : '/v1/users')
+  },
+  /** v0.3: username / display name contains q (pickers). */
+  search(q: string): Promise<User[]> {
+    return list<User>(buildURL('/v1/users', { q }))
   },
   get(id: string): Promise<User> {
     return request('GET', `/v1/users/${enc(id)}`)
@@ -419,7 +466,8 @@ export const sessions = {
 
 export const injections = {
   /** Newest first; without session_id: every visible agent's injections (limit ≤ 500). */
-  list(params: { session_id?: string; limit?: number } = {}): Promise<Injection[]> {
+  /** memory_id (v0.3): the injection history of one memory (the caller's own sessions). */
+  list(params: { session_id?: string; memory_id?: string; limit?: number } = {}): Promise<Injection[]> {
     return getPage<Injection>('/v1/injections', { ...params }).then((p) => p.items)
   },
 }

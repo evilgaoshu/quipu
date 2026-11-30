@@ -569,7 +569,7 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       if (!dry) {
         for (const p of newProjects.values()) {
           db.projects.push(p)
-          db.settings[p.id] = { inject_budget_tokens: 1500, prompt_budget_tokens: 800, auto_inject_limit: 8, extraction: 'on', agent_write_review: false, inject_trust: 'any' }
+          db.settings[p.id] = { inject_budget_tokens: 1500, prompt_budget_tokens: 800, auto_inject_limit: 8, extraction: 'on', agent_write_review: false, inject_trust: 'any', decay: 'flag', decay_days: 90 }
           db.bindings[p.id] = []
         }
         for (const m of created) {

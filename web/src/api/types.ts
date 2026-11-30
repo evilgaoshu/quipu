@@ -137,7 +137,12 @@ export interface ProjectSettings {
   extraction: ExtractionMode
   agent_write_review: boolean
   inject_trust: InjectTrust
+  /** v0.3 memory decay: off | flag (mark stale) | demote (also switch stale agent memories to manual daily). */
+  decay: DecayMode
+  /** Days without use or change after which an auto memory is stale (1–3650). */
+  decay_days: number
 }
+export type DecayMode = 'off' | 'flag' | 'demote'
 
 export type BindingType = 'git_remote' | 'path'
 export interface Binding {
@@ -204,6 +209,50 @@ export interface Memory {
   promoted_from?: PromotionRef
   /** Copies promoted from this memory. */
   promoted_to?: PromotionRef[]
+  /** v0.3: active auto memory unused/unchanged for the project's decay_days (derived). */
+  stale?: boolean
+  /** v0.3: ids of memories that supersede this one (it is no longer injected). */
+  superseded_by?: string[]
+}
+
+// ---- memory relations (v0.3) -------------------------------------------------
+
+export type RelationType = 'supersedes' | 'related' | 'contradicts'
+/** RelationView from GET/POST /v1/memories/{id}/relations. */
+export interface MemoryRelation {
+  from_id: string
+  to_id: string
+  type: RelationType
+  /** outgoing: this memory is from_id. */
+  direction: 'outgoing' | 'incoming'
+  other: RelatedMemory
+  /** supersedes only: the source is active or archived, so the target is hidden. */
+  effective: boolean
+  created_by: Actor
+  created_by_name?: string
+  note?: string
+  created_at: ISODate
+}
+/** Short view of a memory (content truncated to 200 characters). */
+export interface RelatedMemory {
+  id: string
+  project_id: string
+  kind: MemoryKind
+  mode: MemoryMode
+  status: MemoryStatus
+  trust: Trust
+  content: string
+}
+export interface AddRelationRequest {
+  to_id: string
+  type: RelationType
+  note?: string
+}
+/** Exactly one of to_id (outgoing) or from_id (incoming). */
+export interface RemoveRelationRequest {
+  to_id?: string
+  from_id?: string
+  type: RelationType
 }
 
 export interface PromotionRef {
@@ -234,6 +283,8 @@ export interface MemoryFilters {
   /** Server default is active; `all` lists every status. */
   status?: MemoryStatus | 'all'
   q?: string
+  /** v0.3: only stale (true) or only non-stale (false) memories. */
+  stale?: boolean
 }
 
 export interface CreateMemoryRequest {
@@ -242,6 +293,8 @@ export interface CreateMemoryRequest {
   mode: MemoryMode
   scope?: Scope
   reason?: string
+  /** v0.3: ids of memories the new one replaces. */
+  supersedes?: string[]
 }
 
 export interface UpdateMemoryRequest {
@@ -283,6 +336,9 @@ export interface ProposedChange {
   scope?: Scope
   status?: MemoryStatus
   version?: number
+  /** v0.3, add reviews: relations recorded when approved. */
+  supersedes?: string[]
+  related?: string[]
 }
 
 /** ReviewView from GET /v1/reviews and /v1/reviews/{id}. */
@@ -323,6 +379,8 @@ export interface ReviewDecision {
 export interface ApproveReviewRequest {
   note?: string
   edited_content?: string
+  /** v0.3: false records proposed supersedes relations as related instead. */
+  supersede?: boolean
 }
 export interface RejectReviewRequest {
   note?: string
@@ -400,6 +458,8 @@ export interface SearchSignals {
   vector_score?: number
   /** Keyword mode filled in results that match only some of the words. */
   fts_partial?: boolean
+  /** v0.3: the memory is superseded; its score was halved. */
+  superseded?: boolean
 }
 export interface SearchHit {
   memory: Memory
@@ -619,6 +679,8 @@ export interface AuditEntry {
   action: string
   target_type: string
   target_id: string
+  /** v0.3: display name of the target (memory: first 80 characters, if readable). */
+  target_name?: string
   project_id?: string
   /** Diff summary (hashes and [before, after] pairs) plus ip / user_agent / request_id. */
   meta: Record<string, unknown>
@@ -720,6 +782,15 @@ export interface SessionView {
   events: SessionEventStats
   /** Number of logged injections. */
   injections: number
+  /** v0.3: latest extraction run (failed ones included), without results. */
+  last_extraction?: LastExtraction
+}
+export interface LastExtraction {
+  id: string
+  status: 'ok' | 'failed' | 'skipped'
+  proposed: number
+  error?: string
+  created_at: ISODate
 }
 
 export type InjectionEvent = 'session-start' | 'prompt'
@@ -767,6 +838,28 @@ export interface InjectionDetails {
   /** Pinned memories that did not fit the budget. */
   pinned_over_budget?: number
   items: InjectionItem[]
+  /** v0.3: candidates left out (at most 20) and why. */
+  dropped?: DroppedCandidate[]
+  /** v0.3, prompt injections: the vector similarity threshold ([inject] min_score). */
+  min_score?: number
+}
+export interface DroppedCandidate {
+  id: string
+  mode: MemoryMode
+  tokens: number
+  score: number
+  reason: 'budget' | 'limit' | 'char_cap'
+}
+/** v0.3: current summary of an injected memory the caller can read. */
+export interface InjectedMemory {
+  kind: MemoryKind
+  mode: MemoryMode
+  status: MemoryStatus
+  project_id: string
+  /** Current content, truncated to 200 characters. */
+  content: string
+  /** Used after this injection (see docs/api.md "injection hit"). */
+  hit?: { at: ISODate; via: 'transcript' | 'mcp' }
 }
 
 export interface Injection {
@@ -780,6 +873,8 @@ export interface Injection {
   tokens: number
   created_at: ISODate
   details: InjectionDetails
+  /** v0.3: memory id -> summary; unreadable or purged memories are absent. */
+  memories?: Record<string, InjectedMemory>
 }
 
 export type ExtractionAction = 'created' | 'pending_review' | 'update_proposed' | 'archive_proposed' | 'duplicate' | 'skipped'
@@ -832,4 +927,134 @@ export interface SessionDetail extends SessionView {
   extraction_runs: ExtractionRun[]
   /** Only with ?events=true. */
   fragments?: SessionFragment[]
+}
+
+// ---- statistics (v0.3, GET /v1/stats/*; see docs/api.md "统计") ---------------
+
+export interface StatsParams {
+  /** Default: every readable project. */
+  project_id?: string[]
+  /** Window in days, today included (1–365, default 30). */
+  days?: number
+}
+export interface StatsWindow {
+  days: number
+  since: ISODate
+  until: ISODate
+  project_ids: string[]
+}
+export interface MemoryBreakdown {
+  total: number
+  by_kind: Partial<Record<MemoryKind, number>>
+  by_mode: Partial<Record<MemoryMode, number>>
+  by_trust: Partial<Record<Trust, number>>
+}
+export interface StatsTrendDay {
+  day: string
+  created: number
+  modified: number
+  archived: number
+  deleted: number
+}
+export interface StatsWriter {
+  type: ActorType
+  agent_id?: string
+  agent_name?: string
+  harness?: string
+  count: number
+}
+export interface StatsProject {
+  id: string
+  name: string
+  kind: ProjectKind
+  archived: boolean
+  memories: number
+  active: number
+  pending: number
+  stale: number
+  pending_reviews: number
+  decay: DecayMode
+  decay_days: number
+}
+export interface StatsOverview extends StatsWindow {
+  /** Non-deleted memories; by_status includes deleted. */
+  memories: { total: number; by_status: Partial<Record<MemoryStatus, number>> }
+  active: MemoryBreakdown
+  stale: { total: number; human: number; demotable: number }
+  pending_reviews: number
+  trend: StatsTrendDay[]
+  writers: StatsWriter[]
+  projects: StatsProject[]
+}
+export interface InjectionSummary {
+  injections: number
+  items: number
+  tokens: number
+  avg_tokens: number
+  /** 0–1 */
+  avg_budget_utilization: number
+  hit_items: number
+  hit_rate: number
+  injections_with_hit: number
+  injection_hit_rate: number
+}
+export interface StatsInjections extends StatsWindow, InjectionSummary {
+  by_event: Record<InjectionEvent, InjectionSummary>
+  hits_via: { transcript: number; mcp: number }
+  series: { day: string; injections: number; items: number; hits: number; tokens: number }[]
+  top: { memory: RelatedMemory; injections: number; hits: number; tokens: number; last_injected_at: ISODate }[]
+  never_injected_auto: number
+  active_auto: number
+  hit_window_minutes: number
+}
+export interface ExtractionStats {
+  provider?: string
+  model?: string
+  runs: number
+  ok: number
+  failed: number
+  skipped: number
+  llm_calls: number
+  input_tokens: number
+  output_tokens: number
+  duration_ms: number
+  avg_duration_ms: number
+  proposed: number
+}
+export interface ProviderUsage {
+  day?: string
+  kind: ProviderKind
+  provider: string
+  model: string
+  /** extract | query | index | test | other */
+  purpose?: string
+  calls: number
+  errors: number
+  /** Texts embedded (embedding). */
+  items: number
+  /** Reported by the LLM; estimated for embeddings. */
+  input_tokens: number
+  output_tokens: number
+  duration_ms: number
+}
+export interface StatsUsage extends StatsWindow {
+  extraction: ExtractionStats
+  outcomes: Partial<Record<ExtractionAction, number>>
+  extraction_by_model: ExtractionStats[]
+  extraction_series: { day: string; runs: number; failed: number; input_tokens: number; output_tokens: number; duration_ms: number }[]
+  /** Instance admins without a project filter only. */
+  providers?: {
+    scope: 'instance'
+    llm: ProviderUsage[]
+    embedding: ProviderUsage[]
+    series: {
+      day: string
+      llm_calls: number
+      llm_input_tokens: number
+      llm_output_tokens: number
+      embedding_calls: number
+      embedding_items: number
+      embedding_est_tokens: number
+    }[]
+  }
 }

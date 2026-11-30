@@ -525,7 +525,7 @@ function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agen
 }
 
 export function defaultSettings(): ProjectSettings {
-  return { inject_budget_tokens: 1500, prompt_budget_tokens: 800, auto_inject_limit: 8, extraction: 'on', agent_write_review: false, inject_trust: 'any' }
+  return { inject_budget_tokens: 1500, prompt_budget_tokens: 800, auto_inject_limit: 8, extraction: 'on', agent_write_review: false, inject_trust: 'any', decay: 'flag', decay_days: 90 }
 }
 
 export function refreshIndex(db: MockDB): void {
