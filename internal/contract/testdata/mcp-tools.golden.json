@@ -79,6 +79,16 @@
         "session_id": {
           "description": "the harness session id, if known; links the memory to the session reported by Quipu hooks",
           "type": "string"
+        },
+        "supersedes": {
+          "description": "ids of existing memories this one replaces (they stop being injected once this memory is active); replacing a human-confirmed memory always goes to review",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         }
       },
       "required": [
@@ -184,9 +194,23 @@
               },
               "type": "object"
             },
+            "stale": {
+              "description": "true when this auto memory has not been used for the project's decay period; check whether it is still accurate",
+              "type": "boolean"
+            },
             "status": {
               "description": "active, pending, archived or deleted",
               "type": "string"
+            },
+            "superseded_by": {
+              "description": "ids of memories that replace this one; prefer them, this one is outdated",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "trust": {
               "description": "human (confirmed by a person) or agent",
@@ -388,9 +412,23 @@
               },
               "type": "object"
             },
+            "stale": {
+              "description": "true when this auto memory has not been used for the project's decay period; check whether it is still accurate",
+              "type": "boolean"
+            },
             "status": {
               "description": "active, pending, archived or deleted",
               "type": "string"
+            },
+            "superseded_by": {
+              "description": "ids of memories that replace this one; prefer them, this one is outdated",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "trust": {
               "description": "human (confirmed by a person) or agent",
@@ -634,9 +672,23 @@
               },
               "type": "object"
             },
+            "stale": {
+              "description": "true when this auto memory has not been used for the project's decay period; check whether it is still accurate",
+              "type": "boolean"
+            },
             "status": {
               "description": "active, pending, archived or deleted",
               "type": "string"
+            },
+            "superseded_by": {
+              "description": "ids of memories that replace this one; prefer them, this one is outdated",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "trust": {
               "description": "human (confirmed by a person) or agent",
@@ -664,6 +716,50 @@
             "updated_at"
           ],
           "type": "object"
+        },
+        "relations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "description": "outgoing: this memory -\u003e other; incoming: other -\u003e this memory (incoming supersedes means this memory is outdated)",
+                "type": "string"
+              },
+              "effective": {
+                "description": "for supersedes: the replacement is in effect",
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              },
+              "other_content": {
+                "description": "the other memory's content (truncated)",
+                "type": "string"
+              },
+              "other_id": {
+                "type": "string"
+              },
+              "other_status": {
+                "type": "string"
+              },
+              "type": {
+                "description": "supersedes, related or contradicts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "direction",
+              "other_id",
+              "other_content",
+              "other_status"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         }
       },
       "required": [
@@ -820,9 +916,23 @@
                     },
                     "type": "object"
                   },
+                  "stale": {
+                    "description": "true when this auto memory has not been used for the project's decay period; check whether it is still accurate",
+                    "type": "boolean"
+                  },
                   "status": {
                     "description": "active, pending, archived or deleted",
                     "type": "string"
+                  },
+                  "superseded_by": {
+                    "description": "ids of memories that replace this one; prefer them, this one is outdated",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
                   },
                   "trust": {
                     "description": "human (confirmed by a person) or agent",
@@ -1075,9 +1185,23 @@
               },
               "type": "object"
             },
+            "stale": {
+              "description": "true when this auto memory has not been used for the project's decay period; check whether it is still accurate",
+              "type": "boolean"
+            },
             "status": {
               "description": "active, pending, archived or deleted",
               "type": "string"
+            },
+            "superseded_by": {
+              "description": "ids of memories that replace this one; prefer them, this one is outdated",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "trust": {
               "description": "human (confirmed by a person) or agent",

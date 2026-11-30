@@ -111,9 +111,36 @@ var schemaTypes = map[string]any{
 	"SessionDetail":      hooks.SessionDetail{},
 	"SessionEventStats":  store.SessionEventStats{},
 	"SessionEvent":       store.SessionEvent{},
-	"Injection":          store.Injection{},
+	"Injection":          hooks.InjectionView{},
+	"InjectedMemory":     hooks.InjectedMemoryView{},
+	"InjectionHit":       store.InjectionHit{},
+	"LastExtraction":     store.LastExtraction{},
 	"ExtractionRun":      store.ExtractionRun{},
 	"ExtractionOutcome":  extract.Outcome{},
+
+	// relations
+	"Relation":       service.RelationView{},
+	"RelatedMemory":  service.RelatedMemory{},
+	"RelationCreate": service.AddRelationInput{},
+	"RelationDelete": service.RemoveRelationInput{},
+
+	// statistics
+	"StatsOverview":     service.StatsOverview{},
+	"MemoryBreakdown":   service.MemoryBreakdown{},
+	"StaleStats":        service.StaleStats{},
+	"TrendDay":          service.TrendDay{},
+	"WriterStats":       service.WriterStats{},
+	"ProjectStats":      service.ProjectStats{},
+	"StatsInjections":   service.StatsInjections{},
+	"InjectionSummary":  service.InjectionSummary{},
+	"InjectionDayStats": service.InjectionDayStats{},
+	"TopInjectedMemory": service.TopInjectedMemory{},
+	"StatsUsage":        service.StatsUsage{},
+	"ExtractionStats":   service.ExtractionStats{},
+	"ExtractionDay":     service.ExtractionDay{},
+	"ProviderStats":     service.ProviderStats{},
+	"ProviderUsage":     store.ProviderUsage{},
+	"ProviderDay":       service.ProviderDay{},
 
 	// teams, invitations, users
 	"Team":            service.TeamView{},

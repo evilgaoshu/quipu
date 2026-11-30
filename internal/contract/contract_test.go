@@ -328,6 +328,10 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, c := range x {
+				if strings.Contains(k, " ") && !strings.HasPrefix(path, "/paths") {
+					// {description: a, b} parses as two keys: quote such text.
+					t.Errorf("%s: key %q looks like an unquoted description containing \", \"", path, k)
+				}
 				if k == "$ref" {
 					if ref, _ := c.(string); !resolves(doc, ref) {
 						t.Errorf("%s: unresolved $ref %q", path, ref)

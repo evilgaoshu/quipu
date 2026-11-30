@@ -80,6 +80,14 @@ tags:
     description: The audit log.
   - name: import-export
     description: Import and export of memories.
+  - name: stats
+    description: |
+      Usage statistics for people (agents get 403). All three take
+      `project_id` (comma separated or repeated; every readable project when
+      omitted, 404 for unreadable ones) and `days` (1–365, default 30): the
+      window runs over UTC calendar days from `days-1` days ago to now, and
+      daily series have one entry per day, zeros included. Every response
+      echoes `days`, `since`, `until` and `project_ids`.
 
 paths:
   /healthz:
@@ -353,6 +361,8 @@ paths:
         - $ref: "#/components/parameters/TrustFilter"
         - $ref: "#/components/parameters/StatusFilter"
         - $ref: "#/components/parameters/KeywordFilter"
+        - $ref: "#/components/parameters/StaleFilter"
+        - $ref: "#/components/parameters/IDsFilter"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -370,6 +380,12 @@ paths:
         Needs `write`. Users write `trust=human`; agents write `trust=agent`
         with `source.agent_id` set to themselves. Answers 202 when the
         project sends agent writes to review.
+
+        `supersedes` (up to 10 memory ids) records that the new memory
+        replaces them; it needs `update` on their projects. When the write
+        goes to review, and always when an agent supersedes a `trust=human`
+        memory, the relations are proposed in the review
+        (`proposed.supersedes`) and recorded on approval.
       requestBody:
         required: true
         content:
@@ -405,6 +421,8 @@ paths:
         - $ref: "#/components/parameters/TrustFilter"
         - $ref: "#/components/parameters/StatusFilter"
         - $ref: "#/components/parameters/KeywordFilter"
+        - $ref: "#/components/parameters/StaleFilter"
+        - $ref: "#/components/parameters/IDsFilter"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -568,6 +586,76 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/PromoteResult"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/relations:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [memories]
+      operationId: listMemoryRelations
+      summary: List a memory's relations
+      description: |
+        Needs `read`. Oldest first, both directions. Relations whose other
+        side the caller cannot read (or, for agents, that is deleted) are
+        left out.
+
+        `supersedes` (from replaces to): the target is no longer injected,
+        is ranked down in search (`signals.superseded`) and lists the source
+        in `superseded_by`, while the source is active or archived.
+        `related` and `contradicts` are links only. Relations are deleted
+        with either memory.
+      responses:
+        "200":
+          description: Relations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Relation"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [memories]
+      operationId: addMemoryRelation
+      summary: Relate a memory to another
+      description: |
+        Needs `update` on this memory's project; `supersedes` also needs
+        `update` on the target's project, other types `read`. Duplicates and
+        reversing an existing supersedes are 409; self-relations and unknown
+        types 400. An agent cannot supersede a `trust=human` memory directly
+        (403): use `supersedes` when adding a memory, which goes to review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RelationCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Relation"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [memories]
+      operationId: removeMemoryRelation
+      summary: Remove a relation
+      description: |
+        Identify the relation with `to_id` (outgoing) or `from_id` (incoming)
+        and `type`, in the body or as query parameters. Users need `update`
+        on either side; agents may only remove relations they created, with
+        `update` on the source. Unknown relations are 404.
+      parameters:
+        - {name: to_id, in: query, schema: {type: string}}
+        - {name: from_id, in: query, schema: {type: string}}
+        - {name: type, in: query, schema: {$ref: "#/components/schemas/RelationType"}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RelationDelete"}
+      responses:
+        "204": {description: Removed.}
+        default: {$ref: "#/components/responses/Error"}
   /v1/memories/{id}/confirm:
     parameters: [{$ref: "#/components/parameters/ID"}]
     post:
@@ -594,6 +682,7 @@ paths:
           schema: {type: string, enum: [pending, approved, rejected, superseded, all], default: pending}
         - {name: project_id, in: query, schema: {type: string}}
         - {name: memory_id, in: query, schema: {type: string}}
+        - {name: session_id, in: query, description: "A harness session id (`sessions.id`); extraction reviews carry it.", schema: {type: string}}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -1048,9 +1137,15 @@ paths:
       tags: [hooks]
       operationId: listInjections
       summary: The injection log
-      description: Newest first. Without `session_id`, the injections of every agent the caller can see. Only injections that actually injected something are logged.
+      description: |
+        Newest first. Without `session_id`, the injections of every agent the
+        caller can see. Only injections that actually injected something are
+        logged. `memory_id` keeps the injections that included that memory
+        (needs `read` on it, 404 otherwise), still limited to the caller's own
+        agents' sessions; instance-wide counts are in `GET /v1/stats/injections`.
       parameters:
         - {name: session_id, in: query, schema: {type: string}}
+        - {name: memory_id, in: query, schema: {type: string}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
       responses:
         "200":
@@ -1326,6 +1421,10 @@ paths:
         - name: include_disabled
           in: query
           schema: {type: boolean, default: true}
+        - name: q
+          in: query
+          description: Username or display name contains this text (case-insensitive; administrators also match email). For pickers.
+          schema: {type: string}
       responses:
         "200":
           description: Users.
@@ -1445,6 +1544,78 @@ paths:
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
                   next_cursor: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ---------------------------------------------------------------- stats
+  /v1/stats/overview:
+    get:
+      tags: [stats]
+      operationId: getStatsOverview
+      summary: Memory counts, staleness, trends and writers
+      description: |
+        `trend` counts version operations per day (`created` = create,
+        `modified` = update, restore, approve and confirm, `archived`,
+        `deleted` = soft delete); counts survive hard deletion. `writers`
+        attributes memories created in the window to their source agent, to
+        `user` for people and `system` for imports.
+      parameters:
+        - $ref: "#/components/parameters/StatsProjects"
+        - $ref: "#/components/parameters/StatsDays"
+      responses:
+        "200":
+          description: Overview.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StatsOverview"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/stats/injections:
+    get:
+      tags: [stats]
+      operationId: getStatsInjections
+      summary: Injection volume, token use and hit rates
+      description: |
+        Only memories of the selected projects count. A **hit** approximates
+        that an injected memory was used: its id appears in an assistant
+        message or tool call or result reported later in the same session
+        (`via=transcript`), or the same agent read or changed it through MCP
+        `memory_get`, `memory_update` or `memory_archive` within
+        `hit_window_minutes` of the injection (`via=mcp`). Each (injection,
+        memory) pair counts at most one hit. `never_injected_auto` and
+        `active_auto` ignore the window.
+      parameters:
+        - $ref: "#/components/parameters/StatsProjects"
+        - $ref: "#/components/parameters/StatsDays"
+        - name: top
+          in: query
+          description: Length of the `top` list.
+          schema: {type: integer, minimum: 1, maximum: 50, default: 10}
+      responses:
+        "200":
+          description: Injection statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StatsInjections"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/stats/usage:
+    get:
+      tags: [stats]
+      operationId: getStatsUsage
+      summary: Extraction runs, outcomes and provider usage
+      description: |
+        Extraction figures come from the runs of sessions bound to the
+        selected projects; tokens are as reported by the provider (thinking
+        included). `providers` is instance-wide provider usage, returned only
+        to instance administrators without a `project_id` filter; embedding
+        `input_tokens` there are estimates.
+      parameters:
+        - $ref: "#/components/parameters/StatsProjects"
+        - $ref: "#/components/parameters/StatsDays"
+      responses:
+        "200":
+          description: Usage statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StatsUsage"}
         default: {$ref: "#/components/responses/Error"}
 
   # -------------------------------------------------------- import-export
@@ -1587,6 +1758,30 @@ components:
       schema: {type: array, items: {type: string, enum: [active, pending, archived, deleted, all]}}
       style: form
       explode: true
+    StaleFilter:
+      name: stale
+      in: query
+      description: Only (`true`) or no (`false`) stale memories; see the project `decay` setting.
+      schema: {type: boolean}
+    IDsFilter:
+      name: ids
+      in: query
+      description: Fetch these memories (comma separated or repeated, at most 200). Without `status` any status is returned (agents still never see `deleted`); unreadable or unknown ids are skipped.
+      schema: {type: array, items: {type: string}, maxItems: 200}
+      style: form
+      explode: true
+    StatsProjects:
+      name: project_id
+      in: query
+      description: Project ids, comma separated or repeated; every readable project (archived included) when omitted.
+      schema: {type: array, items: {type: string}}
+      style: form
+      explode: true
+    StatsDays:
+      name: days
+      in: query
+      description: Window length in UTC days, today included.
+      schema: {type: integer, minimum: 1, maximum: 365, default: 30}
     KeywordFilter:
       name: q
       in: query
@@ -1762,6 +1957,8 @@ components:
         session_start_budget: {type: integer}
         prompt_budget: {type: integer}
         auto_inject_limit: {type: integer}
+        decay: {$ref: "#/components/schemas/DecayMode"}
+        decay_days: {type: integer}
     ProjectAccess:
       type: object
       required: [project, perms, can_manage]
@@ -1816,6 +2013,18 @@ components:
         extraction: {type: string, enum: ["on", review, "off"], description: "Automatic extraction: store, send to review, or off (personal `on`, team `review`)."}
         agent_write_review: {type: boolean, description: "Explicit agent writes go to review (personal false, team true)."}
         inject_trust: {type: string, enum: [any, human], description: "Minimum trust to inject into other people's sessions (personal `any`, team `human`)."}
+        decay:
+          $ref: "#/components/schemas/DecayMode"
+        decay_days: {type: integer, minimum: 1, maximum: 3650, description: Days without use or change after which an `auto` memory is stale (default 90).}
+    DecayMode:
+      type: string
+      enum: ["off", flag, demote]
+      description: |
+        What happens to stale memories (active, `mode=auto`, last used or
+        changed more than `decay_days` ago). `flag` (default) only marks them
+        `stale`; `demote` also switches the stale ones that are not
+        `trust=human` to `mode=manual` once a day (a `system` version and a
+        `memory.decay` audit entry; undo by restoring or changing the mode).
     ProjectSettingsUpdate:
       type: object
       description: Any subset of ProjectSettings; omitted fields revert to the default.
@@ -1826,6 +2035,8 @@ components:
         extraction: {type: string, enum: ["on", review, "off"]}
         agent_write_review: {type: boolean}
         inject_trust: {type: string, enum: [any, human]}
+        decay: {$ref: "#/components/schemas/DecayMode"}
+        decay_days: {type: integer, minimum: 1, maximum: 3650}
 
     # ---- memories
     Scope:
@@ -1879,6 +2090,8 @@ components:
         redactions: {type: array, items: {type: string}, description: Kinds of secrets redacted in the content or excerpt.}
         promoted_from: {$ref: "#/components/schemas/PromotionRef"}
         promoted_to: {type: array, items: {$ref: "#/components/schemas/PromotionRef"}}
+        stale: {type: boolean, description: "Derived: an active `auto` memory not used or changed for the project's `decay_days`."}
+        superseded_by: {type: array, items: {type: string}, description: "Derived: active or archived memories that supersede this one; it is no longer injected and ranks lower in search."}
     MemoryPage:
       type: object
       required: [items]
@@ -1917,6 +2130,7 @@ components:
         source: {$ref: "#/components/schemas/SourceInput"}
         expires_at: {$ref: "#/components/schemas/Timestamp"}
         reason: {type: string}
+        supersedes: {type: array, items: {type: string}, maxItems: 10, description: Memories the new one replaces.}
     MemoryUpdate:
       type: object
       properties:
@@ -1987,6 +2201,8 @@ components:
         scope: {$ref: "#/components/schemas/Scope"}
         status: {$ref: "#/components/schemas/MemoryStatus"}
         version: {type: integer}
+        supersedes: {type: array, items: {type: string}, description: "For `add`: memories the new one would supersede (recorded on approval)."}
+        related: {type: array, items: {type: string}, description: "For `add`: suspected conflicts, recorded as `related` on approval."}
     ReviewView:
       type: object
       required: [id, project_id, action, proposed, stale, proposed_by, reason, status, created_at]
@@ -2020,6 +2236,7 @@ components:
       properties:
         note: {type: string}
         edited_content: {type: string, description: Replaces the proposed content (add and update only).}
+        supersede: {type: boolean, description: "For an `add` proposing `supersedes` relations: `false` records them as `related` instead, so the old memories stay in use. Default true."}
     Reject:
       type: object
       properties:
@@ -2138,6 +2355,7 @@ components:
         fts_partial: {type: boolean, description: Only some query terms matched (keyword mode).}
         vector_rank: {type: integer}
         vector_score: {type: number, description: Cosine similarity.}
+        superseded: {type: boolean, description: The memory is superseded; its score was halved.}
     EmbeddingModel:
       type: object
       required: [provider, model, dim]
@@ -2292,6 +2510,17 @@ components:
         last_extracted_at: {$ref: "#/components/schemas/Timestamp"}
         events: {$ref: "#/components/schemas/SessionEventStats"}
         injections: {type: integer}
+        last_extraction: {$ref: "#/components/schemas/LastExtraction"}
+    LastExtraction:
+      type: object
+      description: The latest extraction run of a session (any status), without its results.
+      required: [id, status, proposed, created_at]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [ok, failed, skipped]}
+        proposed: {type: integer}
+        error: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
     SessionEvent:
       type: object
       required: [id, session_id, seq, role, content, tokens, created_at]
@@ -2327,12 +2556,13 @@ components:
         last_extracted_at: {$ref: "#/components/schemas/Timestamp"}
         events: {$ref: "#/components/schemas/SessionEventStats"}
         injections: {type: integer}
+        last_extraction: {$ref: "#/components/schemas/LastExtraction"}
         injection_log: {type: array, items: {$ref: "#/components/schemas/Injection"}}
         extraction_runs: {type: array, items: {$ref: "#/components/schemas/ExtractionRun"}}
         fragments: {type: array, items: {$ref: "#/components/schemas/SessionEvent"}}
     Injection:
       type: object
-      required: [id, event, memory_ids, details, tokens, created_at]
+      required: [id, event, memory_ids, details, tokens, created_at, memories]
       properties:
         id: {type: string}
         session_id: {type: string}
@@ -2343,6 +2573,27 @@ components:
         details: {$ref: "#/components/schemas/InjectionDetails"}
         tokens: {type: integer}
         created_at: {$ref: "#/components/schemas/Timestamp"}
+        memories:
+          type: object
+          description: Summaries of the injected memories the caller can still read, by memory id, taken at read time.
+          additionalProperties: {$ref: "#/components/schemas/InjectedMemory"}
+    InjectedMemory:
+      type: object
+      required: [kind, mode, status, project_id, content]
+      properties:
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        status: {$ref: "#/components/schemas/MemoryStatus"}
+        project_id: {type: string}
+        content: {type: string, description: "The current content, truncated to 200 characters."}
+        hit: {$ref: "#/components/schemas/InjectionHit"}
+    InjectionHit:
+      type: object
+      description: The memory was used after this injection (see the stats tag for the definition).
+      required: [at, via]
+      properties:
+        at: {$ref: "#/components/schemas/Timestamp"}
+        via: {type: string, enum: [transcript, mcp]}
     InjectionDetails:
       type: object
       additionalProperties: true
@@ -2353,7 +2604,19 @@ components:
         mode: {type: string}
         skipped: {type: integer}
         pinned_over_budget: {type: boolean}
+        min_score: {type: number, description: The vector similarity threshold of a prompt injection.}
         items: {type: array, items: {$ref: "#/components/schemas/InjectionItem"}}
+        dropped:
+          type: array
+          description: Candidates left out (at most 20).
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              mode: {$ref: "#/components/schemas/MemoryMode"}
+              tokens: {type: integer}
+              score: {type: number}
+              reason: {type: string, enum: [budget, limit, char_cap]}
     InjectionItem:
       type: object
       additionalProperties: true
@@ -2558,7 +2821,7 @@ components:
       type: object
       required: [id, actor, action, target_type, target_id, meta, created_at]
       description: |
-        Actions: `memory.create|update|archive|unarchive|restore|delete|purge|confirm|promote`,
+        Actions: `memory.create|update|archive|unarchive|restore|delete|purge|confirm|promote|relate|unrelate|decay`,
         `review.create|approved|rejected`,
         `project.create|update|archive|unarchive|settings|bind|unbind`,
         `agent.create|update|enable|disable|delete`, `api_key.create|revoke`,
@@ -2573,6 +2836,7 @@ components:
         action: {type: string}
         target_type: {type: string}
         target_id: {type: string}
+        target_name: {type: string, description: "Name of the target (project, team, agent, user, key name or prefix; the first 80 characters of a memory the caller can read). Omitted when the target is gone."}
         project_id: {type: string}
         meta: {type: object, additionalProperties: true}
         created_at: {$ref: "#/components/schemas/Timestamp"}
@@ -2612,3 +2876,258 @@ components:
         projects_created: {type: array, items: {$ref: "#/components/schemas/ImportedProject"}}
         items: {type: array, items: {$ref: "#/components/schemas/ImportItem"}, maxItems: 5000}
         items_truncated: {type: boolean}
+
+    # ---- relations
+    RelationType:
+      type: string
+      enum: [supersedes, related, contradicts]
+    RelatedMemory:
+      type: object
+      description: A short view of a memory (content truncated to 200 characters).
+      required: [id, project_id, kind, mode, status, trust, content]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        status: {$ref: "#/components/schemas/MemoryStatus"}
+        trust: {$ref: "#/components/schemas/Trust"}
+        content: {type: string}
+    Relation:
+      type: object
+      required: [from_id, to_id, type, direction, other, effective, created_by, created_at]
+      properties:
+        from_id: {type: string}
+        to_id: {type: string}
+        type: {$ref: "#/components/schemas/RelationType"}
+        direction: {type: string, enum: [outgoing, incoming], description: "`outgoing` when this memory is `from_id`."}
+        other: {$ref: "#/components/schemas/RelatedMemory"}
+        effective: {type: boolean, description: "For `supersedes`: the source is active or archived, so the target is hidden."}
+        created_by: {$ref: "#/components/schemas/Actor"}
+        created_by_name: {type: string}
+        note: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    RelationCreate:
+      type: object
+      required: [to_id, type]
+      properties:
+        to_id: {type: string}
+        type: {$ref: "#/components/schemas/RelationType"}
+        note: {type: string}
+    RelationDelete:
+      type: object
+      required: [type]
+      description: Give `to_id` for an outgoing relation or `from_id` for an incoming one.
+      properties:
+        to_id: {type: string}
+        from_id: {type: string}
+        type: {$ref: "#/components/schemas/RelationType"}
+
+    # ---- statistics
+    StatsCounts:
+      type: object
+      description: Counts by key.
+      additionalProperties: {type: integer}
+    MemoryBreakdown:
+      type: object
+      required: [total, by_kind, by_mode, by_trust]
+      properties:
+        total: {type: integer}
+        by_kind: {$ref: "#/components/schemas/StatsCounts"}
+        by_mode: {$ref: "#/components/schemas/StatsCounts"}
+        by_trust: {$ref: "#/components/schemas/StatsCounts"}
+    StaleStats:
+      type: object
+      required: [total, human, demotable]
+      properties:
+        total: {type: integer, description: Active `auto` memories unused for the project's `decay_days`.}
+        human: {type: integer, description: "Of those, human-confirmed (flagged only, never demoted)."}
+        demotable: {type: integer, description: "Stale, not human-confirmed, in projects with `decay=demote`."}
+    TrendDay:
+      type: object
+      required: [day, created, modified, archived, deleted]
+      properties:
+        day: {type: string, format: date}
+        created: {type: integer}
+        modified: {type: integer}
+        archived: {type: integer}
+        deleted: {type: integer}
+    WriterStats:
+      type: object
+      required: [type, count]
+      properties:
+        type: {type: string, enum: [user, agent, system]}
+        agent_id: {type: string}
+        agent_name: {type: string}
+        harness: {type: string}
+        count: {type: integer}
+    ProjectStats:
+      type: object
+      required: [id, name, kind, archived, memories, active, pending, stale, pending_reviews, decay, decay_days]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [personal, team]}
+        archived: {type: boolean}
+        memories: {type: integer}
+        active: {type: integer}
+        pending: {type: integer}
+        stale: {type: integer}
+        pending_reviews: {type: integer}
+        decay: {$ref: "#/components/schemas/DecayMode"}
+        decay_days: {type: integer}
+    StatsOverview:
+      type: object
+      required: [days, since, until, project_ids, memories, active, stale, pending_reviews, trend, writers, projects]
+      properties:
+        days: {type: integer}
+        since: {$ref: "#/components/schemas/Timestamp"}
+        until: {$ref: "#/components/schemas/Timestamp"}
+        project_ids: {type: array, items: {type: string}}
+        memories:
+          type: object
+          description: "`total` counts memories that are not deleted; `by_status` lists every status."
+          required: [total, by_status]
+          properties:
+            total: {type: integer}
+            by_status: {$ref: "#/components/schemas/StatsCounts"}
+        active: {$ref: "#/components/schemas/MemoryBreakdown"}
+        stale: {$ref: "#/components/schemas/StaleStats"}
+        pending_reviews: {type: integer, description: Pending reviews in projects the caller can review.}
+        trend: {type: array, items: {$ref: "#/components/schemas/TrendDay"}}
+        writers: {type: array, items: {$ref: "#/components/schemas/WriterStats"}}
+        projects: {type: array, items: {$ref: "#/components/schemas/ProjectStats"}}
+    InjectionSummary:
+      type: object
+      required: [injections, items, tokens, avg_tokens, avg_budget_utilization, hit_items, hit_rate, injections_with_hit, injection_hit_rate]
+      properties:
+        injections: {type: integer, description: Injections that included at least one memory of the projects.}
+        items: {type: integer, description: "Injected (injection, memory) pairs."}
+        tokens: {type: integer, description: Estimated tokens of the injected memories themselves.}
+        avg_tokens: {type: number, description: "Average tokens of a whole injection, framing included."}
+        avg_budget_utilization: {type: number, description: Average of tokens / budget per injection (0–1).}
+        hit_items: {type: integer}
+        hit_rate: {type: number, description: hit_items / items.}
+        injections_with_hit: {type: integer}
+        injection_hit_rate: {type: number, description: injections_with_hit / injections.}
+    InjectionDayStats:
+      type: object
+      required: [day, injections, items, hits, tokens]
+      properties:
+        day: {type: string, format: date}
+        injections: {type: integer}
+        items: {type: integer}
+        hits: {type: integer}
+        tokens: {type: integer}
+    TopInjectedMemory:
+      type: object
+      required: [memory, injections, hits, tokens, last_injected_at]
+      properties:
+        memory: {$ref: "#/components/schemas/RelatedMemory"}
+        injections: {type: integer}
+        hits: {type: integer}
+        tokens: {type: integer}
+        last_injected_at: {$ref: "#/components/schemas/Timestamp"}
+    StatsInjections:
+      type: object
+      description: InjectionSummary fields for the whole window, plus breakdowns.
+      required: [days, since, until, project_ids, injections, items, tokens, avg_tokens, avg_budget_utilization, hit_items, hit_rate, injections_with_hit, injection_hit_rate, by_event, hits_via, series, top, never_injected_auto, active_auto, hit_window_minutes]
+      properties:
+        days: {type: integer}
+        since: {$ref: "#/components/schemas/Timestamp"}
+        until: {$ref: "#/components/schemas/Timestamp"}
+        project_ids: {type: array, items: {type: string}}
+        injections: {type: integer}
+        items: {type: integer}
+        tokens: {type: integer}
+        avg_tokens: {type: number}
+        avg_budget_utilization: {type: number}
+        hit_items: {type: integer}
+        hit_rate: {type: number}
+        injections_with_hit: {type: integer}
+        injection_hit_rate: {type: number}
+        by_event:
+          type: object
+          description: The same summary per event (`session-start`, `prompt`).
+          additionalProperties: {$ref: "#/components/schemas/InjectionSummary"}
+        hits_via: {$ref: "#/components/schemas/StatsCounts"}
+        series: {type: array, items: {$ref: "#/components/schemas/InjectionDayStats"}}
+        top: {type: array, items: {$ref: "#/components/schemas/TopInjectedMemory"}}
+        never_injected_auto: {type: integer, description: Active `auto` memories never injected (all time).}
+        active_auto: {type: integer}
+        hit_window_minutes: {type: integer}
+    ExtractionStats:
+      type: object
+      required: [runs, ok, failed, skipped, llm_calls, input_tokens, output_tokens, duration_ms, avg_duration_ms, proposed]
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        runs: {type: integer}
+        ok: {type: integer}
+        failed: {type: integer}
+        skipped: {type: integer}
+        llm_calls: {type: integer}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        duration_ms: {type: integer}
+        avg_duration_ms: {type: number, description: Over ok and failed runs.}
+        proposed: {type: integer, description: Memories proposed by the LLM.}
+    ExtractionDay:
+      type: object
+      required: [day, runs, failed, input_tokens, output_tokens, duration_ms]
+      properties:
+        day: {type: string, format: date}
+        runs: {type: integer}
+        failed: {type: integer}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        duration_ms: {type: integer}
+    ProviderUsage:
+      type: object
+      required: [kind, provider, model, calls, errors, items, input_tokens, output_tokens, duration_ms]
+      properties:
+        day: {type: string, format: date}
+        kind: {type: string, enum: [llm, embedding]}
+        provider: {type: string}
+        model: {type: string}
+        purpose: {type: string, enum: [extract, query, index, test, other]}
+        calls: {type: integer}
+        errors: {type: integer}
+        items: {type: integer, description: Texts embedded (embedding only).}
+        input_tokens: {type: integer, description: "Reported by the provider for LLMs, estimated for embeddings."}
+        output_tokens: {type: integer}
+        duration_ms: {type: integer}
+    ProviderDay:
+      type: object
+      required: [day, llm_calls, llm_input_tokens, llm_output_tokens, embedding_calls, embedding_items, embedding_est_tokens]
+      properties:
+        day: {type: string, format: date}
+        llm_calls: {type: integer}
+        llm_input_tokens: {type: integer}
+        llm_output_tokens: {type: integer}
+        embedding_calls: {type: integer}
+        embedding_items: {type: integer}
+        embedding_est_tokens: {type: integer}
+    ProviderStats:
+      type: object
+      required: [scope, llm, embedding, series]
+      properties:
+        scope: {type: string, enum: [instance]}
+        llm: {type: array, items: {$ref: "#/components/schemas/ProviderUsage"}}
+        embedding: {type: array, items: {$ref: "#/components/schemas/ProviderUsage"}}
+        series: {type: array, items: {$ref: "#/components/schemas/ProviderDay"}}
+    StatsUsage:
+      type: object
+      required: [days, since, until, project_ids, extraction, outcomes, extraction_by_model, extraction_series]
+      properties:
+        days: {type: integer}
+        since: {$ref: "#/components/schemas/Timestamp"}
+        until: {$ref: "#/components/schemas/Timestamp"}
+        project_ids: {type: array, items: {type: string}}
+        extraction: {$ref: "#/components/schemas/ExtractionStats"}
+        outcomes:
+          $ref: "#/components/schemas/StatsCounts"
+          description: "What the policy engine did with proposals: `created`, `pending_review`, `duplicate`, `update_proposed`, `archive_proposed`, `skipped`."
+        extraction_by_model: {type: array, items: {$ref: "#/components/schemas/ExtractionStats"}}
+        extraction_series: {type: array, items: {$ref: "#/components/schemas/ExtractionDay"}}
+        providers: {$ref: "#/components/schemas/ProviderStats"}
