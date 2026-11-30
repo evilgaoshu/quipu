@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to Quipu are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/). Before 1.0, minor versions may
+change the REST API, MCP tools and configuration; such changes are called out
+under **Changed**. GitHub Releases also carry a generated list of commits.
+
+## [Unreleased]
+
+## [0.1.0] - unreleased
+
+First public release: a single binary for one person or a small team.
+
+### Added
+
+- **Server and storage.** One static `quipu` binary (pure Go, `CGO_ENABLED=0`) serving the Web UI at `/`, the REST API at `/v1` and MCP (Streamable HTTP) at `/mcp`. SQLite in WAL mode with embedded, checksummed migrations. Listens on `127.0.0.1:7737` by default.
+- **Memories.** Versioned memories with provenance (agent, session, repository, branch, excerpt), soft delete and restore, archival, `pinned` / `auto` / `manual` injection modes, trust levels (`human`, `agent`) and a review queue for agent changes.
+- **Permissions.** Users, agents with API keys (only hashes stored), per-agent per-project grants (`read`, `inject`, `write`, `update`, `delete`); effective permissions are the intersection of the user's role and the agent's grant.
+- **Retrieval.** Hybrid search: SQLite FTS5 (CJK bigrams) plus in-process vector search fused with RRF, permission re-checked before results are returned. Keyword-only search when no embedding provider is configured. Optional Qdrant backend. `quipu reindex`.
+- **Providers.** `openai` (any OpenAI-compatible API) and `gemini` (native API) for chat and embeddings, configured in `config.toml`, `QUIPU_*` variables or the Web UI (API keys encrypted at rest with `secret.key`), with a connectivity test.
+- **Harness integration.** `quipu install claude-code | codex | gemini-cli` writes hooks and the MCP server entry (merged, backed up, idempotent, `--dry-run`, `quipu uninstall`). Hooks inject pinned and relevant memories at session start and per prompt within a token budget, report sessions, and extracted memories are deduplicated and sent to review when they conflict. The `quipu hook` client fails open and stays fast. A Claude Code plugin lives in `integrations/claude-code/`.
+- **Secrets.** Secrets are redacted in the hook client, before session fragments are stored, before text is sent to an LLM, on every memory write and on import.
+- **Teams.** Teams with owner/admin/member/viewer roles, invitations, team projects that by default inject only human-confirmed memories and send agent writes to review, promotion of personal memories into team projects. `quipu team`, `quipu user`.
+- **Audit log.** Every state change is recorded with actor, request metadata and a diff summary; `GET /v1/audit` with filters.
+- **Import and export.** quipu-jsonl (lossless), Mem0 / OpenMemory exports and Markdown, with deduplication, secret scanning and dry runs. `quipu import`, `quipu export`.
+- **Web UI.** Sign-in, memories (list, edit, version diff, restore), review queue, agents and grants, teams, audit log, import/export and provider settings, embedded in the binary.
+- **CLI.** `init` (interactive or fully non-interactive: admin password, model provider), `serve` (prints the Web UI and MCP addresses and next steps), `service install` (systemd user unit or launchd agent), `agent`, `doctor`, `healthcheck`, `version`.
+- **Deployment.** Release archives for Linux, macOS and Windows on amd64 and arm64 with `checksums.txt`, SBOMs and a keyless cosign signature; `install.sh` (`curl -fsSL https://quipumem.com/install.sh | sh`); a Dockerfile, Docker Compose file and reverse proxy examples (`docs/deploy.md`).
+
+[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/evilgaoshu/quipu/releases/tag/v0.1.0
