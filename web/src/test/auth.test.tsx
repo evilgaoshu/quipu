@@ -61,14 +61,11 @@ describe('login', () => {
 })
 
 describe('shell', () => {
-  it('shows coming-soon items as disabled, not links', async () => {
+  it('links every page, statistics included (no coming-soon group left)', async () => {
     renderApp('/memories')
     const nav = await screen.findByRole('navigation', { name: 'Main navigation' })
-    const soon = within(nav).getByText('Statistics').closest('[aria-disabled]')
-    expect(soon).toHaveAttribute('aria-disabled', 'true')
-    expect(within(nav).queryByRole('link', { name: /Statistics/ })).toBeNull()
-    // v0.2 pages are real links now.
-    for (const name of ['Injection log', 'Teams', 'Audit log', 'Import / export', 'Users']) {
+    expect(within(nav).queryByText('Coming soon')).toBeNull()
+    for (const name of ['Injection log', 'Statistics', 'Teams', 'Audit log', 'Import / export', 'Users']) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     }
     expect(within(nav).getByRole('link', { name: 'Memories' })).toHaveAttribute('aria-current', 'page')

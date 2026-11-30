@@ -221,3 +221,72 @@ test('v0.2 pages in Chinese', async ({ page }) => {
   await page.getByRole('link', { name: '团队' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '团队' })).toBeVisible()
 })
+
+test('v0.3 statistics, relations and injection details in mock mode', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text())
+  })
+  await login(page)
+
+  await page.getByRole('link', { name: 'Statistics' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Statistics' })).toBeVisible()
+  const overview = page.getByRole('region', { name: 'Memories', exact: true })
+  await expect(overview.getByRole('link', { name: 'List stale memories' })).toBeVisible()
+  await expect(page.getByText(/through MCP within 2 hours/)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Provider calls (whole instance)' })).toBeVisible()
+  // Crosshair tooltip from the keyboard.
+  await page.getByRole('img', { name: /Daily changes: line chart/ }).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.chart-tip').first()).toBeVisible()
+  await shot(page, '30-stats')
+  await page.getByRole('radio', { name: '7 days' }).check()
+  await expect(page).toHaveURL(/days=7/)
+
+  await overview.getByRole('link', { name: 'List stale memories' }).click()
+  await expect(page).toHaveURL(/\/memories\?stale=true/)
+  await expect(page.getByRole('link', { name: /release checklist/ })).toBeVisible()
+  await shot(page, '31-memories-stale')
+
+  // Relations on a superseded memory.
+  await page.getByLabel('Stale').selectOption('')
+  await page.getByLabel('Status').selectOption('all')
+  await page.getByRole('link', { name: /0\.0\.0\.0:8080/ }).click()
+  await expect(page.getByRole('region', { name: 'Relations' }).getByText('Replaced by')).toBeVisible()
+  await shot(page, '32-memory-relations')
+
+  // Injection log: dropped candidates, threshold, hits.
+  await page.getByRole('link', { name: 'Injection log' }).click()
+  await expect(page.getByText('Last extraction failed').first()).toBeVisible()
+  await page.getByRole('link', { name: /Session of claude-code@laptop/ }).click()
+  const log = page.getByRole('region', { name: 'Injections' })
+  await log.getByText('2 more candidates were left out by the token budget or the auto-inject limit.').click()
+  await expect(log.getByText('Did not fit the remaining token budget (1,240 tokens).')).toBeVisible()
+  await expect(log.getByText(/at least 0\.55 \(55%\)/).first()).toBeVisible()
+  await shot(page, '33-session-dropped')
+
+  // Review: proposed supersedes and the link-only option.
+  await page.getByRole('link', { name: /^Review/ }).click()
+  const card = page.getByRole('article').filter({ hasText: 'make web' })
+  await expect(card.getByText('Approving replaces:')).toBeVisible()
+  await shot(page, '34-review-relations')
+
+  expect(errors).toEqual([])
+})
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`statistics in Chinese, ${theme}`, async ({ page }) => {
+    await login(page)
+    await page.getByLabel('Theme').selectOption(theme)
+    await page.getByLabel('Language').selectOption('zh')
+    await page.getByRole('link', { name: '统计' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '统计' })).toBeVisible()
+    await expect(page.getByText(/通过 MCP 读取、修改或归档了它/)).toBeVisible()
+    await page.getByRole('img', { name: /每日变化/ }).hover({ position: { x: 300, y: 80 } })
+    await expect(page.locator('.chart-tip').first()).toBeVisible()
+    await shot(page, `35-stats-zh-${theme}`)
+    await page.getByRole('link', { name: /^审核/ }).click()
+    await expect(page.getByText('批准后将取代：')).toBeVisible()
+  })
+}

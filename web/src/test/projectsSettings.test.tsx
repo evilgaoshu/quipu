@@ -43,7 +43,7 @@ describe('projects', () => {
       extraction: 'off',
       agent_write_review: true,
       inject_trust: 'human',
-      // v0.3 fields the page does not edit yet are sent back unchanged.
+      // Decay fields untouched in this test are sent back unchanged.
       decay: 'flag',
       decay_days: 90,
     })

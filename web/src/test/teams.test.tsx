@@ -120,7 +120,8 @@ describe('teams', () => {
     expect(await within(projects).findByRole('link', { name: 'platform-handbook' })).toBeInTheDocument()
     await user.click(within(projects).getByRole('link', { name: 'New team project' }))
     const dialog = await screen.findByRole('dialog', { name: 'New project' })
-    expect(within(dialog).getByRole('radio', { name: /Team/ })).toBeChecked()
+    // The kind choice appears once the team list has loaded.
+    expect(await within(dialog).findByRole('radio', { name: /Team/ })).toBeChecked()
     await waitFor(() => expect(within(dialog).getByLabelText('Team')).toHaveValue(platform().id))
     await user.type(within(dialog).getByLabelText('Name'), 'runbooks')
     await user.click(within(dialog).getByRole('button', { name: 'Create' }))
