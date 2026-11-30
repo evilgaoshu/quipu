@@ -8,7 +8,7 @@ import { useToast } from '../components/Toast'
 import { Empty, ErrorState, PageHeader } from '../components/ui'
 import { useI18n } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { cleanScope } from '../lib/util'
+import { cleanScope, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 export function MemoryNewPage() {
@@ -54,7 +54,7 @@ export function MemoryNewPage() {
     )
   }
 
-  const error = touched ? validateDraft(t, draft) : undefined
+  const error = (touched ? validateDraft(t, draft) : undefined) ?? fieldError(t, create.error, 'content')
   function submit(e: FormEvent) {
     e.preventDefault()
     setTouched(true)
@@ -69,7 +69,7 @@ export function MemoryNewPage() {
       </PageHeader>
       <form className="card form-card" onSubmit={submit} noValidate>
         <MemoryFields draft={draft} onChange={setDraft} contentError={error} autoFocus disabled={Boolean(project.archived_at)} />
-        {create.isError ? <ErrorState error={create.error} /> : null}
+        {create.isError && !isFieldError(create.error, ['content']) ? <ErrorState error={create.error} /> : null}
         <div className="form-actions">
           <Link to="/memories" className="btn">
             {t('common.cancel')}

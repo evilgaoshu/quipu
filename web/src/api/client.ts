@@ -74,8 +74,8 @@ export type Query = Record<string, string | number | boolean | undefined | null>
 export interface RequestOptions {
   query?: Query
   body?: unknown
-  /** Multipart body (file uploads); sent instead of a JSON body. */
-  form?: FormData
+  /** A raw (non-JSON) body such as an uploaded file, with its Content-Type. */
+  raw?: { data: BodyInit; type: string }
   signal?: AbortSignal
   /** Do not trigger the global 401 handler (login, initial session probe). */
   skipAuthRedirect?: boolean
@@ -152,8 +152,9 @@ export async function requestRaw<T>(method: string, path: string, opts: RequestO
 async function send<T>(method: string, path: string, opts: RequestOptions): Promise<RawResponse<T>> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   const init: RequestInit = { method, headers, credentials: 'same-origin', signal: opts.signal ?? null }
-  if (opts.form !== undefined) {
-    init.body = opts.form // the browser sets the multipart boundary
+  if (opts.raw !== undefined) {
+    headers['Content-Type'] = opts.raw.type
+    init.body = opts.raw.data
   } else if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(opts.body)
@@ -237,4 +238,44 @@ export async function getAll<T>(path: string, params: Query = {}, maxPages = 20)
     cursor = page.next_cursor
   }
   return out
+}
+
+/** Filename from a Content-Disposition header (filename* or filename). */
+export function dispositionFilename(header: string | null): string | undefined {
+  if (!header) return undefined
+  const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(header)
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''))
+    } catch {
+      /* fall through */
+    }
+  }
+  const plain = /filename\s*=\s*("?)([^";]+)\1/i.exec(header)
+  return plain?.[2]?.trim() || undefined
+}
+
+/** GETs a file (export) as a Blob. Errors become ApiError like everywhere else. */
+export async function requestBlob(path: string, query?: Query): Promise<{ blob: Blob; filename: string }> {
+  let res: Response
+  try {
+    res = await fetch(new URL(buildURL(path, query), window.location.href).toString(), {
+      credentials: 'same-origin',
+      headers: { Accept: '*/*' },
+    })
+  } catch (e) {
+    throw new ApiError(0, 'network', e instanceof Error ? e.message : 'network error')
+  }
+  if (!res.ok) {
+    const body = await parseBody(res)
+    const code: ErrorCode = isErrorBody(body) ? body.error.code : statusCode(res.status)
+    const message = isErrorBody(body) ? body.error.message : res.statusText || `HTTP ${res.status}`
+    if (res.status === 401) {
+      setCsrfToken(null)
+      onUnauthenticated?.()
+    }
+    throw new ApiError(res.status, code, message, body)
+  }
+  const blob = await res.blob()
+  return { blob, filename: dispositionFilename(res.headers.get('Content-Disposition')) ?? 'quipu-export' }
 }

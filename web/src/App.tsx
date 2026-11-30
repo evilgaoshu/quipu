@@ -11,6 +11,10 @@ import { CurrentProjectProvider } from './lib/currentProject'
 import { ThemeProvider } from './lib/theme'
 import { AgentDetailPage } from './pages/AgentDetailPage'
 import { AgentsPage } from './pages/AgentsPage'
+import { AuditPage } from './pages/AuditPage'
+import { ImportExportPage } from './pages/ImportExportPage'
+import { InjectionsPage } from './pages/InjectionsPage'
+import { InvitePage } from './pages/InvitePage'
 import { ComingSoonPage, NotFoundPage } from './pages/MiscPages'
 import { LoginPage } from './pages/LoginPage'
 import { MemoriesPage } from './pages/MemoriesPage'
@@ -19,7 +23,11 @@ import { MemoryNewPage } from './pages/MemoryNewPage'
 import { ProjectDetailPage } from './pages/ProjectDetailPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { ReviewsPage } from './pages/ReviewsPage'
+import { SessionPage } from './pages/SessionPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { TeamDetailPage } from './pages/TeamDetailPage'
+import { TeamsPage } from './pages/TeamsPage'
+import { UsersPage } from './pages/UsersPage'
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -42,7 +50,7 @@ function AuthBridge() {
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       qc.setQueryData(qk.me, null)
-      if (location.pathname !== '/login') {
+      if (location.pathname !== '/login' && !location.pathname.startsWith('/invite/')) {
         const next = location.pathname + location.search
         navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true })
       }
@@ -76,6 +84,7 @@ export function AppRoutes() {
       <AuthBridge />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/invite/:code" element={<InvitePage />} />
         <Route
           element={
             <RequireAuth>
@@ -94,6 +103,13 @@ export function AppRoutes() {
           <Route path="agents/:id" element={<AgentDetailPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/:id" element={<ProjectDetailPage />} />
+          <Route path="injections" element={<InjectionsPage />} />
+          <Route path="injections/:id" element={<SessionPage />} />
+          <Route path="teams" element={<TeamsPage />} />
+          <Route path="teams/:id" element={<TeamDetailPage />} />
+          <Route path="users" element={<UsersPage />} />
+          <Route path="audit" element={<AuditPage />} />
+          <Route path="import-export" element={<ImportExportPage />} />
           <Route path="settings" element={<SettingsPage />} />
           {SOON.map((s) => (
             <Route key={s.slug} path={s.slug} element={<ComingSoonPage feature={s.key} />} />

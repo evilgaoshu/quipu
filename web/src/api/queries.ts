@@ -2,7 +2,7 @@
 // them; shared reads live here.
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { agents, auth, index, memories, projects, reviews, settings } from './endpoints'
+import { agents, auth, index, memories, projects, reviews, sessions, settings, teams, users } from './endpoints'
 import type { MemoryFilters, ReviewStatus } from './types'
 
 export const qk = {
@@ -13,17 +13,28 @@ export const qk = {
   bindings: (id: string) => ['project', id, 'bindings'] as const,
   memoriesAll: ['memories'] as const,
   memories: (projectId: string, f: MemoryFilters) => ['memories', projectId, f] as const,
-  search: (projectId: string, q: string, kind?: string) => ['search', projectId, q, kind ?? ''] as const,
+  search: (projectId: string, q: string, f: MemoryFilters) => ['search', projectId, q, f] as const,
   memory: (id: string) => ['memory', id] as const,
   versions: (id: string) => ['memory', id, 'versions'] as const,
   reviewsAll: ['reviews'] as const,
-  reviews: (status: ReviewStatus, projectId?: string) => ['reviews', status, projectId ?? ''] as const,
+  reviews: (status: ReviewStatus | 'all', projectId?: string) => ['reviews', status, projectId ?? ''] as const,
   agents: ['agents'] as const,
   agent: (id: string) => ['agent', id] as const,
   keys: (id: string) => ['agent', id, 'keys'] as const,
   grants: (id: string) => ['agent', id, 'grants'] as const,
   providers: ['providers'] as const,
   indexStatus: ['index', 'status'] as const,
+  reviewCount: ['reviews', 'count'] as const,
+  teamsAll: ['teams'] as const,
+  teams: (all: boolean) => ['teams', all ? 'all' : 'mine'] as const,
+  team: (id: string) => ['team', id] as const,
+  members: (id: string) => ['team', id, 'members'] as const,
+  invites: (id: string) => ['team', id, 'invites'] as const,
+  users: ['users'] as const,
+  sessionsAll: ['sessions'] as const,
+  sessions: (agentId: string) => ['sessions', agentId] as const,
+  session: (id: string) => ['session', id] as const,
+  audit: (f: Record<string, string>) => ['audit', f] as const,
 }
 
 export function useMe() {
@@ -59,7 +70,7 @@ export function useVersions(id: string) {
   return useQuery({ queryKey: qk.versions(id), queryFn: () => memories.versions(id) })
 }
 
-export function useReviews(status: ReviewStatus, projectId?: string) {
+export function useReviews(status: ReviewStatus | 'all', projectId?: string) {
   return useInfiniteQuery({
     queryKey: qk.reviews(status, projectId),
     initialPageParam: undefined as string | undefined,
@@ -69,16 +80,35 @@ export function useReviews(status: ReviewStatus, projectId?: string) {
   })
 }
 
-export function usePendingReviewCount() {
-  return useQuery({
-    queryKey: [...qk.reviewsAll, 'count'],
-    queryFn: async () => {
-      const page = await reviews.list({ status: 'pending', limit: 100 })
-      return { count: page.items.length, more: Boolean(page.next_cursor) }
-    },
-    staleTime: 30_000,
-    refetchInterval: 60_000,
+/** Pending reviews the caller can decide (nav badge): GET /v1/reviews/count. */
+export function useReviewCount() {
+  return useQuery({ queryKey: qk.reviewCount, queryFn: () => reviews.count(), staleTime: 30_000, refetchInterval: 60_000 })
+}
+
+export function useTeams(all = false) {
+  return useQuery({ queryKey: qk.teams(all), queryFn: () => teams.list(all), staleTime: 30_000 })
+}
+
+export function useTeam(id: string) {
+  return useQuery({ queryKey: qk.team(id), queryFn: () => teams.get(id) })
+}
+
+/** Admins: every user; others: themselves and their team mates. */
+export function useUsers(enabled = true) {
+  return useQuery({ queryKey: qk.users, queryFn: () => users.list(), staleTime: 30_000, enabled })
+}
+
+export function useSessions(agentId: string) {
+  return useInfiniteQuery({
+    queryKey: qk.sessions(agentId),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => sessions.list({ ...(agentId ? { agent_id: agentId } : {}), limit: 50, ...(pageParam ? { cursor: pageParam } : {}) }),
+    getNextPageParam: (last) => last.next_cursor || undefined,
   })
+}
+
+export function useSession(id: string) {
+  return useQuery({ queryKey: qk.session(id), queryFn: () => sessions.get(id) })
 }
 
 export function useProviders() {

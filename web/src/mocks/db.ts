@@ -5,6 +5,13 @@
 import type {
   Agent,
   APIKey,
+  AuditEntry,
+  ExtractionRun,
+  Injection,
+  SessionView,
+  Team,
+  TeamInvite,
+  TeamMember,
   Binding,
   Grant,
   IndexStatus,
@@ -45,7 +52,25 @@ export interface MockDB {
   grants: Record<string, Grant[]>
   providers: ProviderSettings
   index: IndexStatus
+  /** Every account; `user` is the one signed in. */
+  users: User[]
+  passwords: Record<string, string>
+  teams: MockTeam[]
+  members: TeamMember[]
+  /** Mock keeps the plaintext code to resolve previews (the server stores a hash). */
+  invites: (TeamInvite & { code: string })[]
+  sessions: MockSession[]
+  injections: Injection[]
+  runs: ExtractionRun[]
+  audit: AuditEntry[]
 }
+
+/** Team without the caller-dependent fields (role, member_count, can_manage). */
+export type MockTeam = Omit<Team, 'role' | 'member_count' | 'can_manage'>
+export type MockSession = Omit<SessionView, 'agent_name' | 'injections'>
+
+/** A valid invitation code in the seed data (for the invite page in mock mode). */
+export const DEMO_INVITE = 'qi_demo-invite-code'
 
 const ALL = ['read', 'inject', 'write', 'update', 'delete'] as const
 
@@ -186,6 +211,15 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
       llm: { provider: 'openai', base_url: 'https://gateway.example.com/v1', model: 'gemini-4-hydrogen', max_tokens: 4096, api_key_set: true, source: 'database' },
       embedding: { provider: 'gemini', base_url: 'https://gateway.example.com', model: 'gemini-embedding-2', dim: 768, api_key_set: true, source: 'config' },
     },
+    users: [],
+    passwords: {},
+    teams: [],
+    members: [],
+    invites: [],
+    sessions: [],
+    injections: [],
+    runs: [],
+    audit: [],
     index: {
       provider: 'gemini', model: 'gemini-embedding-2', dim: 768, total: 0, indexed: 0, pending: 0, failed: 0, rebuilding: false,
       serving: 'gemini/gemini-embedding-2@768',
@@ -308,11 +342,186 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     }),
   )
 
+  seedV02(db, { userId, p0, p1, agents: [a0, a1, a2] })
+
   refreshIndex(db)
   db.index.indexed = Math.max(0, db.index.total - 2)
   db.index.pending = 1
   db.index.failed = 1
   return db
+}
+
+/** Users, teams, invitations, sessions, injection log, extraction runs and audit entries. */
+function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agents: string[] }): void {
+  const { userId, p0, agents } = ids
+  const [a0, a1, a2] = agents as [string, string, string]
+  db.users.push(db.user)
+  db.passwords[userId] = db.password
+  const mkUser = (username: string, display_name: string, extra: Partial<User> = {}): User => {
+    const u: User = {
+      id: nextId(db), username, display_name, email: `${username}@example.com`, is_admin: false, has_password: true,
+      created_at: isoAgo(db, 60 * 24 * 25), updated_at: isoAgo(db, 60 * 24 * 5), ...extra,
+    }
+    db.users.push(u)
+    db.passwords[u.id] = 'password123'
+    return u
+  }
+  const alice = mkUser('alice', 'Alice Chen')
+  const bob = mkUser('bob', 'Bob Li')
+  mkUser('carol', 'Carol', { disabled_at: isoAgo(db, 60 * 24 * 2), has_password: false })
+
+  const team = (name: string, description: string, ago: number): MockTeam => {
+    const t: MockTeam = { id: nextId(db), name, description, created_at: isoAgo(db, ago), updated_at: isoAgo(db, ago) }
+    db.teams.push(t)
+    return t
+  }
+  const platform = team('platform', 'Backend platform team', 60 * 24 * 14)
+  const guild = team('design-guild', 'UI and docs', 60 * 24 * 9)
+  const member = (t: MockTeam, u: User, role: TeamMember['role'], ago: number) =>
+    db.members.push({ team_id: t.id, user_id: u.id, username: u.username, display_name: u.display_name, role, created_at: isoAgo(db, ago), updated_at: isoAgo(db, ago) })
+  member(platform, db.user, 'owner', 60 * 24 * 14)
+  member(platform, alice, 'admin', 60 * 24 * 12)
+  member(platform, bob, 'member', 60 * 24 * 6)
+  member(guild, alice, 'owner', 60 * 24 * 9)
+
+  db.invites.push(
+    {
+      id: nextId(db), team_id: platform.id, prefix: 'qi_demo', code: DEMO_INVITE, role: 'member', note: 'for dana',
+      created_by: userId, created_at: isoAgo(db, 60 * 3), expires_at: new Date(db.now + 6 * 864e5).toISOString(), state: 'pending',
+    },
+    {
+      id: nextId(db), team_id: platform.id, prefix: 'qi_8bx2', code: 'qi_8bx2-used', role: 'member', created_by: userId,
+      created_at: isoAgo(db, 60 * 24 * 7), expires_at: isoAgo(db, -60 * 24), accepted_by: bob.id, accepted_at: isoAgo(db, 60 * 24 * 6), state: 'accepted',
+    },
+    {
+      id: nextId(db), team_id: platform.id, prefix: 'qi_k3m9', code: 'qi_k3m9-revoked', role: 'admin', created_by: userId,
+      created_at: isoAgo(db, 60 * 24 * 5), expires_at: isoAgo(db, -60 * 24 * 2), revoked_at: isoAgo(db, 60 * 24 * 4), state: 'revoked',
+    },
+  )
+
+  // A team project with a memory promoted from the personal "quipu" project.
+  const handbook: ProjectWithPerms = {
+    id: nextId(db), kind: 'team', team_id: platform.id, name: 'platform-handbook', description: 'Conventions shared by the platform team',
+    perms: ['read', 'inject', 'write', 'update', 'delete'], can_manage: true, created_at: isoAgo(db, 60 * 24 * 13), updated_at: isoAgo(db, 60 * 24),
+  }
+  db.projects.push(handbook)
+  db.settings[handbook.id] = { ...defaultSettings(), extraction: 'review', agent_write_review: true, inject_trust: 'human' }
+  db.bindings[handbook.id] = []
+  const src = db.memories[3]!
+  const copy: Memory = {
+    ...src, id: nextId(db), project_id: handbook.id, trust: 'human', version: 1, use_count: 2, created_by: { type: 'user', id: userId },
+    created_at: isoAgo(db, 60 * 24), updated_at: isoAgo(db, 60 * 24),
+    promoted_from: { memory_id: src.id, project_id: src.project_id, at: isoAgo(db, 60 * 24), actor: { type: 'user', id: userId } },
+  }
+  src.promoted_to = [{ memory_id: copy.id, project_id: handbook.id, at: isoAgo(db, 60 * 24), actor: { type: 'user', id: userId } }]
+  db.memories.push(copy)
+  db.versions.push({ id: nextId(db), memory_id: copy.id, version: 1, op: 'create', snapshot: { ...copy }, actor: { type: 'user', id: userId }, reason: `promoted from m:${src.id}`, created_at: copy.created_at })
+  const teamMem: Memory = {
+    id: nextId(db), project_id: handbook.id, content: 'Every public endpoint needs an entry in docs/api.md before it is merged.', content_hash: hash('x'),
+    kind: 'decision', mode: 'pinned', status: 'active', trust: 'human', scope: {}, source: {}, created_by: { type: 'user', id: alice.id },
+    version: 1, use_count: 5, created_at: isoAgo(db, 60 * 24 * 10), updated_at: isoAgo(db, 60 * 24 * 10),
+  }
+  db.memories.push(teamMem)
+  db.versions.push({ id: nextId(db), memory_id: teamMem.id, version: 1, op: 'create', snapshot: { ...teamMem }, actor: { type: 'user', id: alice.id }, reason: '', created_at: teamMem.created_at })
+
+  // ---- harness sessions & injection log -------------------------------------
+  const m = (i: number) => db.memories[i]!
+  const REPO = 'github.com/evilgaoshu/quipu'
+  const session = (agent_id: string, harness: string, s: Partial<MockSession> & { started: number; seen: number }): MockSession => {
+    const { started, seen, ...rest } = s
+    const v: MockSession = {
+      id: nextId(db), agent_id, harness, external_id: `5f0c${nextId(db).slice(-12).toLowerCase()}`, repo: REPO, branch: 'main', cwd: '/home/dev/src/quipu',
+      project_id: p0, personal_project_id: p0, meta: { model: 'claude-opus' }, started_at: isoAgo(db, started), last_seen_at: isoAgo(db, seen),
+      last_event_offset: 0, extracted_seq: 0,
+      events: { count: 0, max_seq: 0, tokens: 0, unextracted_count: 0, unextracted_tokens: 0, unextracted_user_messages: 0 }, ...rest,
+    }
+    db.sessions.push(v)
+    return v
+  }
+  const s1 = session(a0, 'claude-code', {
+    branch: 'feat/web-ui', started: 180, seen: 20, extracted_seq: 36, last_extracted_at: isoAgo(db, 70), last_event_offset: 48211,
+    events: { count: 42, max_seq: 42, tokens: 18240, unextracted_count: 6, unextracted_tokens: 2310, unextracted_user_messages: 2 },
+  })
+  const s2 = session(a1, 'codex', {
+    started: 60 * 26, seen: 60 * 24, ended_at: isoAgo(db, 60 * 24), extracted_seq: 18, last_extracted_at: isoAgo(db, 60 * 24 - 5), cwd: '/root/work/quipu',
+    events: { count: 18, max_seq: 18, tokens: 9120, unextracted_count: 0, unextracted_tokens: 0, unextracted_user_messages: 0 },
+  })
+  session(a2, 'gemini-cli', { repo: '', branch: '', cwd: '/home/dev', project_id: ids.p1, personal_project_id: ids.p1, started: 60 * 50, seen: 60 * 49, ended_at: isoAgo(db, 60 * 49) })
+
+  const item = (mi: number, tokens: number, score: number, reason: string, signals: Record<string, unknown>) => ({
+    id: m(mi).id, project_id: m(mi).project_id, mode: m(mi).mode, tokens, score, reason, signals,
+  })
+  db.injections.push(
+    {
+      id: nextId(db), session_id: s1.id, agent_id: a0, event: 'session-start', memory_ids: [m(0).id, m(6).id, m(1).id, m(11).id], tokens: 214, created_at: isoAgo(db, 180),
+      details: {
+        budget: 1500, tokens: 214, chars: 812, skipped: 2,
+        items: [
+          item(0, 34, 0, 'pinned', { bound_project: true }),
+          item(6, 41, 0, 'pinned', { bound_project: true }),
+          item(1, 42, 2.31, 'project bound to this repository, learned in this repository, matches session context', { bound_project: true, source_repo: true, context_rank: 1, human: true, use_count: 17, score: 2.31 }),
+          item(11, 31, 1.27, 'project bound to this repository, learned in this repository', { bound_project: true, source_repo: true, use_count: 7, score: 1.27 }),
+        ],
+      },
+    },
+    {
+      id: nextId(db), session_id: s1.id, agent_id: a0, event: 'prompt', query: 'how do I add a new REST endpoint for teams?', memory_ids: [m(3).id, m(5).id], tokens: 118,
+      created_at: isoAgo(db, 150),
+      details: {
+        budget: 800, tokens: 118, chars: 402, mode: 'hybrid',
+        items: [
+          item(3, 48, 0.0325, 'semantically similar to the prompt and matches its keywords', { rank: 1, vector_score: 0.83, fts_rank: 1 }),
+          item(5, 29, 0.0161, 'semantically similar to the prompt', { rank: 3, vector_score: 0.71 }),
+        ],
+      },
+    },
+    {
+      id: nextId(db), session_id: s1.id, agent_id: a0, event: 'prompt', query: 'which commit messages format do we use', memory_ids: [m(2).id], tokens: 62, created_at: isoAgo(db, 40),
+      details: { budget: 800, tokens: 62, chars: 230, mode: 'keyword', items: [item(2, 30, 0.0164, 'matches all prompt keywords', { rank: 1, fts_rank: 1 })] },
+    },
+    {
+      id: nextId(db), session_id: s2.id, agent_id: a1, event: 'session-start', memory_ids: [m(0).id], tokens: 1480, created_at: isoAgo(db, 60 * 26),
+      details: { budget: 1500, tokens: 1480, chars: 5900, pinned_over_budget: 1, items: [item(0, 34, 0, 'pinned', { bound_project: false })] },
+    },
+  )
+  db.runs.push(
+    {
+      id: nextId(db), session_id: s1.id, agent_id: a0, status: 'ok', from_seq: 1, to_seq: 36, chunks: 2, llm_calls: 2, model: 'gemini-4-hydrogen',
+      input_tokens: 15820, output_tokens: 2210, duration_ms: 8420, proposed: 4, created_at: isoAgo(db, 70),
+      results: [
+        { op: 'add', action: 'pending_review', memory_id: m(8).id, review_id: db.reviews[1]?.id, project_id: p0, kind: 'procedure', mode: 'auto', content: m(8).content, reason: 'The user explained how the UI is embedded', note: 'project reviews extracted memories' },
+        { op: 'update', action: 'update_proposed', memory_id: m(0).id, review_id: db.reviews[0]?.id, project_id: p0, kind: 'fact', content: 'Heavy work (builds, tests, benchmarks, npm install, docker build) runs on the remote build machine over SSH.', reason: 'The user said benchmarks also go to the remote machine.' },
+        { op: 'add', action: 'duplicate', memory_id: m(2).id, project_id: p0, kind: 'preference', content: 'Use Conventional Commits.', reason: 'Commit style', note: `possible duplicate of m:${m(2).id} (similarity 0.91)` },
+        { op: 'add', action: 'skipped', kind: 'note', content: 'The test gateway key is [REDACTED:openai_key].', reason: 'credentials', note: 'contains a secret', redactions: ['openai_key'] },
+      ],
+    },
+    {
+      id: nextId(db), session_id: s2.id, agent_id: a1, status: 'failed', from_seq: 1, to_seq: 18, chunks: 1, llm_calls: 1, model: 'gemini-4-hydrogen',
+      input_tokens: 9120, output_tokens: 0, duration_ms: 30010, proposed: 0, results: [], error: 'llm: context deadline exceeded (retrying)', created_at: isoAgo(db, 60 * 24 - 5),
+    },
+  )
+
+  // ---- audit log --------------------------------------------------------------
+  const entry = (ago: number, actor: AuditEntry['actor'], action: string, target_type: string, target_id: string, project_id: string | undefined, meta: Record<string, unknown>) => {
+    const name = actor.type === 'user' ? db.users.find((u) => u.id === actor.id)?.username : db.agents.find((a) => a.id === actor.id)?.name
+    db.audit.push({ id: db.audit.length + 1, actor, ...(name ? { actor_name: name } : {}), action, target_type, target_id, ...(project_id ? { project_id } : {}), meta, created_at: isoAgo(db, ago) })
+  }
+  const req = { ip: '127.0.0.1', user_agent: 'Mozilla/5.0', request_id: 'req-7f3a' }
+  const me: AuditEntry['actor'] = { type: 'user', id: userId }
+  entry(60 * 24 * 14, me, 'team.create', 'team', platform.id, undefined, { name: platform.name, ...req })
+  entry(60 * 24 * 12, me, 'team.member.add', 'team', platform.id, undefined, { user: 'alice', role: 'admin', ...req })
+  entry(60 * 24 * 6, { type: 'user', id: bob.id }, 'team.invite.accept', 'team', platform.id, undefined, { role: 'member', prefix: 'qi_8bx2' })
+  entry(60 * 24 * 4, me, 'memory.update', 'memory', m(0).id, p0, { content_hash: ['3f2a…', '9c1d…'], content_len: [96, 118], reason: 'Be explicit about which tasks', ...req })
+  entry(60 * 24 * 2, { type: 'agent', id: a1 }, 'memory.update', 'memory', m(2).id, p0, { content_len: [44, 81], reason: 'User corrected the trailer rule' })
+  entry(60 * 24, me, 'memory.archive', 'memory', m(9).id, p0, { status: ['active', 'archived'], reason: 'Outdated: now loopback only', ...req })
+  entry(60 * 24, me, 'memory.promote', 'memory', copy.id, handbook.id, { source: src.id, source_project: src.project_id, archive_source: false, ...req })
+  entry(60 * 20, me, 'project.settings', 'project', p0, p0, { settings: { extraction: ['on', 'review'] }, ...req })
+  entry(60 * 8, { type: 'agent', id: a1 }, 'review.create', 'memory', m(0).id, p0, { op: 'update' })
+  entry(60 * 5, me, 'settings.provider.update', 'settings', 'embedding', undefined, { provider: ['openai', 'gemini'], model: ['text-embedding-3-small', 'gemini-embedding-2'], api_key_changed: true, ...req })
+  entry(60 * 3, me, 'auth.login', 'user', userId, undefined, req)
+  entry(60 * 2, { type: 'system', id: '' }, 'memory.create', 'memory', m(8).id, p0, { kind: 'procedure', mode: 'auto', trust: 'agent', content_len: 87, status: 'pending' })
+  entry(30, me, 'export', 'project', p0, p0, { format: 'quipu-jsonl', memories: 12, ...req })
+  db.audit.reverse()
 }
 
 export function defaultSettings(): ProjectSettings {

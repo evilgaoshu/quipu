@@ -17,7 +17,7 @@ import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, ErrorState, Field, Loading, PageHeader, Section } from '../components/ui'
 import { useI18n } from '../i18n'
-import { errorMessage } from '../lib/util'
+import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 interface ProviderForm {
@@ -49,6 +49,27 @@ function toUpdate(kind: ProviderKind, f: ProviderForm): ProviderUpdate {
   return u
 }
 
+const FIELD_NAMES = ['base_url', 'model', 'dim', 'max_tokens', 'api_key', 'provider'].flatMap((f) => [f, `llm.${f}`, `embedding.${f}`])
+
+/** Progress of the background rebuild queued by an embedding change. */
+function ReindexProgress({ job }: { job: number }) {
+  const { t, formatNumber } = useI18n()
+  const status = useIndexStatus()
+  const s = status.data
+  if (!s) return null
+  const done = !s.rebuilding && s.pending === 0
+  const pct = s.total ? Math.round((s.indexed / s.total) * 100) : 100
+  return (
+    <div className={`alert ${done ? 'alert-info' : 'alert-warn'} small`} role="status" aria-live="polite">
+      <p className="alert-title">{done ? t('provider.reindexDone', { job }) : t('provider.reindexRunning', { job })}</p>
+      <div className="meter" aria-hidden="true">
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <p>{t('index.progress', { indexed: formatNumber(s.indexed), total: formatNumber(s.total) })}</p>
+    </div>
+  )
+}
+
 function ProviderCard({ kind, current }: { kind: ProviderKind; current: ProviderSettings }) {
   const { t } = useI18n()
   const qc = useQueryClient()
@@ -58,6 +79,7 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
   useEffect(() => setForm(formFrom(kind, section)), [kind, section])
   const [test, setTest] = useState<ProviderTestResult | { error: string } | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [reindexJob, setReindexJob] = useState<number | null>(null)
   const providerId = useId()
   const label = kind === 'llm' ? t('providers.llm') : t('providers.embedding')
 
@@ -71,9 +93,12 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
   const reindex = kind === 'embedding' && (form.provider !== saved.provider || form.model !== saved.model || !sameNum(form.num, saved.num))
 
   const onSaved = (s: ProviderSettings, msg: string) => {
-    qc.setQueryData(qk.providers, s)
+    // reindex_job_id is only part of the PUT response; keep the cache shape of GET.
+    const { reindex_job_id, ...view } = s
+    qc.setQueryData(qk.providers, view)
     void qc.invalidateQueries({ queryKey: qk.indexStatus })
     setTest(null)
+    setReindexJob(kind === 'embedding' && reindex_job_id ? reindex_job_id : null)
     toast(msg)
   }
   const save = useMutation({
@@ -121,10 +146,12 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
           <p className="muted small">{t('provider.disabled')}</p>
         ) : (
           <>
-            <Field label={t('provider.baseUrl')} optional>
-              {({ id }) => (
+            <Field label={t('provider.baseUrl')} optional error={fieldError(t, save.error, [`${kind}.base_url`, 'base_url'])}>
+              {({ id, describedBy, invalid }) => (
                 <input
                   id={id}
+                  aria-describedby={describedBy}
+                  aria-invalid={invalid || undefined}
                   type="url"
                   className="mono"
                   value={form.base_url}
@@ -135,12 +162,15 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
               )}
             </Field>
             <div className="row-2">
-              <Field label={t('provider.model')}>
-                {({ id }) => <input id={id} className="mono" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} spellCheck={false} />}
+              <Field label={t('provider.model')} error={fieldError(t, save.error, [`${kind}.model`, 'model'])}>
+                {({ id, describedBy, invalid }) => (
+                  <input id={id} className="mono" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} spellCheck={false} aria-describedby={describedBy} aria-invalid={invalid || undefined} />
+                )}
               </Field>
-              <Field label={numLabel} help={numHelp} optional>
-                {({ id, describedBy }) => (
+              <Field label={numLabel} help={numHelp} optional error={fieldError(t, save.error, kind === 'embedding' ? ['embedding.dim', 'dim'] : ['llm.max_tokens', 'max_tokens'])}>
+                {({ id, describedBy, invalid }) => (
                   <input
+                    aria-invalid={invalid || undefined}
                     id={id}
                     type="number"
                     min={1}
@@ -188,7 +218,8 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
             {t('provider.reindexWarning')}
           </p>
         ) : null}
-        {save.isError ? <ErrorState error={save.error} /> : null}
+        {reindexJob !== null && !reindex ? <ReindexProgress job={reindexJob} /> : null}
+        {save.isError && !isFieldError(save.error, FIELD_NAMES) ? <ErrorState error={save.error} /> : null}
         <div className="form-actions">
           <div className="test-result" role="status" aria-live="polite">
             {runTest.isPending ? <span className="muted">{t('provider.testing')}</span> : null}
@@ -253,12 +284,18 @@ function IndexCard() {
             setForce(false)
             setConfirm(true)
           }}
-          disabled={!status.data || status.data.rebuilding || !configured}
+          disabled={!status.data || status.data.rebuilding || !configured || status.data.can_rebuild === false}
+          aria-describedby={status.data?.can_rebuild === false ? 'rebuild-admin-only' : undefined}
         >
           {t('index.rebuild')}
         </button>
       }
     >
+      {status.data?.can_rebuild === false ? (
+        <p className="muted small" id="rebuild-admin-only">
+          {t('index.rebuildAdminOnly')}
+        </p>
+      ) : null}
       {status.isPending ? (
         <Loading />
       ) : status.isError ? (

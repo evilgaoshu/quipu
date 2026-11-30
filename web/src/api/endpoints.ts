@@ -1,7 +1,7 @@
 // One function per REST endpoint in docs/api.md. Components never call fetch
 // directly; they use these (usually through the hooks in queries.ts).
 
-import { buildURL, getPage, request, requestRaw, setCsrfToken, toPage } from './client'
+import { buildURL, getPage, request, requestBlob, requestRaw, setCsrfToken, toPage } from './client'
 import type {
   Agent,
   APIKey,
@@ -20,6 +20,9 @@ import type {
   PromoteResult,
   ReviewCount,
   Role,
+  Injection,
+  SessionDetail,
+  SessionView,
   SignupRequest,
   SignupResponse,
   Team,
@@ -360,21 +363,63 @@ export const audit = {
 // ---- import / export (v0.2) -------------------------------------------------
 
 export const importExport = {
-  /** Uploads a file (multipart) and returns the report; dry_run previews. */
-  importFile(file: Blob, opts: ImportOptions = {}, fileName?: string): Promise<ImportReport> {
-    const form = new FormData()
-    form.append('file', file, fileName ?? (file instanceof File ? file.name : 'import'))
-    for (const [k, v] of Object.entries(opts)) {
-      if (v !== undefined && v !== '') form.append(k, String(v))
-    }
-    return request('POST', '/v1/import', { form })
+  /**
+   * Uploads a file and returns the report; dry_run previews. The file is the
+   * request body and the options are query parameters (docs/api.md); filename
+   * helps format detection and names Markdown projects.
+   */
+  async importFile(file: Blob, opts: ImportOptions = {}, fileName?: string): Promise<ImportReport> {
+    const filename = fileName ?? (file instanceof File ? file.name : undefined)
+    const data = await readBlob(file)
+    return request('POST', '/v1/import', {
+      query: { ...opts, ...(filename ? { filename } : {}) },
+      raw: { data, type: file.type || 'application/octet-stream' },
+    })
   },
   /** URL for a download link or window.location (cookie auth, GET). */
   exportURL(params: ExportParams = {}): string {
-    return buildURL('/v1/export', {
-      format: params.format,
-      project_id: params.project_ids?.length ? params.project_ids.join(',') : undefined,
-      status: params.status?.length ? params.status.join(',') : undefined,
-    })
+    return buildURL('/v1/export', exportQuery(params))
+  },
+  /** Fetches an export as a file (so errors can be shown instead of a broken download). */
+  download(params: ExportParams = {}): Promise<{ blob: Blob; filename: string }> {
+    return requestBlob('/v1/export', exportQuery(params))
+  },
+}
+
+/** Blob bytes (FileReader fallback for environments without Blob.arrayBuffer). */
+function readBlob(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer()
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(r.result as ArrayBuffer)
+    r.onerror = () => reject(r.error ?? new Error('cannot read file'))
+    r.readAsArrayBuffer(blob)
+  })
+}
+
+function exportQuery(params: ExportParams) {
+  return {
+    format: params.format,
+    project_id: params.project_ids?.length ? params.project_ids.join(',') : undefined,
+    status: params.status?.length ? params.status.join(',') : undefined,
+  }
+}
+
+// ---- harness sessions & injection log -------------------------------------
+
+export const sessions = {
+  /** Sessions of the caller's agents, most recently active first. */
+  list(params: { agent_id?: string } & PageParams = {}): Promise<Page<SessionView>> {
+    return getPage<SessionView>('/v1/sessions', { ...params })
+  },
+  get(id: string, events = false): Promise<SessionDetail> {
+    return request('GET', `/v1/sessions/${enc(id)}`, events ? { query: { events: true } } : {})
+  },
+}
+
+export const injections = {
+  /** Newest first; without session_id: every visible agent's injections (limit ≤ 500). */
+  list(params: { session_id?: string; limit?: number } = {}): Promise<Injection[]> {
+    return getPage<Injection>('/v1/injections', { ...params }).then((p) => p.items)
   },
 }

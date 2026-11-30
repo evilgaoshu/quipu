@@ -3,13 +3,13 @@ import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { reviews } from '../api/endpoints'
 import { qk, useAgents, useMe, useReviews } from '../api/queries'
-import type { Review } from '../api/types'
+import type { Review, ReviewStatus } from '../api/types'
 import { DiffView } from '../components/DiffView'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Time } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { actorLabel, errorMessage } from '../lib/util'
+import { actorDisplay, actorLabel, errorMessage } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', delete: 'red', restore: 'ochre' }
@@ -55,6 +55,8 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   const headingId = useId()
   const p = review.proposed ?? {}
   const showsContent = review.action === 'add' || review.action === 'update' || review.action === 'restore'
+  const decided = review.status !== 'pending'
+  const meId = me.data?.principal.user_id
 
   return (
     <article className="card review" aria-labelledby={headingId}>
@@ -66,7 +68,7 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
           <span>{projectName}</span>
         </h2>
         <div className="muted small review-meta">
-          <span>{t('review.proposedBy', { actor: review.proposer_name || actorLabel(t, review.proposed_by, agents.data, me.data?.principal.user_id) })}</span>
+          <span>{t('review.proposedBy', { actor: review.proposer_name || actorLabel(t, review.proposed_by, agents.data, meId) })}</span>
           <span aria-hidden="true">·</span>
           <Time iso={review.created_at} />
           {review.memory_id ? (
@@ -129,7 +131,22 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
         </div>
       ) : null}
 
-      {showsContent ? (
+      {decided ? (
+        <div className={`decision decision-${review.status}`}>
+          <Badge tone={review.status === 'approved' ? 'green' : review.status === 'rejected' ? 'red' : 'muted'} solid>
+            {t(`review.status.${review.status}`)}
+          </Badge>{' '}
+          <span className="small">
+            {review.decided_by
+              ? t('review.decidedBy', { name: actorDisplay(t, { type: 'user', id: review.decided_by }, review.decided_by_name, agents.data, meId) })
+              : null}{' '}
+            {review.decided_at ? <Time iso={review.decided_at} /> : null}
+          </span>
+          {review.decision_note ? <p className="review-reason small">“{review.decision_note}”</p> : null}
+        </div>
+      ) : null}
+
+      {showsContent && !decided ? (
         <label className="check">
           <input
             type="checkbox"
@@ -149,21 +166,25 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
         </div>
       ) : null}
 
-      <div className="field">
-        <label htmlFor={noteId}>
-          {t('review.note')} <span className="muted small">({t('common.optional')})</span>
-        </label>
-        <input id={noteId} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('review.notePlaceholder')} />
-      </div>
+      {decided ? null : (
+        <>
+          <div className="field">
+            <label htmlFor={noteId}>
+              {t('review.note')} <span className="muted small">({t('common.optional')})</span>
+            </label>
+            <input id={noteId} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('review.notePlaceholder')} />
+          </div>
 
-      <div className="btn-row">
-        <button type="button" className="btn btn-primary" onClick={() => approve.mutate()} disabled={busy || (editing && !edited.trim())}>
-          {editing && edited.trim() !== proposedContent ? t('review.approveEdited') : t('review.approve')}
-        </button>
-        <button type="button" className="btn btn-danger-outline" onClick={() => reject.mutate()} disabled={busy}>
-          {t('review.reject')}
-        </button>
-      </div>
+          <div className="btn-row">
+            <button type="button" className="btn btn-primary" onClick={() => approve.mutate()} disabled={busy || (editing && !edited.trim())}>
+              {editing && edited.trim() !== proposedContent ? t('review.approveEdited') : t('review.approve')}
+            </button>
+            <button type="button" className="btn btn-danger-outline" onClick={() => reject.mutate()} disabled={busy}>
+              {t('review.reject')}
+            </button>
+          </div>
+        </>
+      )}
     </article>
   )
 }
@@ -173,15 +194,17 @@ export function ReviewsPage() {
   useTitle(t('reviews.title'))
   const { projects } = useCurrentProject()
   const [projectId, setProjectId] = useState('')
-  const list = useReviews('pending', projectId || undefined)
+  const [status, setStatus] = useState<ReviewStatus | 'all'>('pending')
+  const list = useReviews(status, projectId || undefined)
   const filterId = useId()
+  const statusId = useId()
   const names = new Map(projects.map((p) => [p.id, p.name]))
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
 
   return (
     <>
       <PageHeader title={t('reviews.title')}>
-        {items.length ? <p className="muted">{t('reviews.count', { n: items.length + (list.hasNextPage ? '+' : '') })}</p> : null}
+        {items.length && status === 'pending' ? <p className="muted">{t('reviews.count', { n: items.length + (list.hasNextPage ? '+' : '') })}</p> : null}
       </PageHeader>
       <div className="toolbar">
         <div className="filter">
@@ -195,13 +218,23 @@ export function ReviewsPage() {
             ))}
           </select>
         </div>
+        <div className="filter">
+          <label htmlFor={statusId}>{t('filter.status')}</label>
+          <select id={statusId} value={status} onChange={(e) => setStatus(e.target.value as ReviewStatus | 'all')}>
+            {(['pending', 'approved', 'rejected', 'superseded', 'all'] as const).map((s) => (
+              <option key={s} value={s}>
+                {t(`review.status.${s}`)}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       {list.isPending ? (
         <Loading />
       ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : items.length === 0 ? (
-        <Empty title={t('reviews.empty.title')}>{t('reviews.empty.body')}</Empty>
+        status === 'pending' ? <Empty title={t('reviews.empty.title')}>{t('reviews.empty.body')}</Empty> : <Empty title={t('reviews.emptyDecided')} />
       ) : (
         <div className="review-list">
           {items.map((r) => (

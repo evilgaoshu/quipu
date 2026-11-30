@@ -96,8 +96,12 @@ describe('projects', () => {
     await user.click(await screen.findByRole('button', { name: 'Archive project' }))
     const dialog = await screen.findByRole('dialog', { name: `Archive ${p.name}?` })
     await user.click(within(dialog).getByRole('button', { name: 'Archive project' }))
-    expect(await screen.findByText('This project is archived and read-only.')).toBeInTheDocument()
+    expect(await screen.findByText(/This project is archived: its memories are read-only/)).toBeInTheDocument()
     expect(testDB.projects[1]!.archived_at).toBeTruthy()
+    // Archiving only locks memories: metadata, settings and bindings stay editable.
+    expect(screen.getByLabelText('Session-start budget (tokens)')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add rule' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Unarchive project' })).toBeInTheDocument()
   })
 })
 

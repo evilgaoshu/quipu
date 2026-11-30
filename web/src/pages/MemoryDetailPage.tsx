@@ -4,15 +4,15 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { memories } from '../api/endpoints'
 import { qk, useAgents, useMe, useMemory, useVersions } from '../api/queries'
-import type { Memory, MemoryVersion, MemoryWriteResult, UpdateMemoryRequest } from '../api/types'
-import { ConfirmDialog } from '../components/Dialog'
+import type { Memory, MemoryVersion, MemoryWriteResult, ProjectWithPerms, PromotionRef, UpdateMemoryRequest } from '../api/types'
+import { ConfirmDialog, Modal } from '../components/Dialog'
 import { DiffView } from '../components/DiffView'
 import { draftFrom, MemoryFields, validateDraft, type MemoryDraft } from '../components/MemoryFields'
 import { useToast } from '../components/Toast'
-import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
+import { Badge, Empty, ErrorState, Field, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { actorLabel, agentName, cleanScope, errorMessage, summary } from '../lib/util'
+import { actorDisplay, agentName, cleanScope, errorMessage, fieldError, isFieldError, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 function sameList(a: string[] | undefined, b: string[] | undefined) {
@@ -130,7 +130,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
     },
   })
 
-  const contentError = touched ? validateDraft(t, draft) : undefined
+  const contentError = (touched ? validateDraft(t, draft) : undefined) ?? fieldError(t, save.error, 'content')
   function submit(e: FormEvent) {
     e.preventDefault()
     setTouched(true)
@@ -171,19 +171,15 @@ function MemoryDetail({ memory }: { memory: Memory }) {
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
   const unarchive = useMutation({
-    // restore copies the snapshot's status. version 0 picks the latest
-    // non-deleted version, which undoes a soft delete; to unarchive we need
-    // the newest version whose snapshot was active.
-    mutationFn: async () => {
-      if (memory.status === 'deleted') return memories.restore(memory.id, 0)
-      const vs = await qc.fetchQuery({ queryKey: qk.versions(memory.id), queryFn: () => memories.versions(memory.id), staleTime: 0 })
-      const target = vs.find((v) => v.snapshot.status === 'active')
-      if (!target) throw new Error(t('memory.noActiveVersion'))
-      return memories.restore(memory.id, target.version)
-    },
+    // Soft deletes are undone by restore(0); archives by unarchive.
+    mutationFn: () => (memory.status === 'deleted' ? memories.restore(memory.id, 0) : memories.unarchive(memory.id)),
     onSuccess: (m) => apply(m, memory.status === 'deleted' ? t('memory.undeleted') : t('memory.unarchived')),
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
+  const versions = useVersions(memory.id)
+  const creator = versions.data?.find((v) => v.version === 1)
+  const promoteTargets = projects.filter((p) => p.kind === 'team' && !p.archived_at && p.perms.includes('write') && p.id !== memory.project_id)
+  const [promoting, setPromoting] = useState(false)
 
   const source = memory.source ?? {}
   const sourceRows: [MessageKey, string | undefined][] = [
@@ -264,7 +260,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
                   </label>
                   <input id="edit-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t('common.reasonPlaceholder')} />
                 </div>
-                {save.isError && !(isApiError(save.error) && save.error.isConflict) ? <ErrorState error={save.error} /> : null}
+                {save.isError && !(isApiError(save.error) && save.error.isConflict) && !isFieldError(save.error, ['content']) ? <ErrorState error={save.error} /> : null}
                 <div className="form-actions">
                   <button type="button" className="btn btn-ghost" onClick={discard} disabled={!dirty}>
                     {t('common.reset')}
@@ -306,6 +302,14 @@ function MemoryDetail({ memory }: { memory: Memory }) {
                   </button>
                 </>
               )}
+              {memory.status === 'active' && promoteTargets.length > 0 ? (
+                <div>
+                  <button type="button" className="btn btn-block" onClick={() => setPromoting(true)}>
+                    {t('promote.button')}
+                  </button>
+                  <p className="help">{t('promote.help')}</p>
+                </div>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-block btn-danger-outline"
@@ -325,7 +329,29 @@ function MemoryDetail({ memory }: { memory: Memory }) {
               <dt>{t('memory.id')}</dt>
               <dd className="mono small">{memory.id}</dd>
               <dt>{t('memory.createdBy')}</dt>
-              <dd>{actorLabel(t, memory.created_by, agents.data, me.data?.principal.user_id)}</dd>
+              <dd>{actorDisplay(t, memory.created_by, creator?.actor_name, agents.data, me.data?.principal.user_id)}</dd>
+              {memory.promoted_from ? (
+                <>
+                  <dt>{t('promote.from')}</dt>
+                  <dd>
+                    <PromotionLink r={memory.promoted_from} projects={projects} />
+                  </dd>
+                </>
+              ) : null}
+              {memory.promoted_to?.length ? (
+                <>
+                  <dt>{t('promote.to')}</dt>
+                  <dd>
+                    <ul className="plain-list">
+                      {memory.promoted_to.map((r) => (
+                        <li key={r.memory_id}>
+                          <PromotionLink r={r} projects={projects} />
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
+                </>
+              ) : null}
               <dt>{t('common.created')}</dt>
               <dd title={formatDate(memory.created_at)}>
                 <Time iso={memory.created_at} />
@@ -378,6 +404,8 @@ function MemoryDetail({ memory }: { memory: Memory }) {
           </section>
         </aside>
       </div>
+
+      <PromoteDialog memory={memory} targets={promoteTargets} canArchive={canEdit} open={promoting} onOpenChange={setPromoting} />
 
       <ConfirmDialog
         open={dialog === 'archive'}
@@ -435,6 +463,108 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   )
 }
 
+// ---- promotion -------------------------------------------------------------
+
+function PromotionLink({ r, projects }: { r: PromotionRef; projects: ProjectWithPerms[] }) {
+  const { t } = useI18n()
+  const name = projects.find((p) => p.id === r.project_id)?.name
+  return (
+    <span>
+      <Link to={`/memories/${r.memory_id}`}>{name ? t('promote.inProject', { project: name }) : t('promote.otherProject')}</Link>{' '}
+      <span className="muted small">
+        <Time iso={r.at} />
+      </span>
+    </span>
+  )
+}
+
+function PromoteDialog({
+  memory,
+  targets,
+  canArchive,
+  open,
+  onOpenChange,
+}: {
+  memory: Memory
+  targets: ProjectWithPerms[]
+  canArchive: boolean
+  open: boolean
+  onOpenChange: (o: boolean) => void
+}) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const [projectId, setProjectId] = useState('')
+  const [archiveSource, setArchiveSource] = useState(false)
+  const [reason, setReason] = useState('')
+  const target = projectId || targets[0]?.id || ''
+  const promote = useMutation({
+    mutationFn: () => memories.promote(memory.id, { project_id: target, ...(archiveSource ? { archive_source: true } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}) }),
+    onSuccess: (res) => {
+      qc.setQueryData(qk.memory(res.source.id), res.source)
+      qc.setQueryData(qk.memory(res.memory.id), res.memory)
+      invalidateMemory(qc, memory.id)
+      onOpenChange(false)
+      toast(t('promote.done', { project: targets.find((p) => p.id === target)?.name ?? '' }))
+      navigate(`/memories/${res.memory.id}`)
+    },
+  })
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) promote.reset()
+        onOpenChange(o)
+      }}
+      title={t('promote.title')}
+      description={t('promote.body')}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (target) promote.mutate()
+        }}
+        noValidate
+      >
+        <blockquote className="excerpt">{summary(memory.content, 240)}</blockquote>
+        <Field label={t('promote.target')} error={fieldError(t, promote.error, 'project_id')}>
+          {({ id, describedBy, invalid }) => (
+            <select id={id} value={target} onChange={(e) => setProjectId(e.target.value)} aria-invalid={invalid || undefined} aria-describedby={describedBy}>
+              {targets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <label className="check">
+          <input type="checkbox" checked={archiveSource} onChange={(e) => setArchiveSource(e.target.checked)} disabled={!canArchive} />
+          {t('promote.archiveSource')}
+        </label>
+        <p className="help">{t('promote.archiveHelp')}</p>
+        <Field label={t('common.reason')} optional>
+          {({ id }) => <input id={id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t('common.reasonPlaceholder')} />}
+        </Field>
+        {promote.isError && !isFieldError(promote.error, ['project_id']) ? (
+          <p className="field-error" role="alert">
+            {errorMessage(t, promote.error)}
+          </p>
+        ) : null}
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={() => onOpenChange(false)}>
+            {t('common.cancel')}
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!target || promote.isPending}>
+            {promote.isPending ? t('common.saving') : t('promote.confirm')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 // ---- version history --------------------------------------------------------
 
 const FIELDS = ['kind', 'mode', 'trust', 'status'] as const
@@ -484,7 +614,7 @@ function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }
                       {t(`op.${v.op}`)}
                     </Badge>
                     {v.version === memory.version ? <Badge tone="green">{t('history.current')}</Badge> : null}
-                    <span className="muted small">{actorLabel(t, v.actor, agents.data, me.data?.principal.user_id)}</span>
+                    <span className="muted small">{actorDisplay(t, v.actor, v.actor_name, agents.data, me.data?.principal.user_id)}</span>
                     <span className="muted small">
                       <Time iso={v.created_at} />
                     </span>

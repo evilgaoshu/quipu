@@ -7,6 +7,7 @@ import { Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 export const HARNESSES = ['claude-code', 'codex', 'gemini-cli', 'cursor', 'opencode']
@@ -42,8 +43,10 @@ function NewAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={t('agents.new')}>
       <form onSubmit={submit}>
-        <Field label={t('agent.name')} help={t('agent.nameHelp')}>
-          {({ id, describedBy }) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} aria-describedby={describedBy} required autoFocus maxLength={100} />}
+        <Field label={t('agent.name')} help={t('agent.nameHelp')} error={fieldError(t, create.error, 'name')}>
+          {({ id, describedBy, invalid }) => (
+            <input id={id} value={name} onChange={(e) => setName(e.target.value)} aria-describedby={describedBy} aria-invalid={invalid || undefined} required autoFocus maxLength={100} />
+          )}
         </Field>
         <Field label={t('agent.harness')}>
           {({ id }) => (
@@ -60,7 +63,7 @@ function NewAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         <Field label={t('common.description')} optional>
           {({ id }) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
-        {create.isError ? <ErrorState error={create.error} /> : null}
+        {create.isError && !isFieldError(create.error, ['name']) ? <ErrorState error={create.error} /> : null}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}

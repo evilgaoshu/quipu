@@ -57,3 +57,35 @@ export function agentName(agents: Agent[] | undefined, id: string | undefined): 
 
 export const SOFT_LIMIT = 1000
 export const HARD_LIMIT = 4000
+
+/** The server's message when `err` is a validation error about `field` (ApiError.field). */
+export function fieldError(t: I18n['t'], err: unknown, field: string | string[]): string | undefined {
+  if (!isApiError(err) || !err.field) return undefined
+  const fields = Array.isArray(field) ? field : [field]
+  return fields.includes(err.field) ? errorMessage(t, err) : undefined
+}
+
+/** True when `err` is about one of `fields`, i.e. already shown next to an input. */
+export function isFieldError(err: unknown, fields: string[]): boolean {
+  return isApiError(err) && Boolean(err.field) && fields.includes(err.field!)
+}
+
+/** Name for an actor: the server-provided name, "You", or a generic label. */
+export function actorDisplay(t: I18n['t'], actor: Actor | undefined, name: string | undefined, agents: Agent[] | undefined, meId?: string): string {
+  if (!actor) return name ?? ''
+  if (meId && actor.type === 'user' && actor.id === meId) return t('actor.you')
+  if (name) return name
+  return actorLabel(t, actor, agents, meId)
+}
+
+/** Saves a Blob through a temporary object URL. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

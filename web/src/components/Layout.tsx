@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { auth } from '../api/endpoints'
-import { qk, useMe, usePendingReviewCount } from '../api/queries'
+import { qk, useMe, useReviewCount } from '../api/queries'
 import { useI18n, type Lang, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
 import { useTheme, type ThemePref } from '../lib/theme'
@@ -28,13 +28,8 @@ export function Logo() {
   )
 }
 
-export const SOON: { slug: string; key: MessageKey }[] = [
-  { slug: 'injections', key: 'nav.injections' },
-  { slug: 'stats', key: 'nav.stats' },
-  { slug: 'teams', key: 'nav.teams' },
-  { slug: 'audit', key: 'nav.audit' },
-  { slug: 'import-export', key: 'nav.importExport' },
-]
+/** Planned pages, shown greyed out in the navigation (statistics: v0.3). */
+export const SOON: { slug: string; key: MessageKey }[] = [{ slug: 'stats', key: 'nav.stats' }]
 
 export function Preferences() {
   const { t, lang, setLang } = useI18n()
@@ -90,7 +85,7 @@ function ProjectSwitcher() {
 export function Layout() {
   const { t } = useI18n()
   const me = useMe()
-  const pending = usePendingReviewCount()
+  const pending = useReviewCount()
   const location = useLocation()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -122,12 +117,18 @@ export function Layout() {
   }
 
   const name = me.data?.user?.display_name || me.data?.principal.username || me.data?.principal.user_id || ''
-  const count = pending.data?.count ?? 0
+  const count = pending.data?.pending ?? 0
+  const isAdmin = Boolean(me.data?.principal.is_admin)
   const nav: { to: string; key: MessageKey; badge?: string }[] = [
     { to: '/memories', key: 'nav.memories' },
-    { to: '/reviews', key: 'nav.reviews', ...(count ? { badge: pending.data?.more ? `${count}+` : String(count) } : {}) },
+    { to: '/reviews', key: 'nav.reviews', ...(count ? { badge: String(count) } : {}) },
+    { to: '/injections', key: 'nav.injections' },
     { to: '/projects', key: 'nav.projects' },
+    { to: '/teams', key: 'nav.teams' },
     { to: '/agents', key: 'nav.agents' },
+    { to: '/import-export', key: 'nav.importExport' },
+    { to: '/audit', key: 'nav.audit' },
+    ...(isAdmin ? [{ to: '/users', key: 'nav.users' as MessageKey }] : []),
     { to: '/settings', key: 'nav.settings' },
   ]
 

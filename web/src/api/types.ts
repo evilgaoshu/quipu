@@ -683,3 +683,153 @@ export interface ExportParams {
   /** Statuses or 'all'. */
   status?: (MemoryStatus | 'all')[]
 }
+
+// ---- harness sessions & injection log (M4, shown by the v0.2 UI) -------------
+
+export interface SessionEventStats {
+  count: number
+  max_seq: number
+  tokens: number
+  unextracted_count: number
+  unextracted_tokens: number
+  unextracted_user_messages: number
+}
+
+/** GET /v1/sessions items. */
+export interface SessionView {
+  id: string
+  agent_id: string
+  agent_name: string
+  harness: string
+  /** The harness's own session id. */
+  external_id: string
+  repo: string
+  branch: string
+  cwd: string
+  /** Receives repository knowledge. */
+  project_id?: string
+  /** Receives user preferences (may equal project_id). */
+  personal_project_id?: string
+  meta: Record<string, unknown>
+  started_at: ISODate
+  last_seen_at: ISODate
+  ended_at?: ISODate
+  last_event_offset: number
+  extracted_seq: number
+  last_extracted_at?: ISODate
+  events: SessionEventStats
+  /** Number of logged injections. */
+  injections: number
+}
+
+export type InjectionEvent = 'session-start' | 'prompt'
+
+/**
+ * Ranking signals of one injected memory. Session start: bound_project,
+ * scope_repo, source_repo, context_rank, use_count, human, score.
+ * Prompt: rank, vector_score, fts_rank. Unknown keys may appear.
+ */
+export interface InjectionSignals {
+  bound_project?: boolean
+  scope_repo?: boolean
+  source_repo?: boolean
+  context_rank?: number
+  use_count?: number
+  human?: boolean
+  score?: number
+  rank?: number
+  vector_score?: number
+  fts_rank?: number
+  [key: string]: unknown
+}
+
+export interface InjectionItem {
+  /** Memory id. */
+  id: string
+  project_id: string
+  mode: MemoryMode
+  tokens: number
+  score: number
+  /** Server's English summary of the reasons, e.g. "scoped to this repository, matches session context". */
+  reason: string
+  signals?: InjectionSignals
+}
+
+export interface InjectionDetails {
+  budget: number
+  /** Tokens used, including the block's header and footer. */
+  tokens: number
+  chars: number
+  /** Retrieval mode for prompt injections (hybrid | keyword). */
+  mode?: SearchMode
+  /** Candidates dropped by the budget, the auto-inject limit or the character cap. */
+  skipped?: number
+  /** Pinned memories that did not fit the budget. */
+  pinned_over_budget?: number
+  items: InjectionItem[]
+}
+
+export interface Injection {
+  id: string
+  session_id?: string
+  agent_id?: string
+  event: InjectionEvent
+  /** Redacted prompt (prompt injections). */
+  query?: string
+  memory_ids: string[]
+  tokens: number
+  created_at: ISODate
+  details: InjectionDetails
+}
+
+export type ExtractionAction = 'created' | 'pending_review' | 'update_proposed' | 'archive_proposed' | 'duplicate' | 'skipped'
+export interface ExtractionOutcome {
+  op: 'add' | 'update' | 'archive'
+  action: ExtractionAction
+  memory_id?: string
+  review_id?: string
+  project_id?: string
+  kind?: MemoryKind
+  mode?: MemoryMode
+  content: string
+  reason: string
+  /** Why it was skipped, a duplicate or forced into review. */
+  note?: string
+  redactions?: string[]
+}
+
+export interface ExtractionRun {
+  id: string
+  session_id?: string
+  agent_id?: string
+  status: 'ok' | 'failed' | 'skipped'
+  from_seq: number
+  to_seq: number
+  chunks: number
+  llm_calls: number
+  model?: string
+  input_tokens: number
+  output_tokens: number
+  duration_ms: number
+  proposed: number
+  results: ExtractionOutcome[] | null
+  error?: string
+  created_at: ISODate
+}
+
+export interface SessionFragment {
+  seq: number
+  role: string
+  content: string
+  tokens: number
+  created_at: ISODate
+}
+
+/** GET /v1/sessions/{id}. */
+export interface SessionDetail extends SessionView {
+  injection_log: Injection[]
+  /** Newest first. */
+  extraction_runs: ExtractionRun[]
+  /** Only with ?events=true. */
+  fragments?: SessionFragment[]
+}

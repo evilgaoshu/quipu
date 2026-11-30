@@ -136,3 +136,88 @@ test('narrow viewport', async ({ page }) => {
   await login(page)
   await shot(page, '15-mobile-memories')
 })
+
+test('v0.2 pages in mock mode', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text())
+  })
+  await login(page)
+
+  // Injection log: sessions -> one session -> why each memory was injected.
+  await page.getByRole('link', { name: 'Injection log' }).click()
+  await expect(page.getByRole('table', { name: 'Agent sessions' })).toBeVisible()
+  await shot(page, '20-injections')
+  await page.getByRole('link', { name: /Session of claude-code@laptop/ }).click()
+  const injections = page.getByRole('region', { name: 'Injections' })
+  await expect(injections.getByText(/214 of 1,500 tokens used/)).toBeVisible()
+  await expect(injections.getByText('Semantically similar to the prompt: cosine similarity 0.83 (83%), above the injection threshold.')).toBeVisible()
+  await expect(injections.getByRole('link', { name: /Heavy work/ })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Extraction runs' }).getByText('Pending review')).toBeVisible()
+  await shot(page, '21-session')
+
+  // Teams: detail, invitation shown once.
+  await page.getByRole('link', { name: 'Teams' }).click()
+  await page.getByRole('link', { name: 'platform', exact: true }).click()
+  await expect(page.getByText('The last owner cannot be demoted or removed. Make someone else an owner first.')).toBeVisible()
+  await shot(page, '22-team')
+  await page.getByRole('button', { name: 'Invite someone' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Create invitation' }).click()
+  await expect(page.getByLabel('Invitation code')).toHaveValue(/^qi_/)
+  await shot(page, '23-invite-created')
+  expect(await page.getByLabel('Invitation link').inputValue()).toMatch(/\/invite\/qi_/)
+  await page.getByRole('button', { name: 'Done' }).click()
+
+  // Users, audit, import/export.
+  await page.getByRole('link', { name: 'Users' }).click()
+  await expect(page.getByRole('table', { name: 'Users' }).getByText('Alice Chen')).toBeVisible()
+  await shot(page, '24-users')
+  await page.getByRole('link', { name: 'Audit log' }).click()
+  await expect(page.getByRole('table', { name: 'Audit log' }).getByText('memory.archive')).toBeVisible()
+  await shot(page, '25-audit')
+  await page.getByRole('link', { name: 'Import / export' }).click()
+  const imp = page.getByRole('region', { name: 'Import' })
+  await imp.getByLabel('File').setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('## Decisions\n\n- Ship on Fridays.\n- The key is AKIAIOSFODNN7EXAMPLE.\n') })
+  await imp.getByRole('button', { name: 'Preview import' }).click()
+  await expect(imp.getByText(/1 records contained secrets/)).toBeVisible()
+  await shot(page, '26-import-preview')
+  await imp.getByRole('button', { name: 'Import 2 memories' }).click()
+  await expect(page.getByText('2 memories imported')).toBeVisible()
+
+  // Promote a personal memory into the team project.
+  await page.getByRole('link', { name: 'Memories' }).click()
+  await page.getByRole('link', { name: /SQLite \(modernc/ }).click()
+  await page.getByRole('button', { name: 'Promote to a team' }).click()
+  await shot(page, '27-promote')
+  await page.getByRole('dialog').getByRole('button', { name: 'Promote' }).click()
+  await expect(page.getByText('Promoted to platform-handbook')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'memory in quipu' })).toBeVisible()
+
+  // Public invitation page after signing out (a reload resets mock data, so
+  // use the seeded invitation).
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in to Quipu' })).toBeVisible()
+  await page.goto('/invite/qi_demo-invite-code')
+  await expect(page.getByRole('heading', { name: 'Join platform' })).toBeVisible()
+  await shot(page, '28-invite-page')
+  await page.getByLabel('Username').fill('dana')
+  await page.getByLabel('Password', { exact: true }).fill('correct horse')
+  await page.getByLabel('Confirm password').fill('correct horse')
+  await page.getByRole('button', { name: 'Create account and join' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'platform' })).toBeVisible()
+  await expect(page.getByText('You: Member')).toBeVisible()
+
+  expect(errors).toEqual([])
+})
+
+test('v0.2 pages in Chinese', async ({ page }) => {
+  await login(page)
+  await page.getByLabel('Language').selectOption('zh')
+  await page.getByRole('link', { name: '注入日志' }).click()
+  await page.getByRole('link', { name: /claude-code@laptop 的会话/ }).click()
+  await expect(page.getByText('常驻：每次会话开始、scope 匹配时都会注入。').first()).toBeVisible()
+  await shot(page, '29-session-zh')
+  await page.getByRole('link', { name: '团队' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '团队' })).toBeVisible()
+})

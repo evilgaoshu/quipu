@@ -219,10 +219,20 @@ export function MemoriesPage() {
   }, [filters.kind, filters.mode, filters.trust, filters.status])
 
   const list = useMemoryList(q ? undefined : projectId, listFilters)
+  // Mode, trust and status filters are applied by the server before the limit.
   const searchQ = useQuery({
-    queryKey: qk.search(projectId ?? '', q, filters.kind),
+    queryKey: qk.search(projectId ?? '', q, listFilters),
     enabled: Boolean(q && projectId),
-    queryFn: () => search.query({ query: q, project_ids: [projectId!], ...(filters.kind ? { kinds: [filters.kind] } : {}), limit: 50 }),
+    queryFn: () =>
+      search.query({
+        query: q,
+        project_ids: [projectId!],
+        ...(filters.kind ? { kinds: [filters.kind] } : {}),
+        ...(filters.mode ? { modes: [filters.mode] } : {}),
+        ...(filters.trust ? { trusts: [filters.trust] } : {}),
+        ...(filters.status ? { statuses: filters.status === 'all' ? [...STATUSES] : [filters.status] } : {}),
+        limit: 50,
+      }),
   })
 
   const anyFilter = Boolean(filters.kind || filters.mode || filters.trust || filters.status)
@@ -252,16 +262,11 @@ export function MemoriesPage() {
     if (searchQ.isPending) body = <Loading />
     else if (searchQ.isError) body = <ErrorState error={searchQ.error} onRetry={() => void searchQ.refetch()} />
     else {
-      const hits = searchQ.data.items.filter(
-        (h) =>
-          (!filters.mode || h.memory.mode === filters.mode) &&
-          (!filters.trust || h.memory.trust === filters.trust) &&
-          (!filters.status || filters.status === 'all' || h.memory.status === filters.status),
-      )
+      const hits = searchQ.data.items
       body = (
         <>
           <SearchModeNote mode={searchQ.data.mode} notice={searchQ.data.notice} />
-          {filters.mode || filters.trust || filters.status ? <p className="muted small">{t('search.localFilter')}</p> : null}
+          {filters.status && filters.status !== 'active' ? <p className="muted small">{t('search.statusNote')}</p> : null}
           {hits.length === 0 ? (
             <Empty title={t('search.noResults', { q })} />
           ) : (
@@ -372,10 +377,9 @@ export function MemoriesPage() {
           <FilterSelect label={t('filter.trust')} value={filters.trust} values={TRUSTS} prefix="trust" anyLabel={t('common.any')} onChange={(v) => setParam('trust', v)} />
           <FilterSelect
             label={t('filter.status')}
-            value={filters.status ?? (q ? undefined : 'active')}
-            values={q ? STATUSES : STATUS_FILTER}
+            value={filters.status ?? 'active'}
+            values={STATUS_FILTER}
             prefix="status"
-            {...(q ? { anyLabel: t('common.any') } : {})}
             onChange={(v) => setParam('status', v === 'active' ? undefined : v)}
           />
         </fieldset>

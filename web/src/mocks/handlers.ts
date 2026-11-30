@@ -14,7 +14,6 @@ import type {
   Memory,
   MemoryStatus,
   MemoryVersion,
-  ProjectAccess,
   ProjectSettings,
   ProjectWithPerms,
   ProviderSettingsUpdate,
@@ -27,34 +26,12 @@ import type {
   VersionOp,
 } from '../api/types'
 import { defaultSettings, hash, nextId, nowISO, refreshIndex, type MockDB } from './db'
+import { createV02Handlers } from './handlers_v02'
+import { access, body, conflict, err, invalid, noContent, notFound, page } from './respond'
 
-type Ctx = { db: MockDB; latency: number }
+export type Ctx = { db: MockDB; latency: number }
 
 const ALL_PERMS = ['read', 'inject', 'write', 'update', 'delete'] as const
-
-function err(status: number, code: string, message: string, headers?: Record<string, string>) {
-  return HttpResponse.json({ error: { code, message } }, { status, ...(headers ? { headers } : {}) })
-}
-const notFound = (what: string) => err(404, 'not_found', `${what} not found`)
-const invalid = (msg: string) => err(400, 'invalid_argument', msg)
-const noContent = () => new HttpResponse(null, { status: 204 })
-
-function page<T>(items: T[], url: URL) {
-  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 200)
-  const offset = Number(url.searchParams.get('cursor') || 0) || 0
-  const next = offset + limit < items.length ? String(offset + limit) : ''
-  return { items: items.slice(offset, offset + limit), ...(next ? { next_cursor: next } : {}) }
-}
-
-async function body<T>(req: Request): Promise<T> {
-  const text = await req.text()
-  return (text ? JSON.parse(text) : {}) as T
-}
-
-function access(p: ProjectWithPerms): ProjectAccess {
-  const { perms, can_manage, ...project } = p
-  return { project, perms, can_manage }
-}
 
 function normalizeRemote(r: string): string {
   return r
@@ -98,7 +75,8 @@ export function createHandlers(ctx: Ctx) {
   }
   function view(r: Review): Review {
     const current = r.memory_id ? (findMemory(r.memory_id) ?? null) : null
-    return { ...r, current, stale: Boolean(current && r.action !== 'add' && r.base_version && current.version !== r.base_version) }
+    const decider = r.decided_by ? db.users.find((u) => u.id === r.decided_by)?.username : undefined
+    return { ...r, current, stale: Boolean(current && r.action !== 'add' && r.base_version && current.version !== r.base_version), ...(decider ? { decided_by_name: decider } : {}) }
   }
   function setStatus(m: Memory, status: MemoryStatus, op: VersionOp, reason = '') {
     m.status = status
@@ -116,11 +94,14 @@ export function createHandlers(ctx: Ctx) {
       route(async ({ request }) => {
         if (db.failedLogins >= 5) return err(429, 'rate_limited', 'too many failed logins', { 'Retry-After': '30' })
         const b = await body<{ username?: string; password?: string }>(request)
-        if (b.username?.toLowerCase() !== db.user.username || b.password !== db.password) {
+        const u = db.users.find((x) => x.username === b.username?.toLowerCase())
+        const want = u ? (u.id === db.users[0]?.id ? db.password : db.passwords[u.id]) : undefined
+        if (!u || u.disabled_at || !want || b.password !== want) {
           db.failedLogins++
           return err(401, 'unauthenticated', 'invalid username or password')
         }
         db.failedLogins = 0
+        db.user = u
         db.session.loggedIn = true
         return HttpResponse.json({ user: db.user, csrf_token: db.session.csrf, expires_at: new Date(Date.now() + 30 * 864e5).toISOString() })
       }, { public: true }),
@@ -138,7 +119,7 @@ export function createHandlers(ctx: Ctx) {
       route(() => {
         if (!db.session.loggedIn) return err(401, 'unauthenticated', 'authentication required')
         return HttpResponse.json({
-          principal: { type: 'user', user_id: db.user.id, username: db.user.username, is_admin: true },
+          principal: { type: 'user', user_id: db.user.id, username: db.user.username, is_admin: db.user.is_admin },
           user: db.user,
           csrf_token: db.session.csrf,
         })
@@ -151,14 +132,22 @@ export function createHandlers(ctx: Ctx) {
       '/v1/projects',
       route(async ({ request }) => {
         const b = await body<CreateProjectRequest>(request)
-        if (!b.name?.trim()) return invalid('project name must not be empty')
-        if (db.projects.some((p) => !p.archived_at && p.name.toLowerCase() === b.name.trim().toLowerCase())) return err(409, 'conflict', `project "${b.name}" already exists`)
+        if (!b.name?.trim()) return invalid('project name must not be empty', 'name')
+        const kind = b.kind ?? 'personal'
+        if (kind === 'team') {
+          if (!b.team_id) return invalid('team projects need team_id', 'team_id')
+          const role = db.members.find((m) => m.team_id === b.team_id && m.user_id === db.user.id)?.role
+          if (!db.teams.some((x) => x.id === b.team_id)) return notFound('team')
+          if (role !== 'owner' && role !== 'admin') return err(403, 'forbidden', 'only team owners and admins can create team projects')
+        }
+        const owner = (p: ProjectWithPerms) => (kind === 'team' ? p.team_id === b.team_id : p.kind === 'personal')
+        if (db.projects.some((p) => !p.archived_at && owner(p) && p.name.toLowerCase() === b.name.trim().toLowerCase())) return conflict(`project "${b.name}" already exists`, 'name')
         const p: ProjectWithPerms = {
-          id: nextId(db), kind: 'personal', owner_user_id: db.user.id, name: b.name.trim(), description: b.description ?? '',
+          id: nextId(db), kind, ...(kind === 'team' ? { team_id: b.team_id! } : { owner_user_id: db.user.id }), name: b.name.trim(), description: b.description ?? '',
           perms: [...ALL_PERMS], can_manage: true, created_at: nowISO(), updated_at: nowISO(),
         }
         db.projects.push(p)
-        db.settings[p.id] = defaultSettings()
+        db.settings[p.id] = kind === 'team' ? { ...defaultSettings(), extraction: 'review', agent_write_review: true, inject_trust: 'human' } : defaultSettings()
         db.bindings[p.id] = []
         return HttpResponse.json(access(p), { status: 201 })
       }),
@@ -172,7 +161,7 @@ export function createHandlers(ctx: Ctx) {
       if (!p) return notFound('project')
       const b = await body<UpdateProjectRequest>(request)
       if (b.name !== undefined) {
-        if (!b.name.trim()) return invalid('project name must not be empty')
+        if (!b.name.trim()) return invalid('project name must not be empty', 'name')
         p.name = b.name.trim()
       }
       if (b.description !== undefined) p.description = b.description
@@ -263,8 +252,8 @@ export function createHandlers(ctx: Ctx) {
       if (p.archived_at) return err(403, 'forbidden', 'project is archived')
       const b = await body<CreateMemoryRequest>(request)
       const content = (b.content ?? '').trim()
-      if (!content) return invalid('content must not be empty')
-      if (Array.from(content).length > 4000) return invalid(`content is ${Array.from(content).length} characters; the limit is 4000`)
+      if (!content) return invalid('content must not be empty', 'content')
+      if (Array.from(content).length > 4000) return invalid(`content is ${Array.from(content).length} characters; the limit is 4000`, 'content')
       const now = nowISO()
       const m: Memory = {
         id: nextId(db), project_id: pid, content, content_hash: hash(content), kind: b.kind, mode: b.mode ?? 'auto', status: 'active', trust: 'human',
@@ -289,8 +278,8 @@ export function createHandlers(ctx: Ctx) {
       }
       if (b.content !== undefined) {
         const c = b.content.trim()
-        if (!c) return invalid('content must not be empty')
-        if (Array.from(c).length > 4000) return invalid('content exceeds 4000 characters')
+        if (!c) return invalid('content must not be empty', 'content')
+        if (Array.from(c).length > 4000) return invalid('content exceeds 4000 characters', 'content')
         m.content = c
       }
       if (b.kind) m.kind = b.kind
@@ -327,7 +316,8 @@ export function createHandlers(ctx: Ctx) {
     http.get('/v1/memories/:id/versions', route(({ params }) => {
       const id = String(params.id)
       if (!findMemory(id)) return notFound('memory')
-      return HttpResponse.json({ items: db.versions.filter((v) => v.memory_id === id).sort((a, b) => b.version - a.version) })
+      const nameOf = (a: Actor) => (a.type === 'user' ? db.users.find((u) => u.id === a.id)?.username : a.type === 'agent' ? db.agents.find((x) => x.id === a.id)?.name : undefined) ?? ''
+      return HttpResponse.json({ items: db.versions.filter((v) => v.memory_id === id).sort((a, b) => b.version - a.version).map((v) => ({ ...v, actor_name: nameOf(v.actor) })) })
     })),
     http.post('/v1/memories/:id/restore', route(async ({ params, request }) => {
       const m = findMemory(String(params.id))
@@ -360,6 +350,42 @@ export function createHandlers(ctx: Ctx) {
       return HttpResponse.json(m)
     })),
 
+    http.post('/v1/memories/:id/unarchive', route(async ({ params, request }) => {
+      const m = findMemory(String(params.id))
+      if (!m) return notFound('memory')
+      if (m.status !== 'archived') return conflict(`memory is ${m.status}, not archived`)
+      if (project(m.project_id)?.archived_at) return err(403, 'forbidden', 'project is archived')
+      setStatus(m, 'active', 'restore', (await body<{ reason?: string }>(request)).reason)
+      return HttpResponse.json(m)
+    })),
+    http.post('/v1/memories/:id/promote', route(async ({ params, request }) => {
+      const m = findMemory(String(params.id))
+      if (!m) return notFound('memory')
+      const b = await body<{ project_id?: string; archive_source?: boolean; reason?: string }>(request)
+      const target = b.project_id ? project(b.project_id) : undefined
+      if (!target) return b.project_id ? notFound('project') : invalid('project_id is required', 'project_id')
+      if (target.kind !== 'team' || target.id === m.project_id) return invalid('promote into a team project other than the source', 'project_id')
+      if (!target.perms.includes('write') || target.archived_at) return err(403, 'forbidden', 'no write permission in the target project')
+      if (m.status !== 'active') return conflict(`memory is ${m.status}; only active memories can be promoted`)
+      if (db.memories.some((x) => x.project_id === target.id && (x.status === 'active' || x.status === 'pending') && x.content_hash === hash(m.content))) {
+        return conflict('the target project already has a memory with this content')
+      }
+      const now = nowISO()
+      const ref = { memory_id: m.id, project_id: m.project_id, at: now, actor: me() }
+      const copy: Memory = {
+        ...m, id: nextId(db), project_id: target.id, trust: 'human', status: 'active', version: 1, use_count: 0, created_by: me(),
+        created_at: now, updated_at: now, promoted_from: ref,
+      }
+      delete copy.promoted_to
+      delete copy.last_used_at
+      db.memories.push(copy)
+      pushVersion(copy, 'create', b.reason || `promoted from m:${m.id}`)
+      m.promoted_to = [...(m.promoted_to ?? []), { memory_id: copy.id, project_id: target.id, at: now, actor: me() }]
+      if (b.archive_source) setStatus(m, 'archived', 'archive', b.reason ?? 'promoted')
+      refreshIndex(db)
+      return HttpResponse.json({ memory: copy, source: m }, { status: 201 })
+    })),
+
     // ---- reviews ------------------------------------------------------------
     http.get('/v1/reviews', route(({ request }) => {
       const url = new URL(request.url)
@@ -371,6 +397,16 @@ export function createHandlers(ctx: Ctx) {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .map(view)
       return HttpResponse.json(page(items, url))
+    })),
+    http.get('/v1/reviews/count', route(({ request }) => {
+      const pid = new URL(request.url).searchParams.get('project_id')
+      const by_project: Record<string, number> = {}
+      for (const r of db.reviews) {
+        if (r.status !== 'pending' || (pid && r.project_id !== pid)) continue
+        if (!project(r.project_id)?.can_manage) continue
+        by_project[r.project_id] = (by_project[r.project_id] ?? 0) + 1
+      }
+      return HttpResponse.json({ pending: Object.values(by_project).reduce((a, b) => a + b, 0), by_project })
     })),
     http.get('/v1/reviews/:id', route(({ params }) => {
       const r = db.reviews.find((x) => x.id === String(params.id))
@@ -501,10 +537,13 @@ export function createHandlers(ctx: Ctx) {
       if (!q) return invalid('query must not be empty')
       const terms = q.split(/\s+/).filter(Boolean)
       const hybrid = db.providers.embedding.provider !== 'none'
+      const statuses = b.statuses?.length ? b.statuses : ['active']
       const scored = db.memories
-        .filter((m) => m.status === 'active')
+        .filter((m) => statuses.includes(m.status))
         .filter((m) => !b.project_ids?.length || b.project_ids.includes(m.project_id))
         .filter((m) => !b.kinds?.length || b.kinds.includes(m.kind))
+        .filter((m) => !b.modes?.length || b.modes.includes(m.mode))
+        .filter((m) => !b.trusts?.length || b.trusts.includes(m.trust))
         .map((m) => ({ m, hits: terms.filter((t) => m.content.toLowerCase().includes(t)).length }))
         .filter((x) => x.hits > 0)
         .sort((a, b) => b.hits - a.hits || b.m.use_count - a.m.use_count)
@@ -542,7 +581,7 @@ export function createHandlers(ctx: Ctx) {
           }
         }
       }
-      return HttpResponse.json(ix)
+      return HttpResponse.json({ ...ix, can_rebuild: db.user.is_admin })
     })),
     http.post('/v1/index/rebuild', route(async ({ request }) => {
       if (db.providers.embedding.provider === 'none') return err(409, 'conflict', 'no embedding provider configured')
@@ -562,6 +601,7 @@ export function createHandlers(ctx: Ctx) {
         if (s.provider !== 'none' && !s.model?.trim()) return invalid(`${kind}.model must not be empty`)
         if (s.dim !== undefined && !(s.dim > 0)) return invalid('dim must be > 0')
       }
+      const before = db.providers.embedding
       for (const kind of ['llm', 'embedding'] as const) {
         const s = b[kind]
         if (!s) continue
@@ -573,7 +613,9 @@ export function createHandlers(ctx: Ctx) {
         else db.providers.embedding = { ...next, dim: s.dim ?? 768 }
       }
       refreshIndex(db)
-      return HttpResponse.json(db.providers)
+      const e = db.providers.embedding
+      const changed = b.embedding && e.provider !== 'none' && (e.provider !== before.provider || e.model !== before.model || e.dim !== before.dim)
+      return HttpResponse.json({ ...db.providers, ...(changed ? { reindex_job_id: ++db.seq } : {}) })
     })),
     http.post('/v1/settings/providers/test', route(async ({ request }) => {
       const { kind } = await body<{ kind: 'llm' | 'embedding' }>(request)
@@ -583,6 +625,8 @@ export function createHandlers(ctx: Ctx) {
       if (!s.api_key_set) return HttpResponse.json({ ok: false, latency_ms: 0, detail: '401 from provider: missing API key' })
       return HttpResponse.json({ ok: true, latency_ms: 120 + Math.floor(Math.random() * 240), detail: `${s.provider} ${s.model}` })
     })),
+
+    ...createV02Handlers({ db, route, me }),
 
     // Anything else under /v1 is a 404, like the real server.
     http.all('/v1/*', route(({ request }) => err(404, 'not_found', `no route for ${request.method} ${new URL(request.url).pathname}`), { public: true })),

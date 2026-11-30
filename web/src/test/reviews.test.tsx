@@ -18,7 +18,7 @@ describe('review queue', () => {
     await user.type(within(card).getByLabelText(/Note/), 'tightened')
     await user.click(within(card).getByRole('button', { name: 'Approve edited' }))
 
-    expect(await screen.findByText('Approved')).toBeInTheDocument()
+    expect(await screen.findByText('Approved', { ignore: 'option, script, style' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
     expect(testDB.memories[0]!.content).toBe('Builds, tests and benchmarks run remotely.')
     expect(testDB.versions.filter((v) => v.memory_id === testDB.memories[0]!.id).at(-1)).toMatchObject({ reason: 'tightened' })
@@ -57,7 +57,7 @@ describe('review queue', () => {
     const card = cards.find((c) => within(c).queryByText(/Superseded/))!
     expect(within(card).getByText('Approving archives this memory.')).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Reject' }))
-    expect(await screen.findByText('Rejected')).toBeInTheDocument()
+    expect(await screen.findByText('Rejected', { ignore: 'option, script, style' })).toBeInTheDocument()
     expect(testDB.reviews.find((r) => r.reason.includes('Superseded'))!.status).toBe('rejected')
     expect(testDB.memories[3]!.status).toBe('active')
   })

@@ -11,7 +11,7 @@ import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Section } from '../components/ui'
 import { useI18n } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { errorMessage } from '../lib/util'
+import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 export function ProjectDetailPage() {
@@ -41,8 +41,10 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
   const navigate = useNavigate()
   const { setProjectId } = useCurrentProject()
   const archived = Boolean(project.archived_at)
-  // Settings, bindings and lifecycle need manage rights (can_manage).
-  const readOnly = archived || !project.can_manage
+  // Settings, bindings and lifecycle need manage rights (can_manage). An
+  // archived project's memories are read-only, but its metadata, settings and
+  // bindings stay editable (docs/api.md), so archiving does not lock them.
+  const readOnly = !project.can_manage
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description)
   const [confirmArchive, setConfirmArchive] = useState(false)
@@ -94,15 +96,21 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
       >
         <div className="badges">
           <Badge tone="brown">{t(`projectKind.${project.kind}`)}</Badge>
+          {project.team_id ? (
+            <Link to={`/teams/${project.team_id}`} className="small">
+              {t('project.openTeam')}
+            </Link>
+          ) : null}
           {archived ? <Badge tone="muted">{t('projects.archived')}</Badge> : null}
           <span className="mono small muted">{project.id}</span>
         </div>
       </PageHeader>
       {archived ? (
         <p className="alert alert-info" role="note">
-          {t('project.archivedBanner')}
+          {project.can_manage ? t('project.archivedManageBanner') : t('project.archivedBanner')}
         </p>
-      ) : !project.can_manage ? (
+      ) : null}
+      {!project.can_manage ? (
         <p className="alert alert-info" role="note">
           {t('project.cannotManage')}
         </p>
@@ -113,13 +121,17 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
           <form onSubmit={submit}>
             <fieldset disabled={readOnly} className="plain">
               <div className="row-2">
-                <Field label={t('common.name')}>{({ id }) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />}</Field>
+                <Field label={t('common.name')} error={fieldError(t, save.error, 'name')}>
+                  {({ id, describedBy, invalid }) => (
+                    <input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} aria-invalid={invalid || undefined} aria-describedby={describedBy} />
+                  )}
+                </Field>
                 <Field label={t('common.description')} optional>
                   {({ id }) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}
                 </Field>
               </div>
               <div className="form-actions">
-                {save.isError ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
+                {save.isError && !isFieldError(save.error, ['name']) ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
                 <button type="submit" className="btn btn-primary" disabled={!dirty || !name.trim() || save.isPending}>
                   {save.isPending ? t('common.saving') : t('common.save')}
                 </button>
@@ -202,7 +214,7 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
   const numberField = (k: NumberField, label: MessageKey, help: MessageKey, step: number) => {
     const ok = form ? inRange(form[k], LIMITS[k]) : true
     return (
-      <Field label={t(label)} help={t(help)} error={ok ? undefined : t('common.range', { min: LIMITS[k][0], max: LIMITS[k][1] })}>
+      <Field label={t(label)} help={t(help)} error={ok ? fieldError(t, save.error, k) : t('common.range', { min: LIMITS[k][0], max: LIMITS[k][1] })}>
         {({ id, describedBy, invalid }) => (
           <input
             id={id}
@@ -278,7 +290,7 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
               </p>
             </div>
             <div className="form-actions">
-              {save.isError ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
+              {save.isError && !isFieldError(save.error, Object.keys(LIMITS)) ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
               <button type="button" className="btn btn-ghost" disabled={!dirty} onClick={() => setForm(settings.data ?? null)}>
                 {t('common.reset')}
               </button>

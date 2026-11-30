@@ -62,7 +62,7 @@ describe('api client', () => {
     expect(plain.field).toBeUndefined()
   })
 
-  it('uploads imports as multipart and builds export URLs', async () => {
+  it('uploads imports as the raw body with options in the query, and builds export URLs', async () => {
     setCsrfToken('csrf-mock-token')
     const report = { format: 'mem0', dry_run: true, total: 0, created: 0, updated: 0, unchanged: 0, duplicates: 0, skipped: 0, errors: 0, redacted: 0, projects_created: [], items: [] }
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(report), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -70,16 +70,15 @@ describe('api client', () => {
       const rep = await importExport.importFile(new Blob(['[]'], { type: 'application/json' }), { format: 'mem0', dry_run: true }, 'memories.json')
       expect(rep.dry_run).toBe(true)
       const [url, init] = spy.mock.calls[0]!
-      expect(String(url)).toMatch(/\/v1\/import$/)
+      const u = new URL(String(url))
+      expect(u.pathname).toBe('/v1/import')
+      expect(u.searchParams.get('format')).toBe('mem0')
+      expect(u.searchParams.get('dry_run')).toBe('true')
+      expect(u.searchParams.get('filename')).toBe('memories.json')
       const headers = init?.headers as Record<string, string>
-      // No JSON content type: the browser sets the multipart boundary.
-      expect(headers['Content-Type']).toBeUndefined()
+      expect(headers['Content-Type']).toBe('application/json')
       expect(headers['X-CSRF-Token']).toBe('csrf-mock-token')
-      const form = init?.body as FormData
-      expect(form).toBeInstanceOf(FormData)
-      expect(form.get('format')).toBe('mem0')
-      expect(form.get('dry_run')).toBe('true')
-      expect((form.get('file') as File).name).toBe('memories.json')
+      expect(new TextDecoder().decode(init?.body as ArrayBuffer)).toBe('[]')
     } finally {
       spy.mockRestore()
     }
