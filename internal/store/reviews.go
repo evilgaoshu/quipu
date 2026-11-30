@@ -37,6 +37,7 @@ func scanReview(sc interface{ Scan(...any) error }) (*domain.Review, error) {
 type ReviewFilter struct {
 	ProjectIDs []string
 	MemoryID   string
+	SessionID  string                // harness session (sessions.id) of the proposal
 	Statuses   []domain.ReviewStatus // empty: any
 	// Keyset cursor: only reviews strictly older than (BeforeCreated, BeforeID).
 	BeforeCreated time.Time
@@ -54,6 +55,10 @@ func (q *Q) ListReviews(ctx context.Context, f ReviewFilter) ([]*domain.Review, 
 	if f.MemoryID != "" {
 		where = append(where, "memory_id = ?")
 		args = append(args, f.MemoryID)
+	}
+	if f.SessionID != "" {
+		where = append(where, "session_id = ?")
+		args = append(args, f.SessionID)
 	}
 	if len(f.Statuses) > 0 {
 		where = append(where, "status IN ("+placeholders(len(f.Statuses))+")")

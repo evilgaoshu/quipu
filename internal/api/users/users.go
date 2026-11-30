@@ -1,6 +1,6 @@
 // Package users serves user management and name resolution:
 //
-//	GET   /v1/users[?ids=a,b]   administrators: every user; others: themselves and their team mates
+//	GET   /v1/users[?ids=a,b][&q=text]   administrators: every user; others: themselves and their team mates
 //	POST  /v1/users             administrators: create a user (with a personal project)
 //	GET   /v1/users/{id}
 //	PATCH /v1/users/{id}        administrators; users may change their own display_name / email
@@ -34,7 +34,8 @@ func Register(r *api.Router, a *app.App) {
 	principal := func(req *http.Request) *domain.Principal { return api.PrincipalFrom(req.Context()) }
 
 	r.Handle("GET /v1/users", func(w http.ResponseWriter, req *http.Request) error {
-		in := service.ListUsersInput{IDs: api.QueryList(req, "ids"), IncludeDisabled: req.URL.Query().Get("include_disabled") != "false"}
+		in := service.ListUsersInput{IDs: api.QueryList(req, "ids"), IncludeDisabled: req.URL.Query().Get("include_disabled") != "false",
+			Query: req.URL.Query().Get("q")}
 		list, err := a.Users.List(req.Context(), principal(req), in)
 		if err != nil {
 			return err

@@ -80,6 +80,9 @@ type ListUsersInput struct {
 	IDs []string
 	// IncludeDisabled lists disabled users too (default true for admins).
 	IncludeDisabled bool
+	// Query keeps users whose username or display name contains it (case
+	// insensitive; e-mail too for administrators). Used by pickers.
+	Query string
 }
 
 // List returns users. Administrators see every user with all fields; other
@@ -121,6 +124,11 @@ func (s *UserService) List(ctx context.Context, p *domain.Principal, in ListUser
 			}
 		}
 		if u.DisabledAt != nil && !in.IncludeDisabled && len(in.IDs) == 0 && !admin {
+			continue
+		}
+		if q := strings.ToLower(strings.TrimSpace(in.Query)); q != "" &&
+			!strings.Contains(strings.ToLower(u.Username), q) && !strings.Contains(strings.ToLower(u.DisplayName), q) &&
+			!(admin && strings.Contains(strings.ToLower(u.Email), q)) {
 			continue
 		}
 		out = append(out, u)

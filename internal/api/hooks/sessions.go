@@ -21,12 +21,15 @@ type SessionView struct {
 	Events store.SessionEventStats `json:"events"`
 	// Injections is the number of injections logged for the session.
 	Injections int `json:"injections"`
+	// LastExtraction is the latest extraction run (any status, including
+	// failed), without its results.
+	LastExtraction *store.LastExtraction `json:"last_extraction,omitempty"`
 }
 
 // SessionDetail is GET /v1/sessions/{id}.
 type SessionDetail struct {
 	SessionView
-	InjectionLog   []*store.Injection     `json:"injection_log"`
+	InjectionLog   []InjectionView        `json:"injection_log"`
 	ExtractionRuns []*store.ExtractionRun `json:"extraction_runs"`
 	// Fragments are the stored events (only with ?events=true).
 	Fragments []store.SessionEvent `json:"fragments,omitempty"`
@@ -68,6 +71,9 @@ func sessionView(ctx context.Context, st *store.Store, s *store.HarnessSession, 
 		return v, err
 	}
 	if v.Injections, err = st.CountInjections(ctx, s.ID); err != nil {
+		return v, err
+	}
+	if v.LastExtraction, err = st.LastExtractionRun(ctx, s.ID); err != nil {
 		return v, err
 	}
 	// Internal bookkeeping is not part of the view.
@@ -145,15 +151,17 @@ func registerSessions(r *api.Router, a *app.App) {
 			return err
 		}
 		d := SessionDetail{SessionView: v}
-		if d.InjectionLog, err = a.Store.ListInjections(ctx, store.InjectionFilter{SessionID: s.ID, Limit: 500}); err != nil {
+		injs, err := a.Store.ListInjections(ctx, store.InjectionFilter{SessionID: s.ID, Limit: 500})
+		if err != nil {
+			return err
+		}
+		if d.InjectionLog, err = injectionViews(ctx, a, p, injs); err != nil {
 			return err
 		}
 		if d.ExtractionRuns, err = a.Store.ListExtractionRuns(ctx, s.ID, 100); err != nil {
 			return err
 		}
-		if d.InjectionLog == nil {
-			d.InjectionLog = []*store.Injection{}
-		}
+
 		if d.ExtractionRuns == nil {
 			d.ExtractionRuns = []*store.ExtractionRun{}
 		}
@@ -178,6 +186,14 @@ func registerSessions(r *api.Router, a *app.App) {
 			return err
 		}
 		f := store.InjectionFilter{AgentIDs: keys(agents), Limit: limit}
+		if mid := req.URL.Query().Get("memory_id"); mid != "" {
+			// Injection history of one memory (the caller's own sessions).
+			m, err := a.Memories.Get(ctx, p, strings.TrimPrefix(mid, "m:"))
+			if err != nil {
+				return err
+			}
+			f.MemoryID = m.ID
+		}
 		if sid := req.URL.Query().Get("session_id"); sid != "" {
 			if _, _, err := visibleSession(ctx, a, p, sid); err != nil {
 				return err
@@ -191,10 +207,11 @@ func registerSessions(r *api.Router, a *app.App) {
 		if err != nil {
 			return err
 		}
-		if rows == nil {
-			rows = []*store.Injection{}
+		items, err := injectionViews(ctx, a, p, rows)
+		if err != nil {
+			return err
 		}
-		api.WriteJSON(w, http.StatusOK, map[string]any{"items": rows})
+		api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 		return nil
 	})
 }

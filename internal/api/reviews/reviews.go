@@ -30,7 +30,7 @@ func Register(r *api.Router, a *app.App) {
 			return err
 		}
 		page, err := a.Reviews.List(req.Context(), principal(req), service.ListReviewsInput{
-			Status: q.Get("status"), ProjectID: q.Get("project_id"), MemoryID: q.Get("memory_id"),
+			Status: q.Get("status"), ProjectID: q.Get("project_id"), MemoryID: q.Get("memory_id"), SessionID: q.Get("session_id"),
 			Limit: limit, Cursor: q.Get("cursor"),
 		})
 		if err != nil {

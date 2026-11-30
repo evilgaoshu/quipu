@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -353,6 +354,8 @@ type InjectionFilter struct {
 	SessionID string
 	// AgentIDs restricts to these agents (permission scope); empty = any.
 	AgentIDs []string
+	// MemoryID restricts to injections that included this memory.
+	MemoryID string
 	Limit    int
 }
 
@@ -367,6 +370,10 @@ func (q *Q) ListInjections(ctx context.Context, f InjectionFilter) ([]*Injection
 	if len(f.AgentIDs) > 0 {
 		where = append(where, "agent_id IN ("+placeholders(len(f.AgentIDs))+")")
 		args = append(args, anySlice(f.AgentIDs)...)
+	}
+	if f.MemoryID != "" {
+		where = append(where, "id IN (SELECT injection_id FROM injection_items WHERE memory_id = ?)")
+		args = append(args, f.MemoryID)
 	}
 	query := `SELECT id, COALESCE(session_id, ''), COALESCE(agent_id, ''), event, query, memory_ids, scores, tokens, created_at FROM injection_log`
 	if len(where) > 0 {
@@ -486,4 +493,67 @@ func (q *Q) ListExtractionRuns(ctx context.Context, sessionID string, limit int)
 		out = append(out, &r)
 	}
 	return out, rows.Err()
+}
+
+// InjectionHit is when and how an injected memory was used afterwards.
+type InjectionHit struct {
+	At  time.Time `json:"at"`
+	Via string    `json:"via"` // transcript | mcp
+}
+
+// InjectionHits returns injection id -> memory id -> hit for the given
+// injections (only items with a hit).
+func (q *Q) InjectionHits(ctx context.Context, injectionIDs []string) (map[string]map[string]InjectionHit, error) {
+	out := map[string]map[string]InjectionHit{}
+	for start := 0; start < len(injectionIDs); start += 500 {
+		chunk := injectionIDs[start:min(start+500, len(injectionIDs))]
+		rows, err := q.db.QueryContext(ctx, `SELECT injection_id, memory_id, hit_at, COALESCE(hit_via, '') FROM injection_items
+			WHERE injection_id IN (`+placeholders(len(chunk))+`) AND hit_at IS NOT NULL`, anySlice(chunk)...)
+		if err != nil {
+			return nil, mapErr(err, "injection")
+		}
+		for rows.Next() {
+			var inj, mem, at, via string
+			if err := rows.Scan(&inj, &mem, &at, &via); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if out[inj] == nil {
+				out[inj] = map[string]InjectionHit{}
+			}
+			out[inj][mem] = InjectionHit{At: parseTS(at), Via: via}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// LastExtraction is the latest extraction run of a session, without its
+// results.
+type LastExtraction struct {
+	ID        string    `json:"id"`
+	Status    string    `json:"status"`
+	Proposed  int       `json:"proposed"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// LastExtractionRun returns the latest extraction run of a session, or nil.
+func (q *Q) LastExtractionRun(ctx context.Context, sessionID string) (*LastExtraction, error) {
+	var (
+		r  LastExtraction
+		at string
+	)
+	err := q.db.QueryRowContext(ctx, `SELECT id, status, proposed, error, created_at FROM extraction_runs
+		WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, sessionID).Scan(&r.ID, &r.Status, &r.Proposed, &r.Error, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapErr(err, "extraction run")
+	}
+	r.CreatedAt = parseTS(at)
+	return &r, nil
 }

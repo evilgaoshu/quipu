@@ -89,7 +89,34 @@ type Result struct {
 	PinnedOverBudget int    `json:"pinned_over_budget,omitempty"`
 	Mode             string `json:"mode,omitempty"` // retrieval mode for prompts
 	LogID            string `json:"log_id,omitempty"`
+	// Dropped lists the candidates that did not fit (at most MaxDropped),
+	// with why: budget, limit or char_cap.
+	Dropped []Dropped `json:"dropped,omitempty"`
+	// MinScore is the vector similarity threshold of prompt injections
+	// ([inject] min_score) at the time of the injection.
+	MinScore float64 `json:"min_score,omitempty"`
 }
+
+// Dropped is a candidate left out of an injection.
+type Dropped struct {
+	MemoryID string  `json:"id"`
+	Mode     string  `json:"mode"`
+	Tokens   int     `json:"tokens"`
+	Score    float64 `json:"score"`
+	// Reason is budget (token budget), limit (auto_inject_limit) or
+	// char_cap ([inject] max_chars).
+	Reason string `json:"reason"`
+}
+
+// Reasons a candidate was dropped.
+const (
+	DropBudget  = "budget"
+	DropLimit   = "limit"
+	DropCharCap = "char_cap"
+)
+
+// MaxDropped bounds Result.Dropped.
+const MaxDropped = 20
 
 // sessionScope is everything known about where the session runs.
 type sessionScope struct {
@@ -434,6 +461,12 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 	used := overhead(event)
 	chars := baseChars(event)
 	var lines []string
+	drop := func(c candidate, t int, reason string) {
+		if len(res.Dropped) < MaxDropped {
+			res.Dropped = append(res.Dropped, Dropped{MemoryID: c.m.ID, Mode: string(c.m.Mode), Tokens: t,
+				Score: round(c.score), Reason: reason})
+		}
+	}
 	add := func(c candidate) bool {
 		name := ""
 		if pi := sc.projects[c.m.ProjectID]; pi != nil && len(sc.projects) > 1 {
@@ -441,7 +474,12 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 		}
 		line := entryLine(c.m, name)
 		t := tokens.Estimate(line)
-		if used+t > budget || !fitChars(chars, line, e.cfg.MaxChars) {
+		if used+t > budget {
+			drop(c, t, DropBudget)
+			return false
+		}
+		if !fitChars(chars, line, e.cfg.MaxChars) {
+			drop(c, t, DropCharCap)
 			return false
 		}
 		used += t
@@ -460,6 +498,7 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 	for _, c := range auto {
 		if n >= limit {
 			res.Skipped++
+			drop(c, tokens.Estimate(entryLine(c.m, "")), DropLimit)
 			continue
 		}
 		if add(c) {
@@ -528,6 +567,7 @@ func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.Ha
 		}
 		cands = append(cands, candidate{m: m, score: it.Score, reason: reason, signals: sig})
 	}
+	res.MinScore = e.cfg.MinScore
 	e.fill(res, EventPrompt, sc, nil, cands, sc.primary.policy.PromptBudget, sc.primary.policy.AutoInjectLimit)
 	if err := e.record(ctx, p, sess, EventPrompt, q, res); err != nil {
 		return nil, err
@@ -581,6 +621,10 @@ type logDetails struct {
 	PinnedOverBudget int    `json:"pinned_over_budget,omitempty"`
 	Mode             string `json:"mode,omitempty"`
 	Chars            int    `json:"chars"`
+	// Dropped: candidates that did not fit and why (budget, limit,
+	// char_cap); MinScore: the prompt similarity threshold.
+	Dropped  []Dropped `json:"dropped,omitempty"`
+	MinScore float64   `json:"min_score,omitempty"`
 }
 
 // record writes injection_log and bumps usage. Nothing is logged when
@@ -594,7 +638,8 @@ func (e *Engine) record(ctx context.Context, p *domain.Principal, sess *store.Ha
 		ids[i] = it.MemoryID
 	}
 	details, _ := json.Marshal(logDetails{Budget: res.Budget, Tokens: res.Tokens, Items: res.Items, Skipped: res.Skipped,
-		PinnedOverBudget: res.PinnedOverBudget, Mode: res.Mode, Chars: utf8.RuneCountInString(res.Text)})
+		PinnedOverBudget: res.PinnedOverBudget, Mode: res.Mode, Chars: utf8.RuneCountInString(res.Text),
+		Dropped: res.Dropped, MinScore: res.MinScore})
 	row := &store.Injection{SessionID: sess.ID, AgentID: p.AgentID, Event: event,
 		Query: domain.TruncateRunes(query, 500), MemoryIDs: ids, Details: details, Tokens: res.Tokens}
 	err := e.st.InTx(ctx, func(q *store.Q) error {

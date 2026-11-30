@@ -55,6 +55,7 @@ type ListReviewsInput struct {
 	Status    string
 	ProjectID string
 	MemoryID  string
+	SessionID string
 	Limit     int
 	Cursor    string
 }
@@ -89,7 +90,7 @@ func (s *ReviewService) List(ctx context.Context, p *domain.Principal, in ListRe
 	if err != nil {
 		return nil, err
 	}
-	f := store.ReviewFilter{MemoryID: in.MemoryID, Limit: clampPage(in.Limit) + 1}
+	f := store.ReviewFilter{MemoryID: in.MemoryID, SessionID: in.SessionID, Limit: clampPage(in.Limit) + 1}
 	switch st := strings.TrimSpace(in.Status); st {
 	case "", string(domain.ReviewPending):
 		f.Statuses = []domain.ReviewStatus{domain.ReviewPending}

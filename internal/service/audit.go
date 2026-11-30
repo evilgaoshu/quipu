@@ -53,6 +53,11 @@ type AuditEntry struct {
 	store.AuditRow
 	// ActorName is the username or agent name, when known.
 	ActorName string `json:"actor_name,omitempty"`
+	// TargetName is a display name of the target, when it still exists and
+	// the caller may see it: project, team and agent names, usernames,
+	// API key names, and for memories the start of the content (only with
+	// read permission on the memory's project).
+	TargetName string `json:"target_name,omitempty"`
 }
 
 // AuditPage is one page of audit entries, newest first.
@@ -122,10 +127,75 @@ func (s *AuditService) List(ctx context.Context, p *domain.Principal, in AuditQu
 	if err != nil {
 		return nil, err
 	}
+	targets, err := s.targetNames(ctx, p, rows)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
-		page.Items = append(page.Items, AuditEntry{AuditRow: *r, ActorName: names[r.Actor]})
+		page.Items = append(page.Items, AuditEntry{AuditRow: *r, ActorName: names[r.Actor],
+			TargetName: targets[r.TargetType+":"+r.TargetID]})
 	}
 	return page, nil
+}
+
+// AuditTargetPreview is the length of memory target names.
+const AuditTargetPreview = 80
+
+// targetNames resolves "type:id" -> display name for the entries' targets.
+func (s *AuditService) targetNames(ctx context.Context, p *domain.Principal, rows []*store.AuditRow) (map[string]string, error) {
+	out := map[string]string{}
+	var readable map[string]bool
+	for _, r := range rows {
+		key := r.TargetType + ":" + r.TargetID
+		if r.TargetID == "" {
+			continue
+		}
+		if _, done := out[key]; done {
+			continue
+		}
+		name := ""
+		switch r.TargetType {
+		case "project":
+			if pr, err := s.st.GetProject(ctx, r.TargetID); err == nil {
+				name = pr.Name
+			}
+		case "team":
+			if t, err := s.st.GetTeam(ctx, r.TargetID); err == nil {
+				name = t.Name
+			}
+		case "agent":
+			if a, err := s.st.GetAgent(ctx, r.TargetID); err == nil {
+				name = a.Name
+			}
+		case "user":
+			if u, err := s.st.GetUser(ctx, r.TargetID); err == nil {
+				name = u.Username
+			}
+		case "api_key":
+			if k, err := s.st.GetAPIKey(ctx, r.TargetID); err == nil {
+				name = k.Name
+				if name == "" {
+					name = k.Prefix
+				}
+			}
+		case "memory":
+			if readable == nil {
+				readable = map[string]bool{}
+				acc, err := s.az.Accessible(ctx, p, domain.PermRead)
+				if err != nil {
+					return nil, err
+				}
+				for _, pa := range acc {
+					readable[pa.Project.ID] = true
+				}
+			}
+			if m, err := s.st.GetMemory(ctx, r.TargetID); err == nil && readable[m.ProjectID] {
+				name = domain.TruncateRunes(m.Content, AuditTargetPreview)
+			}
+		}
+		out[key] = name
+	}
+	return out, nil
 }
 
 // scope computes what a non-administrator may see.
