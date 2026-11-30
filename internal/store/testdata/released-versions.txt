@@ -1,0 +1,5 @@
+# Released quipu versions whose databases must upgrade to the current code
+# (internal/store/upgrade_test.go, CI job "upgrade"). Add every release here,
+# with its fixture in upgrade/v<version>/ made by upgrade/seed.sh from the
+# published linux/amd64 binary; see docs/compatibility.md. Never remove a line.
+0.1.0

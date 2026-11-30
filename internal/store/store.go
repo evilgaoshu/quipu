@@ -32,14 +32,29 @@ type Options struct {
 	MaxOpenConns int
 	// SkipMigrate opens the database without applying migrations.
 	SkipMigrate bool
+	// SkipBackup migrates without the automatic pre-migration backup
+	// (BackupPath, keeping BackupsKept copies).
+	SkipBackup bool
 }
 
 // Store is the SQLite-backed store.
 type Store struct {
 	*Q
-	db   *sql.DB
-	path string
+	db     *sql.DB
+	path   string
+	opened OpenReport
 }
+
+// OpenReport describes what Open did to the database.
+type OpenReport struct {
+	// Applied lists the migration files applied by Open.
+	Applied []string
+	// Backup is the pre-migration backup written by Open ("" if none).
+	Backup string
+}
+
+// OpenReport returns what Open did (migrations applied, backup written).
+func (s *Store) OpenReport() OpenReport { return s.opened }
 
 // dbtx is satisfied by *sql.DB and *sql.Tx.
 type dbtx interface {
@@ -92,10 +107,23 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 
 	s := &Store{Q: &Q{db: db}, db: db, path: path}
 	if !opts.SkipMigrate {
-		if _, err := s.Migrate(ctx); err != nil {
+		if !opts.SkipBackup {
+			b, err := s.backupBeforeMigrate(ctx)
+			if err != nil {
+				db.Close()
+				return nil, err
+			}
+			s.opened.Backup = b
+		}
+		applied, err := s.Migrate(ctx)
+		if err != nil {
 			db.Close()
+			if s.opened.Backup != "" {
+				return nil, fmt.Errorf("%w (the database before this attempt is in %s)", err, s.opened.Backup)
+			}
 			return nil, err
 		}
+		s.opened.Applied = applied
 	}
 	return s, nil
 }

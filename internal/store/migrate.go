@@ -148,6 +148,70 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS) ([]string, error) {
 	return applied, nil
 }
 
+// PendingMigrations returns the embedded migrations that Migrate would apply,
+// in order, without changing the database (except creating an empty
+// schema_migrations table). It fails like Migrate when an applied migration
+// was modified.
+func (s *Store) PendingMigrations(ctx context.Context) ([]Migration, error) {
+	migs, err := LoadMigrations(migrationFS)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureMigrationsTable(ctx); err != nil {
+		return nil, err
+	}
+	sums, err := s.appliedChecksums(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Migration
+	for _, m := range migs {
+		sum, ok := sums[m.Version]
+		if !ok {
+			out = append(out, m)
+			continue
+		}
+		if sum != m.Checksum {
+			return nil, fmt.Errorf("store: migration %s was modified after being applied (checksum mismatch); "+
+				"migrations are append-only, add a new one instead", m.File)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) appliedChecksums(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT version, checksum FROM schema_migrations`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var v, sum string
+		if err := rows.Scan(&v, &sum); err != nil {
+			return nil, err
+		}
+		out[v] = sum
+	}
+	return out, rows.Err()
+}
+
+// SchemaVersion is the highest applied migration number ("" for a new,
+// empty database).
+func (s *Store) SchemaVersion(ctx context.Context) (string, error) {
+	if err := s.ensureMigrationsTable(ctx); err != nil {
+		return "", err
+	}
+	var v *string
+	if err := s.db.QueryRowContext(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&v); err != nil {
+		return "", err
+	}
+	if v == nil {
+		return "", nil
+	}
+	return *v, nil
+}
+
 // MigrationStatus lists embedded migrations and whether each has been applied,
 // plus versions recorded in the database that this binary does not know.
 func (s *Store) MigrationStatus(ctx context.Context) ([]MigrationState, []string, error) {

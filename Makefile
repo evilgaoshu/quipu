@@ -15,7 +15,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 win
 
 export CGO_ENABLED ?= 0
 
-.PHONY: all build test race lint fmt vet web web-test web-e2e cross snapshot release-check clean
+.PHONY: all build test race lint fmt vet web web-test web-e2e cross snapshot release-check contract upgrade-test upgrade-fixture docs clean
 
 all: lint test build
 
@@ -35,6 +35,28 @@ lint:
 
 fmt:
 	gofmt -w .
+
+## contract: interface-freeze tests (REST vs docs/openapi.yaml, MCP and CLI snapshots); UPDATE=1 rewrites the snapshots
+contract:
+	$(GO) test -count=1 ./internal/contract $(if $(UPDATE),-update)
+
+## upgrade-test: migrate databases made by every released version (committed fixtures, then fresh ones from GitHub Releases)
+upgrade-test:
+	$(GO) test -count=1 -run TestUpgradeFromReleasedVersions ./internal/store
+	@root=$$(mktemp -d); \
+	for v in $$(sed -e 's/#.*//' -e '/^[[:space:]]*$$/d' internal/store/testdata/released-versions.txt); do \
+		bash internal/store/testdata/upgrade/release-fixture.sh $$v $$root || exit 1; \
+	done; \
+	QUIPU_UPGRADE_FIXTURES=$$root $(GO) test -count=1 -run TestUpgradeFromReleasedVersions ./internal/store
+
+## upgrade-fixture: commit-ready fixture for a published release, e.g. make upgrade-fixture RELEASE=0.2.0
+upgrade-fixture:
+	@test -n "$(RELEASE)" || { echo "usage: make upgrade-fixture RELEASE=x.y.z"; exit 2; }
+	bash internal/store/testdata/upgrade/release-fixture.sh $(RELEASE) internal/store/testdata/upgrade --gzip
+
+## docs: build the documentation site into site/build/docs and check its links offline
+docs:
+	cd site/docsgen && $(GO) run . -repo ../.. -out ../build/docs
 
 ## web: build the React UI in web/ and copy it into internal/webui/dist for embedding
 web:

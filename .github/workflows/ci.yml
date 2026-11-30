@@ -52,6 +52,49 @@ jobs:
       - name: retrieval, extraction and hook latency regressions
         run: go test -count=1 -v -run 'TestRetrievalRegression|TestExtractionRegression|TestHookLatency' ./evals/...
 
+  upgrade:
+    # Roll-forward guarantee (docs/compatibility.md): databases created and
+    # filled by every release listed in
+    # internal/store/testdata/released-versions.txt must migrate to this code
+    # and stay readable and writable. First with the committed fixtures, then
+    # with fixtures made fresh by the published linux/amd64 binaries.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: committed fixtures
+        run: go test -count=1 -v -run TestUpgradeFromReleasedVersions ./internal/store
+      - name: fixtures from the GitHub Release binaries
+        run: |
+          root="$(mktemp -d)"
+          for v in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' internal/store/testdata/released-versions.txt); do
+            echo "::group::seed v$v"
+            bash internal/store/testdata/upgrade/release-fixture.sh "$v" "$root"
+            echo "::endgroup::"
+          done
+          QUIPU_UPGRADE_FIXTURES="$root" go test -count=1 -v -run TestUpgradeFromReleasedVersions ./internal/store
+
+  docs:
+    # The quipumem.com/docs site: renders the user docs and docs/openapi.yaml
+    # and fails on broken internal links.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: site/docsgen/go.mod
+          cache-dependency-path: site/docsgen/go.sum
+      - name: vet and test the generator
+        working-directory: site/docsgen
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: build and link-check
+        working-directory: site/docsgen
+        run: go run . -repo ../.. -out "$RUNNER_TEMP/docs"
+
   build:
     runs-on: ubuntu-latest
     strategy:

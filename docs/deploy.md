@@ -182,6 +182,13 @@ records the forwarded header separately as information only.
   projects, memories, history; never agent keys or provider keys).
 - Upgrades: rebuild or pull the new image and `docker compose up -d`.
   Database migrations run automatically at startup and only move forward.
+  Before migrating, Quipu copies the database to
+  `quipu.db.bak-<schema version>-<UTC time>` in the data directory and keeps
+  the newest three copies. To see what an upgrade will do first, run the new
+  binary with `quipu migrate --dry-run`. Downgrading is not supported: to go
+  back, stop the server, restore the backup as `quipu.db` and start the old
+  version. Within 1.x, upgrades keep the REST API, MCP tools, CLI and
+  configuration compatible; see [compatibility](compatibility.md).
 
 ## Without containers
 

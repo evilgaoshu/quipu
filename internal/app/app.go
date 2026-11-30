@@ -63,6 +63,9 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, er
 	if err != nil {
 		return nil, err
 	}
+	if rep := st.OpenReport(); len(rep.Applied) > 0 && rep.Backup != "" {
+		logger.Info("database upgraded", "migrations", rep.Applied, "backup", rep.Backup)
+	}
 	a := &App{Config: cfg, Logger: logger, Store: st}
 	a.OnClose(st.Close)
 	a.Authz = authz.New(st)
