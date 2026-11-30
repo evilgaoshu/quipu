@@ -1,0 +1,236 @@
+# Configuration reference
+
+Quipu reads its settings from three places; later ones win:
+
+1. built-in defaults,
+2. `config.toml` in the data directory (or the file given with `--config`),
+3. `QUIPU_*` environment variables.
+
+Model provider settings saved in the **Web UI** (Settings → Providers) or by `quipu init` are stored in the database and replace the `[llm]` / `[embedding]` file settings of the same kind (see [Providers](#providers)).
+
+`quipu init` writes a commented `config.toml` (mode 0600). Unknown keys are reported as warnings when the server starts, so typos do not go unnoticed. Durations are Go duration strings such as `"5s"`, `"30m"` or `"168h"`.
+
+`quipu doctor` prints the effective configuration's health: database, migrations, providers (with a live connectivity test), the vector index, hooks and the running server.
+
+## Data directory
+
+| | |
+|---|---|
+| Location | `--home DIR`, else `$QUIPU_HOME`, else `~/.quipu` |
+| `config.toml` | this file (mode 0600) |
+| `quipu.db` (+ `-wal`, `-shm`) | SQLite database: memories, versions, users, agents, keys (hashed), grants, sessions, audit log, provider settings |
+| `secret.key` | master key that encrypts provider API keys stored in the database (generated on first use, mode 0600; or set `QUIPU_SECRET_KEY`) |
+| `client.toml` | hook client settings written by `quipu install` (server URL and per-harness API keys, mode 0600) |
+| `hook.log` | hook client errors |
+| `install/*.json` | what `quipu install` changed, so that `quipu uninstall` removes exactly that |
+
+Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossless logical copy (see [deploy.md](deploy.md#backups-and-upgrades)). Without `secret.key` the stored provider API keys cannot be decrypted and have to be entered again.
+
+## Settings
+
+### `[server]`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. |
+| `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, and to mark session cookies `Secure` when it is `https`. |
+| `shutdown_timeout` | `QUIPU_SHUTDOWN_TIMEOUT` | `10s` | Grace period for in-flight requests and background jobs on shutdown. |
+
+### `[database]`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `path` | `QUIPU_DB_PATH` | `quipu.db` | SQLite file; relative paths are resolved against the data directory. |
+| `busy_timeout` | `QUIPU_DB_BUSY_TIMEOUT` | `5s` | SQLite `busy_timeout`. |
+
+### `[log]`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `level` | `QUIPU_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `format` | `QUIPU_LOG_FORMAT` | `text` | `text` or `json`. Logs go to standard error. |
+
+### `[llm]`
+
+The chat model used to extract memories from sessions. Leave `provider` empty to disable automatic extraction (sessions are still recorded).
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `provider` | `QUIPU_LLM_PROVIDER` | | `openai` (any OpenAI-compatible API: OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or `gemini` (Gemini native API). |
+| `base_url` | `QUIPU_LLM_BASE_URL` | `https://api.openai.com` / `https://generativelanguage.googleapis.com` | API base URL. A trailing `/v1` (or `/v1beta` for Gemini) is accepted. |
+| `api_key` | `QUIPU_LLM_API_KEY` | | API key. Prefer the environment variable or the Web UI over writing it into the file. Optional for `localhost` endpoints. |
+| `model` | `QUIPU_LLM_MODEL` | | Model name. Required when `provider` is set. |
+| `max_tokens` | `QUIPU_LLM_MAX_TOKENS` | `4096` | Default output budget per call. Thinking models spend part of it on reasoning; do not go below 4096 for them. |
+| `timeout` | `QUIPU_LLM_TIMEOUT` | `120s` | Per-request timeout. |
+
+### `[embedding]`
+
+The embedding model used for semantic search and injection. Leave `provider` empty for keyword-only (SQLite FTS5) search; that is a supported mode, not an error. Changing the model or dimension creates a new index space and re-embeds memories in the background.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `provider` | `QUIPU_EMBEDDING_PROVIDER` | | `openai` or `gemini`, as above. |
+| `base_url` | `QUIPU_EMBEDDING_BASE_URL` | as for `[llm]` | API base URL. |
+| `api_key` | `QUIPU_EMBEDDING_API_KEY` | | API key. |
+| `model` | `QUIPU_EMBEDDING_MODEL` | | Model name, e.g. `text-embedding-3-small` or `gemini-embedding-001`. |
+| `dim` | `QUIPU_EMBEDDING_DIM` | known per model; `768` for Gemini | Vector dimension. Required for models Quipu does not know. Gemini models are asked for this many dimensions (`outputDimensionality`). |
+| `timeout` | `QUIPU_EMBEDDING_TIMEOUT` | `30s` | Per-request timeout. |
+
+### `[index]`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `backend` | `QUIPU_INDEX_BACKEND` | `sqlite` | Vector index. `sqlite` stores float32 vectors in the database and searches them in process (target: up to about 100 000 memories). `qdrant` is reserved for a later release and currently refuses to start. |
+| `qdrant_url` | `QUIPU_QDRANT_URL` | | Reserved for the Qdrant backend. |
+| `qdrant_api_key` | `QUIPU_QDRANT_API_KEY` | | Reserved for the Qdrant backend. |
+
+### `[search]`
+
+Hybrid retrieval: keyword (FTS5) and vector results fused with reciprocal rank fusion.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `rrf_k` | `QUIPU_SEARCH_RRF_K` | `60` | RRF constant. |
+| `vector_weight` | `QUIPU_SEARCH_VECTOR_WEIGHT` | `1` | Weight of the vector results. |
+| `fts_weight` | `QUIPU_SEARCH_FTS_WEIGHT` | `0.5` | Weight of the keyword results. |
+| `candidates` | `QUIPU_SEARCH_CANDIDATES` | `50` | Results taken from each side before fusion. |
+| `query_timeout` | `QUIPU_SEARCH_QUERY_TIMEOUT` | `5s` | Limit for embedding the query; on timeout the search uses keywords only. |
+
+### `[auth]`
+
+Web UI sessions. Agents always authenticate with API keys.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `session_idle` | `QUIPU_SESSION_IDLE` | `168h` (7 days) | Sliding idle timeout (at least `1m`). |
+| `session_max_age` | `QUIPU_SESSION_MAX_AGE` | `720h` (30 days) | Absolute lifetime; must be at least `session_idle`. |
+| `cookie_secure` | `QUIPU_COOKIE_SECURE` | `false` | Always set `Secure` on the session cookie. It is set automatically for HTTPS requests, `X-Forwarded-Proto: https` and an `https` `public_url`. |
+
+### `[capture]`
+
+Session capture from harness hooks and automatic extraction.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. |
+| `retain_days` | `QUIPU_CAPTURE_RETAIN_DAYS` | `7` | Retention of raw fragments. |
+| `extract_tokens` | `QUIPU_CAPTURE_EXTRACT_TOKENS` | `8000` | Extract at the end of a turn once this many unextracted tokens have accumulated (compaction and session end always trigger extraction). |
+| `idle_timeout` | `QUIPU_CAPTURE_IDLE_TIMEOUT` | `30m` | Close and extract sessions that stopped reporting. |
+| `chunk_tokens` | `QUIPU_CAPTURE_CHUNK_TOKENS` | `12000` | Transcript size of one extraction call. |
+| `extract_max_tokens` | `QUIPU_CAPTURE_EXTRACT_MAX_TOKENS` | `8192` | LLM output budget per extraction call. |
+| `dedupe_threshold` | `QUIPU_CAPTURE_DEDUPE_THRESHOLD` | `0.92` | Cosine similarity above which an extracted memory is dropped as a duplicate. |
+| `conflict_threshold` | `QUIPU_CAPTURE_CONFLICT_THRESHOLD` | `0.85` | Similarity above which an existing memory is treated as a possible conflict; both go to review. |
+
+Whether extraction stores memories directly, sends them to review or is off is a per-project setting (`extraction`), as are the injection budgets; see the Web UI or `PUT /v1/projects/{id}/settings`.
+
+### `[inject]`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `max_chars` | `QUIPU_INJECT_MAX_CHARS` | `6000` | Hard cap per injection in characters, whatever the token budget. |
+| `min_score` | `QUIPU_INJECT_MIN_SCORE` | `0.66` | Minimum similarity between a prompt and an `auto` memory for prompt-time injection. |
+| `prompt_timeout` | `QUIPU_INJECT_PROMPT_TIMEOUT` | `1.5s` | Retrieval limit for prompt injection; then keyword results only. |
+| `min_prompt_chars` | `QUIPU_INJECT_MIN_PROMPT_CHARS` | `4` | Skip prompt injection for very short prompts ("ok", "yes"). |
+
+### `[client]`
+
+Used by CLI commands that talk to a running server (`quipu doctor`, `quipu install`).
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `server_url` | `QUIPU_SERVER_URL` | `public_url`, else the listen address | Server URL. |
+| `api_key` | `QUIPU_API_KEY` | | API key `quipu doctor` uses to check authentication. |
+| `timeout` | `QUIPU_CLIENT_TIMEOUT` | `2s` | Reserved; the hook client uses the timeouts in `client.toml`. |
+
+## Providers
+
+The LLM and embedding settings of each kind come from **one** source:
+
+- If a provider was saved in the Web UI or by `quipu init`, that stored setting is used (`source: database` in the Web UI and `quipu doctor`). Its API key is encrypted with `secret.key`. If it has no key, `api_key` from the file or environment is used.
+- Otherwise `[llm]` / `[embedding]` from the file and `QUIPU_*` variables (`source: config`).
+
+Changes in the Web UI take effect immediately, without a restart. Use the **Test** button or `quipu doctor` to check connectivity.
+
+Examples:
+
+```toml
+# OpenAI
+[llm]
+provider = "openai"
+model = "gpt-4.1-mini"
+[embedding]
+provider = "openai"
+model = "text-embedding-3-small"   # 1536 dimensions
+# keys: QUIPU_LLM_API_KEY / QUIPU_EMBEDDING_API_KEY
+
+# Gemini
+[llm]
+provider = "gemini"
+model = "gemini-2.5-flash"
+[embedding]
+provider = "gemini"
+model = "gemini-embedding-001"     # 768 dimensions by default
+
+# Local Ollama (OpenAI-compatible, no key needed on localhost)
+[embedding]
+provider = "openai"
+base_url = "http://localhost:11434"
+model = "nomic-embed-text"
+dim = 768
+```
+
+The model names are examples; use any chat or embedding model your provider offers.
+
+## `quipu init` options
+
+`quipu init` is interactive in a terminal and fully scriptable otherwise. Flags and variables:
+
+| Flag | Env | Meaning |
+|---|---|---|
+| `--username` | | Admin username (default: your OS user name, or `admin`). |
+| `--password-stdin` | `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | Admin Web login password (at least 8 characters). The variables are only applied while the admin has no password. |
+| `--provider` | `QUIPU_INIT_PROVIDER` | `openai`, `gemini` or `none`. |
+| `--base-url` | `QUIPU_INIT_BASE_URL` | Provider base URL. |
+| | `QUIPU_INIT_API_KEY` | Provider API key (environment only, so it does not end up in your shell history). |
+| `--llm-model` | `QUIPU_INIT_LLM_MODEL` | Chat model for extraction. |
+| `--embedding-model` | `QUIPU_INIT_EMBEDDING_MODEL` | Embedding model. |
+| `--embedding-dim` | | Embedding dimension for models Quipu does not know. |
+| `--skip-provider-test` | | Do not call the provider once after saving. |
+| `--non-interactive` | | Never prompt. |
+
+```sh
+QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
+  quipu init --non-interactive --provider openai \
+    --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small
+```
+
+## Other environment variables
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `QUIPU_HOME` | all commands | Data directory (default `~/.quipu`). |
+| `QUIPU_SECRET_KEY` | server | Master key for stored provider API keys: 32 bytes, base64 or hex. Overrides `secret.key`; useful when the data directory is on a shared volume. Changing it makes stored keys unreadable. |
+| `QUIPU_INIT` | `quipu serve` | `1` or `true`: initialise the data directory on start if needed (same as `serve --init`; set in the container image). |
+| `QUIPU_ADMIN_USER` | `quipu serve --init` | Admin username for container setups (default `admin`). |
+| `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | `quipu init`, `quipu serve --init` | Admin password, applied only while the admin has none. |
+| `QUIPU_API_KEY` | harnesses, hook client | Agent API key. The MCP entries written by `quipu install` read it from the harness's environment; the hook client falls back to `client.toml`. |
+| `QUIPU_URL`, `QUIPU_SERVER_URL` | hook client, Claude Code plugin | Server URL (default `http://127.0.0.1:7737`). |
+| `QUIPU_HOOK_TIMEOUT` | hook client | One timeout for every hook call (defaults: 2 s for injection, 5 s for reporting). |
+| `QUIPU_HOOK_LOG` | hook client | `debug` also logs every call with its latency to `hook.log`. |
+
+## `client.toml`
+
+Written by `quipu install --create-agent` or `--api-key` (mode 0600):
+
+```toml
+server_url = "http://127.0.0.1:7737"
+api_key = "qp_..."            # fallback key
+inject_timeout = "2s"         # optional
+report_timeout = "5s"         # optional
+
+[keys]                        # one key per harness, so each reports as its own agent
+claude-code = "qp_..."
+codex = "qp_..."
+```
+
+`QUIPU_URL` / `QUIPU_SERVER_URL` and `QUIPU_API_KEY` override it.
