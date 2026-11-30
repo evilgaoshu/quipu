@@ -1,0 +1,1275 @@
+[
+  {
+    "name": "memory_add",
+    "title": "Add a memory",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "description": "current git branch, recorded as provenance",
+          "type": "string"
+        },
+        "content": {
+          "description": "one short, self-contained statement that is still useful in future sessions (max 4000 characters, ideally under 1000); for decisions include the reason",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "absolute path of the current working directory; used to choose the project",
+          "type": "string"
+        },
+        "kind": {
+          "description": "fact | preference | decision | procedure | note",
+          "type": "string"
+        },
+        "mode": {
+          "description": "pinned (injected at every session start), auto (injected when relevant; default) or manual (only found by search)",
+          "type": "string"
+        },
+        "project": {
+          "description": "project id or name from project_list; omit to choose automatically from the repository/directory bindings",
+          "type": "string"
+        },
+        "reason": {
+          "description": "why this is worth remembering (shown in the version history)",
+          "type": "string"
+        },
+        "repo": {
+          "description": "git remote of the current repository (e.g. the output of: git remote get-url origin); used to choose the project and recorded as provenance",
+          "type": "string"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "properties": {
+            "paths": {
+              "description": "path globs within the repository, e.g. internal/store/**",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "repos": {
+              "description": "git remotes the memory applies to, e.g. github.com/org/repo; empty means every repository of the project",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "tags": {
+              "description": "free-form lowercase tags, e.g. testing, release",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "session_id": {
+          "description": "the harness session id, if known; links the memory to the session reported by Quipu hooks",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "additionalProperties": false,
+          "description": "the memory after the call; for pending_review on an existing memory this is its unchanged current state",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "fact, preference, decision, procedure or note",
+              "type": "string"
+            },
+            "mode": {
+              "description": "pinned, auto or manual",
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "redactions": {
+              "description": "types of secrets that were replaced by [REDACTED:\u003ctype\u003e] markers before storing",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "repos": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "source": {
+              "additionalProperties": false,
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "harness": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "status": {
+              "description": "active, pending, archived or deleted",
+              "type": "string"
+            },
+            "trust": {
+              "description": "human (confirmed by a person) or agent",
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "project_id",
+            "content",
+            "kind",
+            "mode",
+            "status",
+            "trust",
+            "scope",
+            "source",
+            "version",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "human-readable summary of what happened",
+          "type": "string"
+        },
+        "project": {
+          "additionalProperties": false,
+          "description": "the project written to (memory_add)",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "why this project was chosen when none was given",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "redacted": {
+          "description": "secret types removed from the text before it was stored",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "review_id": {
+          "description": "id of the review item when status is pending_review",
+          "type": "string"
+        },
+        "status": {
+          "description": "created, updated, archived, pending_review (a person must approve; nothing changed yet) or duplicate (identical memory exists; nothing written)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "memory",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "memory_archive",
+    "title": "Archive a memory",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "the memory id",
+          "type": "string"
+        },
+        "reason": {
+          "description": "why the memory no longer applies; required",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "additionalProperties": false,
+          "description": "the memory after the call; for pending_review on an existing memory this is its unchanged current state",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "fact, preference, decision, procedure or note",
+              "type": "string"
+            },
+            "mode": {
+              "description": "pinned, auto or manual",
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "redactions": {
+              "description": "types of secrets that were replaced by [REDACTED:\u003ctype\u003e] markers before storing",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "repos": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "source": {
+              "additionalProperties": false,
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "harness": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "status": {
+              "description": "active, pending, archived or deleted",
+              "type": "string"
+            },
+            "trust": {
+              "description": "human (confirmed by a person) or agent",
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "project_id",
+            "content",
+            "kind",
+            "mode",
+            "status",
+            "trust",
+            "scope",
+            "source",
+            "version",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "human-readable summary of what happened",
+          "type": "string"
+        },
+        "project": {
+          "additionalProperties": false,
+          "description": "the project written to (memory_add)",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "why this project was chosen when none was given",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "redacted": {
+          "description": "secret types removed from the text before it was stored",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "review_id": {
+          "description": "id of the review item when status is pending_review",
+          "type": "string"
+        },
+        "status": {
+          "description": "created, updated, archived, pending_review (a person must approve; nothing changed yet) or duplicate (identical memory exists; nothing written)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "memory",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "memory_get",
+    "title": "Get a memory",
+    "read_only": true,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "the memory id, e.g. from memory_search results or an injected [m:...] reference",
+          "type": "string"
+        },
+        "include_history": {
+          "description": "also return the version history (newest first)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "history": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actor_id": {
+                "type": "string"
+              },
+              "actor_type": {
+                "description": "user, agent or system",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "op": {
+                "description": "create, update, archive, restore, delete, approve, confirm or reject",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "version",
+              "op",
+              "actor_type",
+              "actor_id",
+              "content",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "memory": {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "fact, preference, decision, procedure or note",
+              "type": "string"
+            },
+            "mode": {
+              "description": "pinned, auto or manual",
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "redactions": {
+              "description": "types of secrets that were replaced by [REDACTED:\u003ctype\u003e] markers before storing",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "repos": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "source": {
+              "additionalProperties": false,
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "harness": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "status": {
+              "description": "active, pending, archived or deleted",
+              "type": "string"
+            },
+            "trust": {
+              "description": "human (confirmed by a person) or agent",
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "project_id",
+            "content",
+            "kind",
+            "mode",
+            "status",
+            "trust",
+            "scope",
+            "source",
+            "version",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "memory"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "memory_search",
+    "title": "Search memories",
+    "read_only": true,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "kinds": {
+          "description": "restrict to these kinds: fact, preference, decision, procedure, note",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "limit": {
+          "description": "maximum number of results (1-50, default 10)",
+          "type": "integer"
+        },
+        "projects": {
+          "description": "restrict to these projects (ids or names from project_list); default: every project you can read",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "query": {
+          "description": "what to look for, in natural language or keywords (any language)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "hybrid (keyword + semantic) or keyword (no embedding provider)",
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "memory": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "fact, preference, decision, procedure or note",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "description": "pinned, auto or manual",
+                    "type": "string"
+                  },
+                  "project_id": {
+                    "type": "string"
+                  },
+                  "redactions": {
+                    "description": "types of secrets that were replaced by [REDACTED:\u003ctype\u003e] markers before storing",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
+                  },
+                  "scope": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "paths": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "repos": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "tags": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "source": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_id": {
+                        "type": "string"
+                      },
+                      "branch": {
+                        "type": "string"
+                      },
+                      "excerpt": {
+                        "type": "string"
+                      },
+                      "harness": {
+                        "type": "string"
+                      },
+                      "repo": {
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "status": {
+                    "description": "active, pending, archived or deleted",
+                    "type": "string"
+                  },
+                  "trust": {
+                    "description": "human (confirmed by a person) or agent",
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "project_id",
+                  "content",
+                  "kind",
+                  "mode",
+                  "status",
+                  "trust",
+                  "scope",
+                  "source",
+                  "version",
+                  "created_at",
+                  "updated_at"
+                ],
+                "type": "object"
+              },
+              "project_name": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "signals": {
+                "additionalProperties": false,
+                "properties": {
+                  "fts_partial": {
+                    "description": "true when only some query terms matched (keyword mode)",
+                    "type": "boolean"
+                  },
+                  "fts_rank": {
+                    "description": "rank in keyword search (1 = best), absent if not matched",
+                    "type": "integer"
+                  },
+                  "vector_rank": {
+                    "description": "rank in semantic search (1 = best), absent if not matched",
+                    "type": "integer"
+                  },
+                  "vector_score": {
+                    "description": "cosine similarity of the semantic match",
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "memory",
+              "project_name",
+              "score",
+              "signals"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "results"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "memory_update",
+    "title": "Update a memory",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "the complete new content (replaces the old text; it is not appended)",
+          "type": "string"
+        },
+        "expected_version": {
+          "description": "the version you read; the update fails if the memory changed since",
+          "type": "integer"
+        },
+        "id": {
+          "description": "the memory id (from memory_search, memory_get or an injected [m:...] reference)",
+          "type": "string"
+        },
+        "kind": {
+          "description": "new kind: fact | preference | decision | procedure | note",
+          "type": "string"
+        },
+        "mode": {
+          "description": "new mode: pinned | auto | manual",
+          "type": "string"
+        },
+        "reason": {
+          "description": "why the memory is changing, e.g. 'the build moved to Go 1.25'; required, shown to reviewers and in the history",
+          "type": "string"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "description": "new scope (replaces the old one)",
+          "properties": {
+            "paths": {
+              "description": "path globs within the repository, e.g. internal/store/**",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "repos": {
+              "description": "git remotes the memory applies to, e.g. github.com/org/repo; empty means every repository of the project",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "tags": {
+              "description": "free-form lowercase tags, e.g. testing, release",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "additionalProperties": false,
+          "description": "the memory after the call; for pending_review on an existing memory this is its unchanged current state",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "fact, preference, decision, procedure or note",
+              "type": "string"
+            },
+            "mode": {
+              "description": "pinned, auto or manual",
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "redactions": {
+              "description": "types of secrets that were replaced by [REDACTED:\u003ctype\u003e] markers before storing",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "repos": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "source": {
+              "additionalProperties": false,
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "harness": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "status": {
+              "description": "active, pending, archived or deleted",
+              "type": "string"
+            },
+            "trust": {
+              "description": "human (confirmed by a person) or agent",
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "project_id",
+            "content",
+            "kind",
+            "mode",
+            "status",
+            "trust",
+            "scope",
+            "source",
+            "version",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "human-readable summary of what happened",
+          "type": "string"
+        },
+        "project": {
+          "additionalProperties": false,
+          "description": "the project written to (memory_add)",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "why this project was chosen when none was given",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "redacted": {
+          "description": "secret types removed from the text before it was stored",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "review_id": {
+          "description": "id of the review item when status is pending_review",
+          "type": "string"
+        },
+        "status": {
+          "description": "created, updated, archived, pending_review (a person must approve; nothing changed yet) or duplicate (identical memory exists; nothing written)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "memory",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_list",
+    "title": "List memory projects",
+    "read_only": true,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "absolute path of the current working directory, to report the default project for memory_add",
+          "type": "string"
+        },
+        "repo": {
+          "description": "git remote of the current repository, to report the default project for memory_add",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "default_write_error": {
+          "type": "string"
+        },
+        "default_write_project": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "why this project was chosen when none was given",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "projects": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "bindings": {
+                "description": "git remotes or paths this project applies to; empty means global",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "personal or team",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "permissions": {
+                "description": "effective permissions of the caller: read, inject, write, update, delete",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "description",
+              "permissions",
+              "bindings",
+              "archived"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    }
+  }
+]

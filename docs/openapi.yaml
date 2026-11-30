@@ -1,0 +1,2614 @@
+openapi: 3.1.0
+info:
+  title: Quipu REST API
+  version: "1"
+  summary: Memory server for coding agents
+  description: |
+    The REST API of a Quipu server, under `/v1`. This document is the
+    machine-readable contract of API version 1; it is checked against the
+    routes registered in the code by `internal/contract` on every change.
+    Compatibility rules (what may change within 1.x and how things are
+    deprecated) are in the [compatibility policy](https://github.com/evilgaoshu/quipu/blob/main/docs/compatibility.md);
+    worked curl examples are in [API by example](https://github.com/evilgaoshu/quipu/blob/main/docs/api-examples.md).
+
+    ## Conventions
+
+    - Requests and responses are JSON (UTF-8). Request bodies reject unknown
+      fields and are limited to 1 MiB unless stated otherwise.
+    - Every `/v1` response carries `Quipu-Api-Version: 1`.
+    - Authentication is either an agent API key (`Authorization: Bearer qp_…`,
+      tried first) or the Web session cookie `quipu_session`. With the cookie,
+      every request other than GET/HEAD/OPTIONS must send `X-CSRF-Token` with
+      the `csrf_token` returned by login or `GET /v1/auth/me`; otherwise 403
+      `csrf_failed`. The cookie is only accepted under `/v1`; `/mcp` only
+      takes API keys.
+    - Errors are `{"error":{"code","message","field?"}}`. `field` names the
+      request field a validation error refers to. Codes and statuses:
+      `invalid_argument` 400, `invalid_json` 400/415, `unauthenticated` 401,
+      `forbidden` 403, `csrf_failed` 403, `not_found` 404 (also for things
+      the caller may not see), `conflict` 409, `method_not_allowed` 405 (with
+      `Allow`), `payload_too_large` 413, `rate_limited` 429 (with
+      `Retry-After`), `internal` 500.
+    - Lists are `{"items":[...]}`. Paginated lists accept `limit` (default 50,
+      at most 200) and an opaque `cursor`, and return `next_cursor` while more
+      pages exist.
+    - Times are RFC 3339 in UTC with millisecond precision.
+    - A change that needs human review answers **202** with
+      `{"memory","review"}`: `memory` is the unchanged current state (a
+      `status=pending` memory for additions) and `review` the queued
+      proposal. This happens when an agent changes a `trust=human` memory, or
+      adds one to a project with `agent_write_review` enabled.
+    - Every write path replaces detected secrets with `[REDACTED:<type>]`
+      before storing (it never rejects). Memories carry the derived
+      `redactions` field and REST write responses the header
+      `X-Quipu-Redacted: <type>,…`.
+    - Deprecated operations are marked `deprecated: true` here and answer
+      with `Deprecation`, `Sunset` and `Link: <…>; rel="deprecation"` headers.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://127.0.0.1:7737
+    description: Default local server (`quipu serve`)
+security:
+  - apiKey: []
+  - session: []
+tags:
+  - name: health
+    description: Liveness and version.
+  - name: auth
+    description: Web sessions for people (cookie + CSRF token).
+  - name: projects
+    description: Projects (cords), their settings and repository bindings.
+  - name: memories
+    description: Memories (knots), their versions, archival, deletion, restore and promotion.
+  - name: reviews
+    description: The human review queue for agent changes.
+  - name: agents
+    description: Agents, their API keys and per-project grants.
+  - name: search
+    description: Hybrid (FTS5 + vector) search and the vector index.
+  - name: settings
+    description: Model provider settings (administrators).
+  - name: hooks
+    description: Harness hook events, sessions and the injection log.
+  - name: teams
+    description: Teams, members and invitations.
+  - name: users
+    description: User accounts.
+  - name: audit
+    description: The audit log.
+  - name: import-export
+    description: Import and export of memories.
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Health check
+      description: Public. Reports the server version, the REST API version and database reachability.
+      security: []
+      responses:
+        "200":
+          description: Healthy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+        "503":
+          description: The database is unavailable (`status=degraded`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+
+  # ---------------------------------------------------------------- auth
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with a username and password
+      description: |
+        Public. Sets the `quipu_session` cookie (HttpOnly, SameSite=Lax; Secure
+        on HTTPS). Usernames are case-insensitive. Every failure is 401
+        `invalid username or password`. Failed attempts are rate limited per
+        client IP (burst 20, one more every ~6 s) and per username (burst 10,
+        one more every ~30 s); beyond that 429 with `Retry-After`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LoginRequest"}
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LoginResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Sign out
+      description: Public, so that a stale cookie can always be cleared; while the session is valid the CSRF token is required. Deletes the session and clears the cookie.
+      security: []
+      responses:
+        "204": {description: Signed out.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: The authenticated principal
+      description: Works with an API key or a session. `csrf_token` and `session_expires_at` are only returned for cookie authentication.
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change your own password
+      description: Users only. A wrong old password is 403; the new one needs 8–256 characters. All of the user's other sessions are signed out; the current one stays.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasswordChange"}
+      responses:
+        "204": {description: Changed.}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ------------------------------------------------------------- projects
+  /v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: List visible projects
+      description: Projects the caller can see, archived ones included, with the caller's effective permissions.
+      responses:
+        "200":
+          description: Projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ProjectAccess"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create a project
+      description: |
+        Users only. Names are unique per owner among unarchived projects
+        (case-insensitive; duplicates are 409). `kind=team` needs `team_id`
+        and the caller must be an owner or admin of that team (403; 404 for
+        teams the caller cannot see).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectAccess"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: Get a project
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectAccess"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      summary: Rename or describe a project
+      description: Needs manage rights. Archived projects can be patched too (name and description are metadata).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectAccess"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/archive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [projects]
+      operationId: archiveProject
+      summary: Archive a project
+      description: Needs manage rights. Memories of an archived project are read-only (effective permission `read`); metadata, settings and bindings can still be managed.
+      responses:
+        "200":
+          description: Archived.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectAccess"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/unarchive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [projects]
+      operationId: unarchiveProject
+      summary: Unarchive a project
+      description: Needs manage rights.
+      responses:
+        "200":
+          description: Unarchived.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectAccess"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/settings:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [projects]
+      operationId: getProjectSettings
+      summary: Effective project settings
+      description: Anyone who can see the project can read them (hooks read them with an agent key).
+      responses:
+        "200":
+          description: Settings resolved against the defaults for the project kind.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectSettings"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [projects]
+      operationId: putProjectSettings
+      summary: Replace project settings
+      description: Needs manage rights. Replaces all overrides; omitted fields revert to the default for the project kind.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectSettingsUpdate"}
+      responses:
+        "200":
+          description: The new effective settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectSettings"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/bindings:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [projects]
+      operationId: listBindings
+      summary: List a project's bindings
+      responses:
+        "200":
+          description: Bindings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Binding"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [projects]
+      operationId: createBinding
+      summary: Bind a project to a repository or path
+      description: Needs manage rights. Duplicates are 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BindingCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Binding"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/bindings/{binding_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: binding_id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [projects]
+      operationId: deleteBinding
+      summary: Remove a binding
+      description: Needs manage rights.
+      responses:
+        "204": {description: Removed.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/projects/{id}/memories:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [memories]
+      operationId: listProjectMemories
+      summary: List a project's memories
+      description: |
+        Needs `read`. Newest `updated_at` first, keyset pagination. Filters
+        take several values separated by commas or as repeated parameters.
+      parameters:
+        - $ref: "#/components/parameters/KindFilter"
+        - $ref: "#/components/parameters/ModeFilter"
+        - $ref: "#/components/parameters/TrustFilter"
+        - $ref: "#/components/parameters/StatusFilter"
+        - $ref: "#/components/parameters/KeywordFilter"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of memories.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MemoryPage"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [memories]
+      operationId: createMemory
+      summary: Add a memory
+      description: |
+        Needs `write`. Users write `trust=human`; agents write `trust=agent`
+        with `source.agent_id` set to themselves. Answers 202 when the
+        project sends agent writes to review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemoryCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            X-Quipu-Redacted: {$ref: "#/components/headers/Redacted"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Memory"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ------------------------------------------------------------- memories
+  /v1/memories:
+    get:
+      tags: [memories]
+      operationId: listMemories
+      summary: List memories across projects
+      description: Like the per-project list, over several projects. Omitting `project_id` means every project the caller can read; naming one it cannot read is 404.
+      parameters:
+        - name: project_id
+          in: query
+          description: Project ids, comma separated or repeated.
+          schema: {type: array, items: {type: string}}
+          style: form
+          explode: true
+        - $ref: "#/components/parameters/KindFilter"
+        - $ref: "#/components/parameters/ModeFilter"
+        - $ref: "#/components/parameters/TrustFilter"
+        - $ref: "#/components/parameters/StatusFilter"
+        - $ref: "#/components/parameters/KeywordFilter"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of memories.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MemoryPage"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [memories]
+      operationId: getMemory
+      summary: Get a memory
+      description: Needs `read`.
+      responses:
+        "200":
+          description: The memory.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Memory"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [memories]
+      operationId: updateMemory
+      summary: Edit a memory
+      description: |
+        Needs `update`. Creates a new version. A user's edit sets
+        `trust=human`; an agent's edit of a `trust=human` memory is queued
+        (202). `expected_version` that does not match is 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemoryUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          headers:
+            X-Quipu-Redacted: {$ref: "#/components/headers/Redacted"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Memory"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [memories]
+      operationId: purgeMemory
+      summary: Permanently delete a memory
+      description: |
+        Users only (agents get 403 even with `delete`) and needs `delete`.
+        Removes the memory with its versions and reviews; the audit log keeps
+        an entry without the content. The reason may be sent in the body or
+        as `?reason=`.
+      parameters:
+        - {$ref: "#/components/parameters/ReasonQuery"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Reason"}
+      responses:
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/archive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: archiveMemory
+      summary: Archive a memory
+      description: Needs `update`. Already archived is 409. The body is optional.
+      parameters: [{$ref: "#/components/parameters/ReasonQuery"}]
+      requestBody: {$ref: "#/components/requestBodies/OptionalReason"}
+      responses:
+        "200": {$ref: "#/components/responses/MemoryOK"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/unarchive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: unarchiveMemory
+      summary: Unarchive a memory
+      description: Needs `update`. Records a `restore` version; not archived is 409.
+      parameters: [{$ref: "#/components/parameters/ReasonQuery"}]
+      requestBody: {$ref: "#/components/requestBodies/OptionalReason"}
+      responses:
+        "200": {$ref: "#/components/responses/MemoryOK"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/delete:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: deleteMemory
+      summary: Soft-delete a memory
+      description: Needs `delete`. Undo with `POST /v1/memories/{id}/restore` and `{"version":0}`.
+      parameters: [{$ref: "#/components/parameters/ReasonQuery"}]
+      requestBody: {$ref: "#/components/requestBodies/OptionalReason"}
+      responses:
+        "200": {$ref: "#/components/responses/MemoryOK"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/restore:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: restoreMemory
+      summary: Restore an earlier version
+      description: Needs `update` (and `delete` to undo a soft delete). `version` 0 restores the latest version that was not deleted. The restore is itself a new version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Restore"}
+      responses:
+        "200": {$ref: "#/components/responses/MemoryOK"}
+        "202": {$ref: "#/components/responses/Queued"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/versions:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [memories]
+      operationId: listMemoryVersions
+      summary: Version history
+      description: Needs `read`. Newest first.
+      responses:
+        "200":
+          description: Versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/MemoryVersion"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/promote:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: promoteMemory
+      summary: Copy a memory into a team project
+      description: |
+        Users only. Needs `read` on the source (and `update` with
+        `archive_source`) and `write` on the target, which must be a team
+        project other than the source's (400, `field=project_id`). The source
+        must be active (409); an active or pending memory with the same
+        content in the target is 409. The copy is `trust=human`, version 1,
+        with `promoted_from`; the source lists it in `promoted_to`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Promote"}
+      responses:
+        "201":
+          description: Promoted.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PromoteResult"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/memories/{id}/confirm:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [memories]
+      operationId: confirmMemory
+      summary: Confirm an agent's memory
+      description: Users only, needs `update`. Sets `trust=human` with a `confirm` version (no change if already human). Pending memories are 409 (use the review queue).
+      parameters: [{$ref: "#/components/parameters/ReasonQuery"}]
+      requestBody: {$ref: "#/components/requestBodies/OptionalReason"}
+      responses:
+        "200": {$ref: "#/components/responses/MemoryOK"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # -------------------------------------------------------------- reviews
+  /v1/reviews:
+    get:
+      tags: [reviews]
+      operationId: listReviews
+      summary: List reviews
+      description: Users who can manage the project only (agents 403). Newest first.
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [pending, approved, rejected, superseded, all], default: pending}
+        - {name: project_id, in: query, schema: {type: string}}
+        - {name: memory_id, in: query, schema: {type: string}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of reviews.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ReviewView"}}
+                  next_cursor: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/reviews/count:
+    get:
+      tags: [reviews]
+      operationId: countReviews
+      summary: Count pending reviews
+      description: Only counts projects the caller can review. Meant for badges.
+      parameters:
+        - {name: project_id, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Counts.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReviewCount"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/reviews/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [reviews]
+      operationId: getReview
+      summary: Get a review
+      responses:
+        "200":
+          description: The review.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReviewView"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/reviews/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [reviews]
+      operationId: approveReview
+      summary: Approve a proposal
+      description: Applies the proposal; the memory becomes `trust=human` with a new version by the reviewer. `edited_content` replaces the proposed content (add and update only). Decided reviews are 409. The body is optional.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Approve"}
+      responses:
+        "200": {$ref: "#/components/responses/Decision"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/reviews/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [reviews]
+      operationId: rejectReview
+      summary: Reject a proposal
+      description: Rejecting an `add` soft-deletes the pending memory (`op=reject`; the owner can restore it); other proposals leave the memory unchanged.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Reject"}
+      responses:
+        "200": {$ref: "#/components/responses/Decision"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # --------------------------------------------------------------- agents
+  /v1/agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      summary: List agents
+      description: A user sees their own agents; an agent key sees only itself.
+      responses:
+        "200":
+          description: Agents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Agent"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [agents]
+      operationId: createAgent
+      summary: Create an agent
+      description: Users only. Names are unique per user (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [agents]
+      operationId: getAgent
+      summary: Get an agent
+      description: Other users' agents are 404; an agent key can read itself.
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [agents]
+      operationId: updateAgent
+      summary: Update or disable an agent
+      description: Users only. `disabled=true` stops all of the agent's keys at once; `false` re-enables them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [agents]
+      operationId: deleteAgent
+      summary: Delete an agent
+      description: Users only. Deletes the agent with its keys, grants and harness sessions; its memories stay (with `source.agent_id` cleared).
+      responses:
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{id}/keys:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [agents]
+      operationId: listAgentKeys
+      summary: List an agent's API keys
+      description: Users only. Metadata only; the key itself is never returned again.
+      responses:
+        "200":
+          description: Keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/APIKey"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [agents]
+      operationId: createAgentKey
+      summary: Create an API key
+      description: Users only. The plaintext key is in the response exactly once. The body is optional.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/KeyCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CreatedKey"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{id}/keys/{key_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: key_id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [agents]
+      operationId: revokeAgentKey
+      summary: Revoke an API key
+      description: Users only. Immediate and idempotent.
+      responses:
+        "204": {description: Revoked.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{id}/grants:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [agents]
+      operationId: listAgentGrants
+      summary: List an agent's grants
+      description: Users only. `effective` is the grant intersected with the owner's role in the project.
+      responses:
+        "200": {$ref: "#/components/responses/Grants"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [agents]
+      operationId: putAgentGrants
+      summary: Replace an agent's grants
+      description: |
+        Users only. Replaces the whole set in one transaction: grants not
+        listed are removed, and if any entry is invalid nothing changes. Only
+        projects where the owner has a role can be granted (404/403). A bare
+        JSON array of grants is accepted too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {$ref: "#/components/schemas/GrantsPut"}
+                - {type: array, items: {$ref: "#/components/schemas/GrantInput"}}
+      responses:
+        "200": {$ref: "#/components/responses/Grants"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # --------------------------------------------------------------- search
+  /v1/search:
+    post:
+      tags: [search]
+      operationId: search
+      summary: Search memories
+      description: |
+        Agents and users; needs `read` on the projects searched (all readable
+        projects when `project_ids` is empty; naming an unreadable one is
+        404). `mode=hybrid` fuses vector search and FTS5 (AND semantics) with
+        RRF; `mode=keyword` is used without an embedding provider or when the
+        query embedding fails (then with `notice`), and falls back to partial
+        keyword matches (`signals.fts_partial`). Results are re-checked
+        against SQLite for status and permissions before they count towards
+        `limit`. Each returned memory's `use_count` and `last_used_at` are
+        updated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SearchRequest"}
+      responses:
+        "200":
+          description: Results, best first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SearchResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/index/status:
+    get:
+      tags: [search]
+      operationId: getIndexStatus
+      summary: Vector index status
+      description: Users only.
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/IndexStatus"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/index/rebuild:
+    post:
+      tags: [search]
+      operationId: rebuildIndex
+      summary: Rebuild the vector index
+      description: Administrators only. By default only missing and stale vectors are computed; `force` recomputes all. The body is optional.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RebuildRequest"}
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RebuildQueued"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ------------------------------------------------------------- settings
+  /v1/settings/providers:
+    get:
+      tags: [settings]
+      operationId: getProviders
+      summary: Model provider settings
+      description: Administrators only (agent keys 403). API keys are never returned, only whether one is set.
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Providers"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [settings]
+      operationId: putProviders
+      summary: Change model provider settings
+      description: |
+        Administrators only. Each part is optional. `api_key` omitted keeps
+        the stored key, `""` clears it (falling back to the config file or
+        environment). `provider: none` turns the feature off. Validation
+        errors are 400 and change nothing. Settings stored here take
+        precedence over `config.toml` and `QUIPU_*` variables; stored keys are
+        encrypted with AES-256-GCM. A change of embedding model starts a
+        background rebuild into a new vector space (`reindex_job_id`); the old
+        model keeps serving until it completes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProvidersPut"}
+      responses:
+        "200":
+          description: The new settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Providers"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/settings/providers/test:
+    post:
+      tags: [settings]
+      operationId: testProvider
+      summary: Test the effective provider once
+      description: Administrators only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProviderTest"}
+      responses:
+        "200":
+          description: Outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: {type: boolean}
+                  latency_ms: {type: integer}
+                  detail: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ---------------------------------------------------------------- hooks
+  /v1/hooks/{harness}:
+    parameters:
+      - name: harness
+        in: path
+        required: true
+        schema: {type: string, enum: [claude-code, codex, gemini-cli, antigravity, cursor]}
+        description: Aliases are accepted (`claude`, `codex-cli`, `gemini`, `agy`).
+    post:
+      tags: [hooks]
+      operationId: postHookEvent
+      summary: Deliver a harness hook event
+      description: |
+        Agent API keys only (users 403). The body is the harness's own hook
+        input JSON, unchanged (`session_id`, `cwd`, `hook_event_name`,
+        `prompt`, `last_assistant_message`, …; unknown fields are ignored), up
+        to 4 MiB, so a Claude Code `type: http` hook can post here directly.
+        The `quipu hook` client adds a `quipu` object (repository, branch,
+        redacted transcript messages and offsets).
+
+        Events map to `session-start` (SessionStart), `prompt`
+        (UserPromptSubmit, Gemini BeforeAgent), `turn-end` (Stop, Gemini
+        AfterAgent/PreCompress), `pre-compact` (PreCompact) and `session-end`
+        (SessionEnd); other events answer `{}`. Injection failures are logged
+        and answered with an empty injection (fail open).
+
+        Without the `quipu` field the response is the harness hook output
+        itself, e.g. `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<quipu-memories …>"}}`
+        or `{}`. With it (or `?client=1`) the response is
+        HookClientResponse.
+      parameters:
+        - name: client
+          in: query
+          description: Answer with HookClientResponse even without the `quipu` field.
+          schema: {type: string, enum: ["1"]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              properties:
+                session_id: {type: string}
+                transcript_path: {type: string}
+                cwd: {type: string}
+                hook_event_name: {type: string}
+                prompt: {type: string}
+                last_assistant_message: {type: string}
+                quipu: {$ref: "#/components/schemas/HookClientField"}
+      responses:
+        "200":
+          description: The hook output for the harness, or HookClientResponse for the quipu client.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/HookClientResponse"}
+                  - {type: object, additionalProperties: true, description: Harness hook output (may be empty).}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sessions:
+    get:
+      tags: [hooks]
+      operationId: listSessions
+      summary: List harness sessions
+      description: Users see the sessions of all their agents, agents only their own. Newest `last_seen_at` first.
+      parameters:
+        - {name: agent_id, in: query, schema: {type: string}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Session"}}
+                  next_cursor: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sessions/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [hooks]
+      operationId: getSession
+      summary: Get a session with its injections and extraction runs
+      parameters:
+        - name: events
+          in: query
+          description: Include the stored, redacted fragments (none when retention is `none` or expired).
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionDetail"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/injections:
+    get:
+      tags: [hooks]
+      operationId: listInjections
+      summary: The injection log
+      description: Newest first. Without `session_id`, the injections of every agent the caller can see. Only injections that actually injected something are logged.
+      parameters:
+        - {name: session_id, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
+      responses:
+        "200":
+          description: Injections.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Injection"}}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ---------------------------------------------------------------- teams
+  /v1/teams:
+    get:
+      tags: [teams]
+      operationId: listTeams
+      summary: List your teams
+      description: Users only. Teams the caller belongs to, archived ones included; instance administrators may pass `all=true`.
+      parameters:
+        - {name: all, in: query, schema: {type: boolean}}
+      responses:
+        "200":
+          description: Teams.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Team"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [teams]
+      operationId: createTeam
+      summary: Create a team
+      description: Any user; the caller becomes the owner. Team names are unique (case-insensitive, 409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TeamCreate"}
+      responses:
+        "201": {$ref: "#/components/responses/TeamCreated"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [teams]
+      operationId: getTeam
+      summary: Get a team
+      description: Members and instance administrators.
+      responses:
+        "200": {$ref: "#/components/responses/TeamOK"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [teams]
+      operationId: updateTeam
+      summary: Rename or describe a team
+      description: Owners and admins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TeamUpdate"}
+      responses:
+        "200": {$ref: "#/components/responses/TeamOK"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [teams]
+      operationId: deleteTeam
+      summary: Delete an empty team
+      description: Owners only, and only when the team has no projects (archived included); otherwise 409, archive instead.
+      responses:
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/archive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [teams]
+      operationId: archiveTeam
+      summary: Archive a team
+      description: Owners only. While archived nobody, members included, has any permission on the team's projects.
+      responses:
+        "200": {$ref: "#/components/responses/TeamOK"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/unarchive:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [teams]
+      operationId: unarchiveTeam
+      summary: Unarchive a team
+      description: Owners only.
+      responses:
+        "200": {$ref: "#/components/responses/TeamOK"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/members:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [teams]
+      operationId: listTeamMembers
+      summary: List members
+      description: Any member. Sorted by role, then username.
+      responses:
+        "200":
+          description: Members.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Member"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [teams]
+      operationId: addTeamMember
+      summary: Add a member
+      description: Owners and admins. Existing members are 409 (use PATCH); disabled users 400. Only owners can grant the owner role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemberAdd"}
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Member"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/members/{user_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: user_id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [teams]
+      operationId: setTeamMemberRole
+      summary: Change a member's role
+      description: Owners and admins; only owners change owner roles. The last owner cannot be demoted (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemberRole"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Member"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [teams]
+      operationId: removeTeamMember
+      summary: Remove a member (or leave)
+      description: Owners and admins; members may remove themselves. The last owner cannot leave (409). The removed member's agents lose their grants on the team's projects.
+      responses:
+        "204": {description: Removed.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/invites:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [teams]
+      operationId: listTeamInvites
+      summary: List invitations
+      description: Owners and admins. Newest first; never includes the codes.
+      responses:
+        "200":
+          description: Invitations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Invite"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [teams]
+      operationId: createTeamInvite
+      summary: Create an invitation
+      description: Owners and admins. The code is returned only here (only its SHA-256 is stored). Lifetime between one minute and 720 hours, default 168. Invitations are single-use. The body is optional.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/InviteCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CreatedInvite"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/teams/{id}/invites/{invite_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: invite_id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [teams]
+      operationId: revokeTeamInvite
+      summary: Revoke an unused invitation
+      description: Owners and admins.
+      responses:
+        "204": {description: Revoked.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/invites/{code}:
+    parameters:
+      - {name: code, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [teams]
+      operationId: previewInvite
+      summary: Preview an invitation
+      description: Public. Invalid, expired, used and revoked codes are all 404.
+      security: []
+      responses:
+        "200":
+          description: The invitation.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InvitePreview"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/invites/accept:
+    post:
+      tags: [teams]
+      operationId: acceptInvite
+      summary: Accept an invitation
+      description: Signed-in users. Joins with the invitation's role; already a member is 409, invalid codes 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/InviteAccept"}
+      responses:
+        "200": {$ref: "#/components/responses/TeamOK"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/invites/signup:
+    post:
+      tags: [teams]
+      operationId: signupWithInvite
+      summary: Create an account with an invitation
+      description: Public. Creates a regular user with a personal project and joins the team in one transaction; then sign in with `POST /v1/auth/login`. A taken username is 400 (`field=username`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Signup"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SignupResult"}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ---------------------------------------------------------------- users
+  /v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List users
+      description: Users only. Administrators see everyone with every field; others see themselves and their teammates, without other people's `email` and `has_password`.
+      parameters:
+        - name: ids
+          in: query
+          description: Only these users (comma separated or repeated), for resolving names.
+          schema: {type: array, items: {type: string}}
+          style: form
+          explode: true
+        - name: include_disabled
+          in: query
+          schema: {type: boolean, default: true}
+      responses:
+        "200":
+          description: Users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/User"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a user
+      description: Administrators only. Also creates the user's personal project.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UserCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/User"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/users/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Get a user
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/User"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Update a user
+      description: |
+        Users may change their own `display_name` and `email`; everything
+        else needs an administrator. Administrators cannot disable or demote
+        themselves, and the last enabled administrator cannot be disabled or
+        demoted (409). Disabling signs out every Web session of the user and
+        stops all of their agents' keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UserUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/User"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/users/{id}/password:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [users]
+      operationId: setUserPassword
+      summary: Set a user's password
+      description: Administrators only; signs out all of the user's sessions. To change your own password use `POST /v1/auth/password`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UserPassword"}
+      responses:
+        "204": {description: Set.}
+        default: {$ref: "#/components/responses/Error"}
+
+  # ---------------------------------------------------------------- audit
+  /v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Query the audit log
+      description: |
+        Users only. Newest first. Administrators see everything; other users
+        see entries of their personal projects, of team projects and teams
+        they own or administer, and entries outside projects performed by
+        themselves or their agents. Naming an invisible `project_id` is 404.
+        `meta` summarises changes and never contains secrets or memory
+        content (only `content_hash` and `content_len`).
+      parameters:
+        - {name: actor_type, in: query, schema: {type: string, enum: [user, agent, system]}}
+        - {name: actor_id, in: query, schema: {type: string}}
+        - {name: project_id, in: query, schema: {type: string}}
+        - name: action
+          in: query
+          description: Actions, comma separated or repeated; a trailing `.` or `*` matches a prefix (`memory.`).
+          schema: {type: array, items: {type: string}}
+          style: form
+          explode: true
+        - {name: target_type, in: query, schema: {type: string}}
+        - {name: target_id, in: query, schema: {type: string}}
+        - {name: since, in: query, description: "Inclusive; RFC 3339 or YYYY-MM-DD.", schema: {type: string}}
+        - {name: until, in: query, description: "Exclusive; RFC 3339 or YYYY-MM-DD.", schema: {type: string}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+                  next_cursor: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+
+  # -------------------------------------------------------- import-export
+  /v1/import:
+    post:
+      tags: [import-export]
+      operationId: importMemories
+      summary: Import memories
+      description: |
+        Users only; needs `write` on the target projects. Send the file as
+        `multipart/form-data` (field `file`, options as form fields) or as the
+        raw request body with options in the query. Up to 64 MiB. The whole
+        import is one transaction; `dry_run` computes the full report and
+        rolls back. Content is redacted like every other write.
+      parameters:
+        - {name: format, in: query, description: Detected from the content and file name when omitted., schema: {type: string, enum: [quipu-jsonl, mem0, markdown]}}
+        - {name: project_id, in: query, description: Target project; otherwise taken from the file or `project_by`., schema: {type: string}}
+        - {name: dry_run, in: query, schema: {type: boolean}}
+        - {name: project_by, in: query, description: How Mem0 records map to projects., schema: {type: string, enum: [app, agent, user]}}
+        - {name: filename, in: query, description: File name for detection and Markdown titles (non-multipart)., schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, contentMediaType: application/octet-stream}
+                format: {type: string}
+                project_id: {type: string}
+                dry_run: {type: string}
+                project_by: {type: string}
+          application/x-ndjson:
+            schema: {type: string}
+          application/json:
+            schema: {}
+          text/markdown:
+            schema: {type: string}
+      responses:
+        "200":
+          description: The import report.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportReport"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/export:
+    get:
+      tags: [import-export]
+      operationId: exportMemories
+      summary: Export memories
+      description: |
+        Users only; needs `read`. Agents, keys, grants and provider secrets
+        are never exported. quipu-jsonl (lossless, with history) is an
+        `application/x-ndjson` attachment; Markdown is `text/markdown` for one
+        project and a zip with one file per project otherwise.
+      parameters:
+        - name: project_id
+          in: query
+          description: Project ids (comma separated or repeated); every readable project when omitted.
+          schema: {type: array, items: {type: string}}
+          style: form
+          explode: true
+        - {name: format, in: query, schema: {type: string, enum: [quipu-jsonl, markdown], default: quipu-jsonl}}
+        - name: status
+          in: query
+          description: "`all` or comma-separated statuses; quipu-jsonl defaults to all, Markdown to `active`."
+          schema: {type: string}
+      responses:
+        "200":
+          description: The export.
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+            text/markdown:
+              schema: {type: string}
+            application/zip:
+              schema: {type: string, contentMediaType: application/zip}
+        default: {$ref: "#/components/responses/Error"}
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: qp_<key>
+      description: An agent API key (`quipu agent create`, `POST /v1/agents/{id}/keys`). Only its SHA-256 hash is stored.
+    session:
+      type: apiKey
+      in: cookie
+      name: quipu_session
+      description: Web session from `POST /v1/auth/login`. Non-GET requests also need the `X-CSRF-Token` header.
+
+  headers:
+    Redacted:
+      description: Comma-separated kinds of secrets that were replaced by `[REDACTED:<type>]` before storing.
+      schema: {type: string}
+
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      description: The resource id (a ULID).
+      schema: {type: string}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      description: The opaque `next_cursor` of the previous page.
+      schema: {type: string}
+    ReasonQuery:
+      name: reason
+      in: query
+      description: Accepted for compatibility; the `reason` in the body wins.
+      schema: {type: string}
+    KindFilter:
+      name: kind
+      in: query
+      schema: {type: array, items: {$ref: "#/components/schemas/MemoryKind"}}
+      style: form
+      explode: true
+    ModeFilter:
+      name: mode
+      in: query
+      schema: {type: array, items: {$ref: "#/components/schemas/MemoryMode"}}
+      style: form
+      explode: true
+    TrustFilter:
+      name: trust
+      in: query
+      schema: {$ref: "#/components/schemas/Trust"}
+    StatusFilter:
+      name: status
+      in: query
+      description: "Default `active`; `all` for every status. Agents never see `deleted`."
+      schema: {type: array, items: {type: string, enum: [active, pending, archived, deleted, all]}}
+      style: form
+      explode: true
+    KeywordFilter:
+      name: q
+      in: query
+      description: Keywords (FTS5, all terms must match); results stay ordered by update time. Use `POST /v1/search` for relevance.
+      schema: {type: string}
+
+  requestBodies:
+    OptionalReason:
+      required: false
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Reason"}
+
+  responses:
+    Error:
+      description: An error (see the conventions above).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    MemoryOK:
+      description: The memory after the change.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Memory"}
+    Queued:
+      description: The change was queued for human review; the memory is unchanged.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Queued"}
+    Decision:
+      description: The decided review and the memory after the decision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [review]
+            properties:
+              review: {$ref: "#/components/schemas/ReviewView"}
+              memory: {$ref: "#/components/schemas/Memory"}
+    Grants:
+      description: The agent's grants.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              items: {type: array, items: {$ref: "#/components/schemas/Grant"}}
+    TeamOK:
+      description: The team.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Team"}
+    TeamCreated:
+      description: Created.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Team"}
+
+  schemas:
+    # ---- shared
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC, millisecond precision.
+    Perms:
+      type: array
+      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete.
+      items: {type: string, enum: [read, inject, write, update, delete]}
+    MemoryKind: {type: string, enum: [fact, preference, decision, procedure, note]}
+    MemoryMode:
+      type: string
+      enum: [pinned, auto, manual]
+      description: "`pinned` injected whenever the scope matches, `auto` when relevant, `manual` only through search."
+    MemoryStatus: {type: string, enum: [active, pending, archived, deleted]}
+    Trust:
+      type: string
+      enum: [human, agent]
+      description: "`human`: written, edited or approved by a person."
+    Role: {type: string, enum: [owner, admin, member, viewer]}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        field: {type: string, description: The request field a validation error refers to.}
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: {$ref: "#/components/schemas/Error"}
+    Health:
+      type: object
+      required: [status, version, api_version, db]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        version: {type: string, description: The server's release version.}
+        api_version: {type: string, description: The REST API major version (the `Quipu-Api-Version` header).}
+        db: {type: string, enum: [ok, unavailable]}
+    Actor:
+      type: object
+      required: [type, id]
+      properties:
+        type: {type: string, enum: [user, agent, system]}
+        id: {type: string}
+    Principal:
+      type: object
+      required: [type, user_id]
+      properties:
+        type: {type: string, enum: [user, agent]}
+        user_id: {type: string, description: "The user, or the agent's owner."}
+        username: {type: string}
+        is_admin: {type: boolean}
+        agent_id: {type: string}
+        agent_name: {type: string}
+        key_id: {type: string}
+
+    # ---- auth
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+    LoginResponse:
+      type: object
+      required: [user, csrf_token, expires_at]
+      properties:
+        user: {$ref: "#/components/schemas/User"}
+        csrf_token: {type: string}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+    Me:
+      type: object
+      required: [principal]
+      properties:
+        principal: {$ref: "#/components/schemas/Principal"}
+        user: {$ref: "#/components/schemas/User"}
+        agent: {$ref: "#/components/schemas/Agent"}
+        csrf_token: {type: string, description: Only for cookie authentication.}
+        session_expires_at: {$ref: "#/components/schemas/Timestamp"}
+    PasswordChange:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password: {type: string}
+        new_password: {type: string, minLength: 8, maxLength: 256}
+
+    # ---- projects
+    Project:
+      type: object
+      required: [id, kind, name, description, settings, bindings, created_at, updated_at]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [personal, team]}
+        owner_user_id: {type: string, description: Personal projects.}
+        team_id: {type: string, description: Team projects.}
+        name: {type: string}
+        description: {type: string}
+        settings: {$ref: "#/components/schemas/ProjectSettingsOverride"}
+        bindings: {type: array, items: {$ref: "#/components/schemas/Binding"}}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        archived_at: {$ref: "#/components/schemas/Timestamp"}
+    ProjectSettingsOverride:
+      type: object
+      description: The stored overrides only (internal names). Read the effective values with `GET /v1/projects/{id}/settings`.
+      properties:
+        auto_capture: {type: boolean}
+        auto_capture_review: {type: boolean}
+        agent_write_review: {type: boolean}
+        inject_min_trust: {$ref: "#/components/schemas/Trust"}
+        session_start_budget: {type: integer}
+        prompt_budget: {type: integer}
+        auto_inject_limit: {type: integer}
+    ProjectAccess:
+      type: object
+      required: [project, perms, can_manage]
+      properties:
+        project: {$ref: "#/components/schemas/Project"}
+        perms: {$ref: "#/components/schemas/Perms"}
+        can_manage:
+          type: boolean
+          description: The caller may change settings, bindings and archival (personal owner, team owner or admin; never an agent).
+    ProjectCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        kind: {type: string, enum: [personal, team], default: personal}
+        team_id: {type: string}
+        description: {type: string}
+        bindings: {type: array, items: {$ref: "#/components/schemas/BindingCreate"}}
+    ProjectUpdate:
+      type: object
+      properties:
+        name: {type: string}
+        description: {type: string}
+    Binding:
+      type: object
+      required: [id, project_id, type, pattern, created_at]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        type: {type: string, enum: [git_remote, path]}
+        pattern: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    BindingCreate:
+      type: object
+      required: [type]
+      description: |
+        `git_remote` accepts any remote URL form and normalises it to
+        `host/org/repo` (`repo` is an alias). `path` is an absolute directory
+        prefix and may contain `path.Match` globs. `value` is an alias of
+        `pattern`. Projects without bindings apply everywhere.
+      properties:
+        type: {type: string, enum: [git_remote, repo, path]}
+        pattern: {type: string}
+        value: {type: string}
+    ProjectSettings:
+      type: object
+      required: [inject_budget_tokens, prompt_budget_tokens, auto_inject_limit, extraction, agent_write_review, inject_trust]
+      properties:
+        inject_budget_tokens: {type: integer, minimum: 1, maximum: 100000, description: Token budget of the session-start injection (default 1500).}
+        prompt_budget_tokens: {type: integer, minimum: 1, maximum: 100000, description: Token budget of each per-prompt injection (default 800).}
+        auto_inject_limit: {type: integer, minimum: 1, maximum: 100, description: At most this many `auto` memories per injection (default 8).}
+        extraction: {type: string, enum: ["on", review, "off"], description: "Automatic extraction: store, send to review, or off (personal `on`, team `review`)."}
+        agent_write_review: {type: boolean, description: "Explicit agent writes go to review (personal false, team true)."}
+        inject_trust: {type: string, enum: [any, human], description: "Minimum trust to inject into other people's sessions (personal `any`, team `human`)."}
+    ProjectSettingsUpdate:
+      type: object
+      description: Any subset of ProjectSettings; omitted fields revert to the default.
+      properties:
+        inject_budget_tokens: {type: integer}
+        prompt_budget_tokens: {type: integer}
+        auto_inject_limit: {type: integer}
+        extraction: {type: string, enum: ["on", review, "off"]}
+        agent_write_review: {type: boolean}
+        inject_trust: {type: string, enum: [any, human]}
+
+    # ---- memories
+    Scope:
+      type: object
+      description: Where a memory applies (empty means everywhere in its project).
+      properties:
+        repos: {type: array, items: {type: string}}
+        paths: {type: array, items: {type: string}, description: Globs.}
+        tags: {type: array, items: {type: string}}
+    Source:
+      type: object
+      description: Provenance.
+      properties:
+        agent_id: {type: string}
+        session_id: {type: string}
+        harness: {type: string}
+        repo: {type: string}
+        branch: {type: string}
+        cwd: {type: string}
+        excerpt: {type: string, description: Evidence from the session (redacted).}
+    PromotionRef:
+      type: object
+      required: [memory_id, project_id, at, actor]
+      properties:
+        memory_id: {type: string}
+        project_id: {type: string}
+        at: {$ref: "#/components/schemas/Timestamp"}
+        actor: {$ref: "#/components/schemas/Actor"}
+    Memory:
+      type: object
+      required: [id, project_id, content, content_hash, kind, mode, status, trust, scope, source, created_by, version, use_count, created_at, updated_at]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        content: {type: string, maxLength: 4000}
+        content_hash: {type: string}
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        status: {$ref: "#/components/schemas/MemoryStatus"}
+        trust: {$ref: "#/components/schemas/Trust"}
+        scope: {$ref: "#/components/schemas/Scope"}
+        source: {$ref: "#/components/schemas/Source"}
+        created_by: {$ref: "#/components/schemas/Actor"}
+        version: {type: integer}
+        use_count: {type: integer}
+        last_used_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        deleted_at: {$ref: "#/components/schemas/Timestamp"}
+        redactions: {type: array, items: {type: string}, description: Kinds of secrets redacted in the content or excerpt.}
+        promoted_from: {$ref: "#/components/schemas/PromotionRef"}
+        promoted_to: {type: array, items: {$ref: "#/components/schemas/PromotionRef"}}
+    MemoryPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Memory"}}
+        next_cursor: {type: string}
+    MemoryVersion:
+      type: object
+      required: [id, memory_id, version, op, snapshot, actor, reason, created_at]
+      properties:
+        id: {type: string}
+        memory_id: {type: string}
+        version: {type: integer}
+        op: {type: string, enum: [create, update, archive, restore, delete, approve, confirm, reject]}
+        snapshot: {$ref: "#/components/schemas/Memory"}
+        actor: {$ref: "#/components/schemas/Actor"}
+        actor_name: {type: string, description: Username or agent name (empty when deleted).}
+        reason: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    SourceInput:
+      type: object
+      properties:
+        harness: {type: string}
+        repo: {type: string}
+        branch: {type: string}
+        cwd: {type: string}
+        excerpt: {type: string}
+    MemoryCreate:
+      type: object
+      required: [content, kind]
+      properties:
+        content: {type: string, maxLength: 4000}
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        scope: {$ref: "#/components/schemas/Scope"}
+        source: {$ref: "#/components/schemas/SourceInput"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        reason: {type: string}
+    MemoryUpdate:
+      type: object
+      properties:
+        content: {type: string, maxLength: 4000}
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        scope: {$ref: "#/components/schemas/Scope"}
+        reason: {type: string}
+        expected_version: {type: integer, description: Optimistic concurrency; a mismatch is 409.}
+    Reason:
+      type: object
+      properties:
+        reason: {type: string}
+    Restore:
+      type: object
+      required: [version]
+      properties:
+        version: {type: integer, description: The version to restore; 0 undoes a soft delete.}
+        reason: {type: string}
+    Promote:
+      type: object
+      required: [project_id]
+      properties:
+        project_id: {type: string, description: The team project to copy into.}
+        archive_source: {type: boolean, default: false}
+        reason: {type: string}
+    PromoteResult:
+      type: object
+      required: [memory, source]
+      properties:
+        memory: {$ref: "#/components/schemas/Memory"}
+        source: {$ref: "#/components/schemas/Memory"}
+    Queued:
+      type: object
+      required: [memory, review]
+      properties:
+        memory: {$ref: "#/components/schemas/Memory"}
+        review: {$ref: "#/components/schemas/Review"}
+
+    # ---- reviews
+    Review:
+      type: object
+      description: A queued proposal as returned in 202 responses. Use `GET /v1/reviews/{id}` for the richer ReviewView.
+      required: [id, project_id, op, proposed, proposer, reason, status, created_at]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        memory_id: {type: string}
+        op: {type: string, enum: [add, update, archive, unarchive, delete, restore]}
+        proposed: {$ref: "#/components/schemas/ReviewProposal"}
+        base_version: {type: integer}
+        proposer: {$ref: "#/components/schemas/Actor"}
+        session_id: {type: string}
+        reason: {type: string}
+        status: {type: string, enum: [pending, approved, rejected, superseded]}
+        decided_by: {type: string}
+        decided_at: {$ref: "#/components/schemas/Timestamp"}
+        decision_note: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    ReviewProposal:
+      type: object
+      description: The proposed field values; for `add`, the pending memory's fields.
+      additionalProperties: true
+      properties:
+        content: {type: string}
+        kind: {$ref: "#/components/schemas/MemoryKind"}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        scope: {$ref: "#/components/schemas/Scope"}
+        status: {$ref: "#/components/schemas/MemoryStatus"}
+        version: {type: integer}
+    ReviewView:
+      type: object
+      required: [id, project_id, action, proposed, stale, proposed_by, reason, status, created_at]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        memory_id: {type: string}
+        action: {type: string, enum: [add, update, archive, unarchive, delete, restore]}
+        proposed: {$ref: "#/components/schemas/ReviewProposal"}
+        base_version: {type: integer}
+        current: {$ref: "#/components/schemas/Memory"}
+        stale: {type: boolean, description: The memory changed after the proposal; approving applies the proposed fields over the current state.}
+        proposed_by: {$ref: "#/components/schemas/Actor"}
+        proposer_name: {type: string}
+        session_id: {type: string}
+        reason: {type: string}
+        status: {type: string, enum: [pending, approved, rejected, superseded]}
+        decided_by: {type: string}
+        decided_by_name: {type: string}
+        decided_at: {$ref: "#/components/schemas/Timestamp"}
+        decision_note: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    ReviewCount:
+      type: object
+      required: [pending, by_project]
+      properties:
+        pending: {type: integer}
+        by_project: {type: object, additionalProperties: {type: integer}}
+    Approve:
+      type: object
+      properties:
+        note: {type: string}
+        edited_content: {type: string, description: Replaces the proposed content (add and update only).}
+    Reject:
+      type: object
+      properties:
+        note: {type: string}
+
+    # ---- agents
+    Agent:
+      type: object
+      required: [id, user_id, name, harness, description, created_at, updated_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string, description: The owner.}
+        name: {type: string}
+        harness: {type: string}
+        description: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        disabled_at: {$ref: "#/components/schemas/Timestamp"}
+    AgentCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        harness: {type: string}
+    AgentUpdate:
+      type: object
+      properties:
+        name: {type: string}
+        description: {type: string}
+        harness: {type: string}
+        disabled: {type: boolean}
+    APIKey:
+      type: object
+      required: [id, agent_id, name, prefix, created_at]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        name: {type: string}
+        prefix: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        last_used_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        revoked_at: {$ref: "#/components/schemas/Timestamp"}
+    KeyCreate:
+      type: object
+      properties:
+        name: {type: string}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+    CreatedKey:
+      type: object
+      required: [key, id, agent_id, name, prefix, created_at]
+      description: APIKey plus the plaintext `key`, returned only once.
+      properties:
+        key: {type: string, description: "qp_…"}
+        id: {type: string}
+        agent_id: {type: string}
+        name: {type: string}
+        prefix: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        last_used_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        revoked_at: {$ref: "#/components/schemas/Timestamp"}
+    Grant:
+      type: object
+      required: [agent_id, project_id, perms, effective, created_at, updated_at]
+      properties:
+        agent_id: {type: string}
+        project_id: {type: string}
+        perms: {$ref: "#/components/schemas/Perms"}
+        effective: {$ref: "#/components/schemas/Perms"}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+    GrantInput:
+      type: object
+      required: [project_id, perms]
+      properties:
+        project_id: {type: string}
+        perms: {$ref: "#/components/schemas/Perms"}
+    GrantsPut:
+      type: object
+      required: [grants]
+      properties:
+        grants: {type: array, items: {$ref: "#/components/schemas/GrantInput"}}
+
+    # ---- search and index
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: {type: string, maxLength: 2000}
+        project_ids: {type: array, items: {type: string}}
+        kinds: {type: array, items: {$ref: "#/components/schemas/MemoryKind"}}
+        modes: {type: array, items: {$ref: "#/components/schemas/MemoryMode"}}
+        trusts: {type: array, items: {$ref: "#/components/schemas/Trust"}}
+        statuses: {type: array, items: {$ref: "#/components/schemas/MemoryStatus"}, description: "Default `[\"active\"]`; only keyword hits for other statuses."}
+        limit: {type: integer, minimum: 1, maximum: 50, default: 10}
+    SearchResponse:
+      type: object
+      required: [mode, items]
+      properties:
+        mode: {type: string, enum: [hybrid, keyword]}
+        items: {type: array, items: {$ref: "#/components/schemas/SearchItem"}}
+        notice: {type: string, description: Why the search degraded to keyword mode.}
+    SearchItem:
+      type: object
+      required: [memory, score, signals]
+      properties:
+        memory: {$ref: "#/components/schemas/Memory"}
+        score: {type: number}
+        signals: {$ref: "#/components/schemas/SearchSignals"}
+    SearchSignals:
+      type: object
+      properties:
+        fts_rank: {type: integer, description: 1-based; omitted when the keyword leg missed.}
+        fts_partial: {type: boolean, description: Only some query terms matched (keyword mode).}
+        vector_rank: {type: integer}
+        vector_score: {type: number, description: Cosine similarity.}
+    EmbeddingModel:
+      type: object
+      required: [provider, model, dim]
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        dim: {type: integer}
+    EmbeddingSpace:
+      type: object
+      required: [id, model, status, created_at, vectors]
+      properties:
+        id: {type: integer}
+        model: {$ref: "#/components/schemas/EmbeddingModel"}
+        status: {type: string, enum: [building, active, retired]}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        activated_at: {$ref: "#/components/schemas/Timestamp"}
+        retired_at: {$ref: "#/components/schemas/Timestamp"}
+        vectors: {type: integer}
+    IndexStatus:
+      type: object
+      required: [provider, model, dim, total, indexed, pending, failed, rebuilding, serving, spaces, can_rebuild]
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        dim: {type: integer}
+        total: {type: integer, description: Active memories.}
+        indexed: {type: integer, description: Active memories with a current vector in the target space.}
+        pending: {type: integer}
+        failed: {type: integer}
+        rebuilding: {type: boolean}
+        serving: {type: string, description: "The model answering vector queries, e.g. `gemini/gemini-embedding-2@768`; empty for keyword only."}
+        spaces: {type: array, items: {$ref: "#/components/schemas/EmbeddingSpace"}}
+        can_rebuild: {type: boolean}
+    RebuildRequest:
+      type: object
+      properties:
+        force: {type: boolean}
+    RebuildQueued:
+      type: object
+      required: [job_id, queued]
+      properties:
+        job_id: {type: integer}
+        queued: {type: boolean}
+
+    # ---- provider settings
+    ProviderView:
+      type: object
+      required: [provider, base_url, model, api_key_set, source]
+      properties:
+        provider: {type: string, enum: [openai, gemini, none]}
+        base_url: {type: string}
+        model: {type: string}
+        dim: {type: integer, description: Embedding only.}
+        max_tokens: {type: integer, description: LLM only.}
+        api_key_set: {type: boolean}
+        source: {type: string, enum: [config, database, none]}
+        error: {type: string}
+    Providers:
+      type: object
+      required: [llm, embedding]
+      properties:
+        llm: {$ref: "#/components/schemas/ProviderView"}
+        embedding: {$ref: "#/components/schemas/ProviderView"}
+        reindex_job_id: {type: integer, description: Set when the change queued a vector index rebuild.}
+    ProviderUpdate:
+      type: object
+      description: The fields of ProviderView plus `api_key`; the read-only fields may be sent back and are ignored.
+      properties:
+        provider: {type: string, enum: [openai, gemini, none]}
+        base_url: {type: string}
+        model: {type: string}
+        dim: {type: integer}
+        max_tokens: {type: integer}
+        api_key: {type: string, description: "Omit to keep, empty to clear."}
+        api_key_set: {type: boolean}
+        source: {type: string}
+        error: {type: string}
+    ProvidersPut:
+      type: object
+      properties:
+        llm: {$ref: "#/components/schemas/ProviderUpdate"}
+        embedding: {$ref: "#/components/schemas/ProviderUpdate"}
+    ProviderTest:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [llm, embedding]}
+
+    # ---- hooks and sessions
+    HookClientField:
+      type: object
+      description: Added by the `quipu hook` client.
+      additionalProperties: true
+      properties:
+        client: {type: string}
+        repo: {type: string}
+        branch: {type: string}
+        root: {type: string}
+        transcript: {type: boolean}
+        offset_from: {type: integer}
+        offset_to: {type: integer}
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              role: {type: string, enum: [user, assistant, tool]}
+              content: {type: string}
+              at: {$ref: "#/components/schemas/Timestamp"}
+        redactions: {type: array, items: {type: string}}
+    HookClientResponse:
+      type: object
+      required: [output, session_id, last_event_offset, appended, extract_queued, injected, server_ms]
+      properties:
+        output: {description: "The harness hook output to print, or null."}
+        session_id: {type: string}
+        last_event_offset: {type: integer}
+        appended: {type: integer}
+        extract_queued: {type: boolean}
+        injected: {type: integer}
+        server_ms: {type: integer}
+    SessionEventStats:
+      type: object
+      required: [count, max_seq, tokens, unextracted_count, unextracted_tokens, unextracted_user_messages]
+      properties:
+        count: {type: integer}
+        max_seq: {type: integer}
+        tokens: {type: integer}
+        unextracted_count: {type: integer}
+        unextracted_tokens: {type: integer}
+        unextracted_user_messages: {type: integer}
+    Session:
+      type: object
+      required: [id, agent_id, harness, external_id, repo, branch, cwd, meta, started_at, last_seen_at, last_event_offset, extracted_seq, agent_name, events, injections]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        agent_name: {type: string}
+        harness: {type: string}
+        external_id: {type: string, description: The harness's session id.}
+        repo: {type: string}
+        branch: {type: string}
+        cwd: {type: string}
+        project_id: {type: string, description: Receives repository knowledge.}
+        personal_project_id: {type: string, description: Receives the user's preferences.}
+        meta: {type: object, additionalProperties: true}
+        started_at: {$ref: "#/components/schemas/Timestamp"}
+        last_seen_at: {$ref: "#/components/schemas/Timestamp"}
+        ended_at: {$ref: "#/components/schemas/Timestamp"}
+        last_event_offset: {type: integer}
+        extracted_seq: {type: integer}
+        last_extracted_at: {$ref: "#/components/schemas/Timestamp"}
+        events: {$ref: "#/components/schemas/SessionEventStats"}
+        injections: {type: integer}
+    SessionEvent:
+      type: object
+      required: [id, session_id, seq, role, content, tokens, created_at]
+      properties:
+        id: {type: integer}
+        session_id: {type: string}
+        seq: {type: integer}
+        role: {type: string}
+        content: {type: string, description: Redacted.}
+        tokens: {type: integer}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    SessionDetail:
+      type: object
+      description: Session plus the injection log, extraction runs (newest first) and, with `events=true`, the fragments.
+      required: [id, agent_id, harness, external_id, repo, branch, cwd, meta, started_at, last_seen_at, last_event_offset, extracted_seq, agent_name, events, injections, injection_log, extraction_runs]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        agent_name: {type: string}
+        harness: {type: string}
+        external_id: {type: string}
+        repo: {type: string}
+        branch: {type: string}
+        cwd: {type: string}
+        project_id: {type: string}
+        personal_project_id: {type: string}
+        meta: {type: object, additionalProperties: true}
+        started_at: {$ref: "#/components/schemas/Timestamp"}
+        last_seen_at: {$ref: "#/components/schemas/Timestamp"}
+        ended_at: {$ref: "#/components/schemas/Timestamp"}
+        last_event_offset: {type: integer}
+        extracted_seq: {type: integer}
+        last_extracted_at: {$ref: "#/components/schemas/Timestamp"}
+        events: {$ref: "#/components/schemas/SessionEventStats"}
+        injections: {type: integer}
+        injection_log: {type: array, items: {$ref: "#/components/schemas/Injection"}}
+        extraction_runs: {type: array, items: {$ref: "#/components/schemas/ExtractionRun"}}
+        fragments: {type: array, items: {$ref: "#/components/schemas/SessionEvent"}}
+    Injection:
+      type: object
+      required: [id, event, memory_ids, details, tokens, created_at]
+      properties:
+        id: {type: string}
+        session_id: {type: string}
+        agent_id: {type: string}
+        event: {type: string, enum: [session-start, prompt]}
+        query: {type: string}
+        memory_ids: {type: array, items: {type: string}}
+        details: {$ref: "#/components/schemas/InjectionDetails"}
+        tokens: {type: integer}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    InjectionDetails:
+      type: object
+      additionalProperties: true
+      properties:
+        budget: {type: integer}
+        tokens: {type: integer}
+        chars: {type: integer}
+        mode: {type: string}
+        skipped: {type: integer}
+        pinned_over_budget: {type: boolean}
+        items: {type: array, items: {$ref: "#/components/schemas/InjectionItem"}}
+    InjectionItem:
+      type: object
+      additionalProperties: true
+      description: "Why a memory was injected. `signals` at session start: `bound_project`, `scope_repo`, `source_repo`, `context_rank`, `use_count`, `human`, `score`; per prompt: `rank`, `vector_score`, `fts_rank`."
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        mode: {$ref: "#/components/schemas/MemoryMode"}
+        tokens: {type: integer}
+        score: {type: number}
+        reason: {type: string}
+        signals: {type: object, additionalProperties: true}
+    ExtractionRun:
+      type: object
+      required: [id, status, from_seq, to_seq, chunks, llm_calls, input_tokens, output_tokens, duration_ms, proposed, results, created_at]
+      properties:
+        id: {type: string}
+        session_id: {type: string}
+        agent_id: {type: string}
+        status: {type: string, enum: [ok, failed, skipped]}
+        from_seq: {type: integer}
+        to_seq: {type: integer}
+        chunks: {type: integer}
+        llm_calls: {type: integer}
+        model: {type: string}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        duration_ms: {type: integer}
+        proposed: {type: integer}
+        results: {type: array, items: {$ref: "#/components/schemas/ExtractionOutcome"}}
+        error: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    ExtractionOutcome:
+      type: object
+      required: [op, action]
+      properties:
+        op: {type: string, enum: [add, update, archive]}
+        action: {type: string, enum: [created, pending_review, update_proposed, archive_proposed, duplicate, skipped]}
+        memory_id: {type: string}
+        review_id: {type: string}
+        project_id: {type: string}
+        kind: {type: string}
+        mode: {type: string}
+        content: {type: string}
+        reason: {type: string}
+        note: {type: string, description: "Why it was skipped, a duplicate or forced into review."}
+        redactions: {type: array, items: {type: string}}
+
+    # ---- teams and users
+    Team:
+      type: object
+      required: [id, name, description, created_at, updated_at, member_count, can_manage]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        archived_at: {$ref: "#/components/schemas/Timestamp"}
+        role: {$ref: "#/components/schemas/Role"}
+        member_count: {type: integer}
+        can_manage: {type: boolean}
+    TeamCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        description: {type: string}
+    TeamUpdate:
+      type: object
+      properties:
+        name: {type: string}
+        description: {type: string}
+    Member:
+      type: object
+      required: [team_id, user_id, username, display_name, role, created_at, updated_at]
+      properties:
+        team_id: {type: string}
+        user_id: {type: string}
+        username: {type: string}
+        display_name: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        disabled: {type: boolean}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+    MemberAdd:
+      type: object
+      required: [user]
+      properties:
+        user: {type: string, description: A user id or username.}
+        role: {$ref: "#/components/schemas/Role"}
+    MemberRole:
+      type: object
+      required: [role]
+      properties:
+        role: {$ref: "#/components/schemas/Role"}
+    Invite:
+      type: object
+      required: [id, team_id, prefix, role, created_at, expires_at, state]
+      properties:
+        id: {type: string}
+        team_id: {type: string}
+        prefix: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        note: {type: string}
+        created_by: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        accepted_by: {type: string}
+        accepted_at: {$ref: "#/components/schemas/Timestamp"}
+        revoked_at: {$ref: "#/components/schemas/Timestamp"}
+        state: {type: string, enum: [pending, accepted, revoked, expired]}
+    InviteCreate:
+      type: object
+      properties:
+        role: {$ref: "#/components/schemas/Role"}
+        expires_in_hours: {type: integer, minimum: 1, maximum: 720, default: 168}
+        note: {type: string}
+    CreatedInvite:
+      type: object
+      description: Invite plus the code (only returned here) and the Web URL.
+      required: [id, team_id, prefix, role, created_at, expires_at, state, code, url]
+      properties:
+        id: {type: string}
+        team_id: {type: string}
+        prefix: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        note: {type: string}
+        created_by: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        accepted_by: {type: string}
+        accepted_at: {$ref: "#/components/schemas/Timestamp"}
+        revoked_at: {$ref: "#/components/schemas/Timestamp"}
+        state: {type: string, enum: [pending, accepted, revoked, expired]}
+        code: {type: string, description: "qi_…"}
+        url: {type: string, description: "`<public_url>/invite/<code>`"}
+    InvitePreview:
+      type: object
+      required: [team_id, team_name, role, expires_at]
+      properties:
+        team_id: {type: string}
+        team_name: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        invited_by: {type: string, description: Username.}
+    InviteAccept:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string}
+    Signup:
+      type: object
+      required: [code, username, password]
+      properties:
+        code: {type: string}
+        username: {type: string}
+        password: {type: string}
+        display_name: {type: string}
+        email: {type: string}
+    SignupResult:
+      type: object
+      required: [user, team]
+      properties:
+        user: {$ref: "#/components/schemas/User"}
+        team: {$ref: "#/components/schemas/Team"}
+    User:
+      type: object
+      required: [id, username, display_name, is_admin, has_password, created_at, updated_at]
+      properties:
+        id: {type: string}
+        username: {type: string}
+        display_name: {type: string}
+        email: {type: string}
+        is_admin: {type: boolean}
+        has_password: {type: boolean}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        disabled_at: {$ref: "#/components/schemas/Timestamp"}
+    UserCreate:
+      type: object
+      required: [username]
+      properties:
+        username: {type: string}
+        display_name: {type: string}
+        email: {type: string}
+        is_admin: {type: boolean, default: false}
+        password: {type: string, description: Enables Web login right away.}
+    UserUpdate:
+      type: object
+      properties:
+        display_name: {type: string}
+        email: {type: string}
+        is_admin: {type: boolean}
+        disabled: {type: boolean}
+    UserPassword:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string}
+    AuditEntry:
+      type: object
+      required: [id, actor, action, target_type, target_id, meta, created_at]
+      description: |
+        Actions: `memory.create|update|archive|unarchive|restore|delete|purge|confirm|promote`,
+        `review.create|approved|rejected`,
+        `project.create|update|archive|unarchive|settings|bind|unbind`,
+        `agent.create|update|enable|disable|delete`, `api_key.create|revoke`,
+        `grant.put|delete|replace`, `team.create|update|archive|unarchive|delete`,
+        `team.member.add|role|remove|leave`, `team.invite.create|revoke|accept`,
+        `user.create|update|disable|enable|password|signup`,
+        `auth.login|login_failed|logout`, `settings.provider.update`, `import`, `export`.
+      properties:
+        id: {type: integer}
+        actor: {$ref: "#/components/schemas/Actor"}
+        actor_name: {type: string}
+        action: {type: string}
+        target_type: {type: string}
+        target_id: {type: string}
+        project_id: {type: string}
+        meta: {type: object, additionalProperties: true}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    ImportedProject:
+      type: object
+      required: [id, name, kind]
+      properties:
+        ref: {type: string}
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [personal, team]}
+    ImportItem:
+      type: object
+      required: [line, status]
+      properties:
+        line: {type: integer}
+        status: {type: string, enum: [created, updated, unchanged, duplicate, skipped, error]}
+        memory_id: {type: string}
+        project_id: {type: string}
+        external_id: {type: string}
+        reason: {type: string}
+        redactions: {type: array, items: {type: string}}
+    ImportReport:
+      type: object
+      required: [format, dry_run, total, created, updated, unchanged, duplicates, skipped, errors, redacted, projects_created, items]
+      properties:
+        format: {type: string}
+        dry_run: {type: boolean}
+        total: {type: integer}
+        created: {type: integer}
+        updated: {type: integer}
+        unchanged: {type: integer}
+        duplicates: {type: integer}
+        skipped: {type: integer}
+        errors: {type: integer}
+        redacted: {type: integer}
+        projects_created: {type: array, items: {$ref: "#/components/schemas/ImportedProject"}}
+        items: {type: array, items: {$ref: "#/components/schemas/ImportItem"}, maxItems: 5000}
+        items_truncated: {type: boolean}

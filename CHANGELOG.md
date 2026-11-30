@@ -18,6 +18,11 @@ under **Changed**. GitHub Releases also carry a generated list of commits.
 - **Memory relations**: `supersedes`, `related`, `contradicts` (`/v1/memories/{id}/relations`, MCP `memory_get` relations, `memory_add` `supersedes`). Superseded memories are no longer injected and rank lower in search. Approving an extraction conflict records the replacement.
 - **Qdrant vector backend** (`index.backend = "qdrant"`), with `deploy/docker-compose.qdrant.yml`.
 - Injection log: dropped candidates and the prompt threshold in `details`, memory summaries and hits per item, `GET /v1/injections?memory_id=`; `GET /v1/memories?ids=`; `SessionView.last_extraction`; `GET /v1/users?q=`; `GET /v1/reviews?session_id=`; `AuditEntry.target_name`.
+- **Compatibility policy** for 1.x (`docs/compatibility.md`): what is frozen (REST `/v1`, MCP tools, CLI, configuration, hooks, data directory), what may be added, and the deprecation process (`Deprecation`, `Sunset` and `Link` response headers, log warnings, changelog).
+- **OpenAPI 3.1 specification** of the REST API in `docs/openapi.yaml`, checked against the registered routes and Go types by contract tests, which also snapshot the MCP tools and the CLI command tree.
+- Every `/v1` response carries `Quipu-Api-Version: 1`; `GET /healthz` reports `api_version`.
+- **Safer upgrades.** Before migrating a database that holds data, Quipu copies it to `quipu.db.bak-<schema version>-<UTC time>` (newest three kept). New `quipu migrate` command: `--dry-run` lists pending migrations, `--no-backup`, `--json`. Databases made by every release since 0.1.0 are migrated and exercised in CI.
+- **Documentation site** at [quipumem.com/docs](https://quipumem.com/docs/): quickstart, harness setup, configuration, deployment, the REST API reference rendered from the OpenAPI specification, compatibility, evaluations and security, with search.
 
 ## [0.1.0] - 2026-11-29
 

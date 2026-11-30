@@ -8,7 +8,7 @@ Quipu remembers what your coding agents learn (conventions, decisions, procedure
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
-Website: [quipumem.com](https://quipumem.com) · Status: **0.1**, early but usable; see the [roadmap](#roadmap).
+Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **0.1**, early but usable; see the [roadmap](#roadmap).
 
 ## Features
 
@@ -169,7 +169,7 @@ Where others are ahead: Mem0 has a much larger ecosystem, SDKs for many language
 - **0.3**: usage statistics, more harnesses, an evaluation suite, memory decay, optional Qdrant backend.
 - **1.0**: frozen REST and MCP interfaces, MCP OAuth, documentation site.
 
-Details (Chinese): [docs/roadmap.md](docs/roadmap.md) and the [design document](docs/design.md). The REST API is documented in [docs/api.md](docs/api.md).
+Details (Chinese): [docs/roadmap.md](docs/roadmap.md) and the [design document](docs/design.md). The REST API is specified in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1, rendered at [quipumem.com/docs/api](https://quipumem.com/docs/api/)); what stays stable across 1.x releases is in [docs/compatibility.md](docs/compatibility.md).
 
 ## Contributing
 

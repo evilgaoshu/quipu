@@ -46,6 +46,8 @@ internal/app          依赖装配（*app.App），各工作流的 wire_<area>.g
 internal/server       组装 HTTP handler（/healthz、/v1、/mcp、/）与 serve 生命周期
 internal/cli          cobra 子命令，每个命令一个 cmd_<name>.go
 internal/buildinfo    版本信息（ldflags 注入）
+internal/contract     接口冻结测试（REST ↔ docs/openapi.yaml、MCP 工具与 CLI 命令树快照）
+site/docsgen          文档站生成器（quipumem.com/docs，独立 Go module）
 internal/textseg      FTS 切分：CJK 连续串转重叠 bigram；查询必须用 textseg.MatchQuery（词之间 AND）
 web/  site/  evals/  docs/  integrations/
 ```
@@ -76,6 +78,21 @@ web/  site/  evals/  docs/  integrations/
 | 0070+ | 之后按需分配，先在此表登记 |
 
 分支可能以任意顺序合入，编号较小但未执行的迁移也会被执行，所以各区段的迁移只能依赖核心区段（0001–0009），不能依赖其他区段。
+
+迁移规则（v1.0 起的前滚保证，详见 `docs/compatibility.md`）：
+
+- **已发布（已合入 main）的迁移不可修改**，checksum 校验会拒绝启动；改动只能新增迁移。
+- **只增不删**：加表、加列（可空或带默认值）、加索引。删列/改名分两步跨版本：先发一个不再读写该列的版本，至少一个 minor 版本之后再删。
+- **只能前滚，不支持降级**。`quipu serve` 等打开数据库时，若库里已有数据且有待执行迁移，先用 `VACUUM INTO` 备份为 `quipu.db.bak-<旧 schema 版本>-<UTC 时间>`（保留最近 3 份），备份失败则不迁移。`quipu migrate --dry-run` 列出待执行迁移，`quipu migrate [--no-backup] [--json]` 显式执行。
+- **升级测试**：`internal/store/upgrade_test.go` 用 `internal/store/testdata/released-versions.txt` 里每个已发布版本产出的数据库（`testdata/upgrade/v<版本>/`，由 `seed.sh` 用发布的二进制只通过 CLI 和 REST 生成）迁移到当前代码，逐字段比对旧版本记录的 GET 响应并做读写。CI 的 `upgrade` job 还会从 GitHub Release 下载二进制现场生成。**每次发布后**把版本加进 `released-versions.txt` 并 `make upgrade-fixture RELEASE=x.y.z` 提交固件，列表只增不删。
+
+## 接口冻结（v1.0 起）
+
+公开接口（REST `/v1`、MCP 工具名与参数、CLI 命令与 flag、配置键、hook 入口、数据目录格式）在 1.x 内只能做向后兼容的新增；破坏性变更只在 2.0，且先弃用至少一个 minor 版本（`api.Deprecated(...)` 发 `Deprecation`/`Sunset` 头）。规则见 `docs/compatibility.md`。
+
+- **新增 REST 端点**：同时在 `docs/openapi.yaml`（英文，OpenAPI 3.1）写 path/operation（公开路由写 `security: []`）和用到的 component schema，并在 `internal/contract/schemas_test.go` 的 `schemaTypes` 里登记 schema 对应的 Go 类型；`docs/api.md` 照常更新。
+- **新增/修改 REST 端点、MCP 工具、CLI 命令或 flag 后**：`go test ./internal/contract -update`（或 `make contract UPDATE=1`），把 `internal/contract/testdata/*.golden.json` 的变化一起提交。契约测试会双向比对已注册路由与 `openapi.yaml`、schema 字段与 Go 类型；删除/改名/改类型/新增必填参数会被判为破坏性变更，即使 `-update` 也失败。
+- `/v1` 响应都带 `Quipu-Api-Version: 1`（`api.APIVersion`），`/healthz` 返回 `api_version`。
 
 ## 构建与测试：一律在远程机 de 上跑
 

@@ -32,12 +32,21 @@
 // Routes are authenticated by default; pass api.Public() for open routes.
 // Patterns use Go 1.22 ServeMux syntax ("METHOD /path/{param}"); conflicting
 // patterns panic at startup, so collisions between modules surface in tests.
+//
+// # Interface contract
+//
+// Every /v1 route is part of the public API frozen for 1.x (see
+// docs/compatibility.md) and must be described in docs/openapi.yaml: the
+// contract test in internal/contract enumerates Router.Routes() and fails
+// when the code and the specification disagree. Retire a route with
+// api.Deprecated, never by removing it within a major version.
 package api
 
 import (
 	"context"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,11 +59,70 @@ import (
 // as a JSON error response (see WriteError).
 type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 
+// APIVersion is the major version of the REST API, sent on every /v1
+// response as the Quipu-Api-Version header and reported by /healthz. It only
+// changes together with a new URL prefix (/v2) in a new major release.
+const APIVersion = "1"
+
+// APIVersionHeader is the response header carrying APIVersion.
+const APIVersionHeader = "Quipu-Api-Version"
+
 // Router registers routes on the shared mux with Quipu's conventions.
 type Router struct {
-	mux  *http.ServeMux
-	app  *app.App
-	auth Middleware
+	mux    *http.ServeMux
+	app    *app.App
+	auth   Middleware
+	mu     sync.Mutex
+	routes []Route
+}
+
+// Route describes a registered route (see Router.Routes).
+type Route struct {
+	// Method is the HTTP method ("" when the pattern has none).
+	Method string
+	// Path is the pattern's path, e.g. "/v1/memories/{id}".
+	Path string
+	// Public routes do not require authentication.
+	Public bool
+	// Deprecated routes answer with Deprecation (and Sunset) headers.
+	Deprecated bool
+}
+
+// Routes returns the routes registered so far, sorted by path then method.
+// The contract test compares them with docs/openapi.yaml.
+func (r *Router) Routes() []Route {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := append([]Route(nil), r.routes...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Method < out[j].Method
+	})
+	return out
+}
+
+// splitPattern splits "METHOD [host]/path" into method and path.
+func splitPattern(pattern string) (method, path string) {
+	pattern = strings.TrimSpace(pattern)
+	if i := strings.IndexAny(pattern, " \t"); i >= 0 {
+		method, path = pattern[:i], strings.TrimSpace(pattern[i+1:])
+	} else {
+		path = pattern
+	}
+	if j := strings.Index(path, "/"); j > 0 {
+		path = path[j:] // drop a host
+	}
+	return method, path
+}
+
+// versioned sets the API version header on /v1 responses.
+func versioned(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set(APIVersionHeader, APIVersion)
+		h.ServeHTTP(w, req)
+	})
 }
 
 // NewRouter wraps mux. Most code should use Mount instead.
@@ -66,7 +134,8 @@ func NewRouter(mux *http.ServeMux, a *app.App) *Router {
 func (r *Router) App() *app.App { return r.app }
 
 type routeOptions struct {
-	public bool
+	public     bool
+	deprecated *Deprecation
 }
 
 // RouteOption configures a route.
@@ -74,6 +143,44 @@ type RouteOption func(*routeOptions)
 
 // Public marks a route as not requiring authentication.
 func Public() RouteOption { return func(o *routeOptions) { o.public = true } }
+
+// Deprecation describes a deprecated route (docs/compatibility.md).
+type Deprecation struct {
+	// Since is when the route was deprecated, sent as the Deprecation header
+	// (RFC 9745, "@<unix seconds>").
+	Since time.Time
+	// Sunset, if set, is the earliest time the route may go away, sent as
+	// the Sunset header (RFC 8594). Removal only happens in a new major
+	// version.
+	Sunset time.Time
+	// Link points to the replacement or migration notes, sent as
+	// Link: <...>; rel="deprecation".
+	Link string
+}
+
+// Deprecated marks a route as deprecated: its responses carry Deprecation,
+// Sunset and Link headers, and the first call per process logs a warning.
+func Deprecated(d Deprecation) RouteOption { return func(o *routeOptions) { o.deprecated = &d } }
+
+// deprecated adds the deprecation headers and logs the first call.
+func deprecated(d Deprecation, method, path string, h http.Handler) http.Handler {
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		hd := w.Header()
+		hd.Set("Deprecation", "@"+strconv.FormatInt(d.Since.Unix(), 10))
+		if !d.Sunset.IsZero() {
+			hd.Set("Sunset", d.Sunset.UTC().Format(http.TimeFormat))
+		}
+		if d.Link != "" {
+			hd.Add("Link", "<"+d.Link+`>; rel="deprecation"`)
+		}
+		once.Do(func() {
+			LoggerFrom(req.Context()).Warn("deprecated API route called; see docs/compatibility.md",
+				"method", method, "path", path, "sunset", d.Sunset, "see", d.Link)
+		})
+		h.ServeHTTP(w, req)
+	})
+}
 
 // Handle registers an error-returning handler.
 func (r *Router) Handle(pattern string, h HandlerFunc, opts ...RouteOption) {
@@ -91,10 +198,20 @@ func (r *Router) HandleHTTP(pattern string, h http.Handler, opts ...RouteOption)
 	for _, opt := range opts {
 		opt(&o)
 	}
+	method, path := splitPattern(pattern)
 	if !o.public {
 		h = r.auth(h)
 	}
+	if o.deprecated != nil {
+		h = deprecated(*o.deprecated, method, path, h)
+	}
+	if strings.HasPrefix(path, "/v1/") {
+		h = versioned(h)
+	}
 	r.mux.Handle(pattern, h)
+	r.mu.Lock()
+	r.routes = append(r.routes, Route{Method: method, Path: path, Public: o.public, Deprecated: o.deprecated != nil})
+	r.mu.Unlock()
 }
 
 // Module is a feature's route registration function.
@@ -129,8 +246,8 @@ func Modules() []string {
 }
 
 // Mount registers /healthz, every module (in name order) and the /v1/
-// fallback on mux.
-func Mount(mux *http.ServeMux, a *app.App) {
+// fallback on mux. The returned Router lists the registered routes.
+func Mount(mux *http.ServeMux, a *app.App) *Router {
 	r := NewRouter(mux, a)
 	r.Handle("GET /healthz", healthz(a), Public())
 	modulesMu.Lock()
@@ -147,21 +264,24 @@ func Mount(mux *http.ServeMux, a *app.App) {
 	for _, m := range ms {
 		m(r, a)
 	}
-	mux.Handle("/v1/", fallback(mux))
+	mux.Handle("/v1/", versioned(fallback(mux)))
+	return r
 }
 
 // HealthResponse is the body of GET /healthz.
 type HealthResponse struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
-	DB      string `json:"db"`
+	// APIVersion is the REST API major version (APIVersion).
+	APIVersion string `json:"api_version"`
+	DB         string `json:"db"`
 }
 
 func healthz(a *app.App) HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		resp := HealthResponse{Status: "ok", Version: buildinfo.Get().Version, DB: "ok"}
+		resp := HealthResponse{Status: "ok", Version: buildinfo.Get().Version, APIVersion: APIVersion, DB: "ok"}
 		status := http.StatusOK
 		if err := a.Store.DB().PingContext(ctx); err != nil {
 			resp.Status, resp.DB, status = "degraded", "unavailable", http.StatusServiceUnavailable

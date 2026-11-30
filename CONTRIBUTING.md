@@ -43,7 +43,9 @@ To check the release pipeline locally, install [GoReleaser](https://goreleaser.c
 
 ## Releases
 
-Maintainers cut a release by pushing a `vX.Y.Z` tag on `main`; `.github/workflows/release.yml` runs GoReleaser, which builds the UI, cross-compiles, and publishes archives, `checksums.txt`, SBOMs and a cosign signature to GitHub Releases. Update `CHANGELOG.md` in the same change that prepares the release.
+Maintainers cut a release by pushing a `vX.Y.Z` tag on `main`; `.github/workflows/release.yml` runs GoReleaser, which builds the UI, cross-compiles, and publishes archives, `checksums.txt`, SBOMs and a cosign signature to GitHub Releases. Update `CHANGELOG.md` in the same change that prepares the release. After the release is published, add the version to `internal/store/testdata/released-versions.txt` and commit its upgrade fixture (`make upgrade-fixture RELEASE=x.y.z`); see [docs/compatibility.md](docs/compatibility.md).
+
+Changes to public interfaces must keep the contract tests green: describe new REST endpoints in `docs/openapi.yaml`, then run `go test ./internal/contract -update` and commit the updated snapshots in `internal/contract/testdata/`. The documentation site is built with `make docs` (`site/docsgen`).
 
 ## License
 

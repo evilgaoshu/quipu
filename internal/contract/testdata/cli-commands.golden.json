@@ -1,0 +1,587 @@
+[
+  {
+    "path": "quipu",
+    "use": "quipu",
+    "flags": [
+      {
+        "name": "config",
+        "type": "string",
+        "persistent": true
+      },
+      {
+        "name": "home",
+        "type": "string",
+        "persistent": true
+      }
+    ]
+  },
+  {
+    "path": "quipu agent",
+    "use": "agent"
+  },
+  {
+    "path": "quipu agent create",
+    "use": "create \u003cname\u003e",
+    "flags": [
+      {
+        "name": "description",
+        "type": "string"
+      },
+      {
+        "name": "harness",
+        "type": "string"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "no-key",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "perms",
+        "type": "string",
+        "default": "read,inject,write,update"
+      },
+      {
+        "name": "project",
+        "type": "stringSlice",
+        "default": "[]"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu agent grant",
+    "use": "grant \u003cagent\u003e \u003cproject\u003e \u003cperms\u003e",
+    "flags": [
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu agent key",
+    "use": "key",
+    "flags": [
+      {
+        "name": "user",
+        "type": "string",
+        "persistent": true
+      }
+    ]
+  },
+  {
+    "path": "quipu agent key create",
+    "use": "create \u003cagent\u003e"
+  },
+  {
+    "path": "quipu agent key revoke",
+    "use": "revoke \u003ckey-id\u003e"
+  },
+  {
+    "path": "quipu agent list",
+    "use": "list",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu doctor",
+    "use": "doctor"
+  },
+  {
+    "path": "quipu export",
+    "use": "export",
+    "flags": [
+      {
+        "name": "format",
+        "type": "string",
+        "default": "quipu-jsonl"
+      },
+      {
+        "name": "out",
+        "shorthand": "o",
+        "type": "string"
+      },
+      {
+        "name": "project",
+        "type": "stringSlice",
+        "default": "[]"
+      },
+      {
+        "name": "status",
+        "type": "stringSlice",
+        "default": "[]"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu healthcheck",
+    "use": "healthcheck",
+    "flags": [
+      {
+        "name": "timeout",
+        "type": "duration",
+        "default": "3s"
+      },
+      {
+        "name": "url",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu hook",
+    "use": "hook \u003charness\u003e \u003cevent\u003e"
+  },
+  {
+    "path": "quipu import",
+    "use": "import \u003cfile|-\u003e",
+    "flags": [
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "format",
+        "type": "string"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "project",
+        "type": "string"
+      },
+      {
+        "name": "project-by",
+        "type": "string"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      },
+      {
+        "name": "verbose",
+        "shorthand": "v",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu init",
+    "use": "init",
+    "flags": [
+      {
+        "name": "base-url",
+        "type": "string"
+      },
+      {
+        "name": "embedding-dim",
+        "type": "int",
+        "default": "0"
+      },
+      {
+        "name": "embedding-model",
+        "type": "string"
+      },
+      {
+        "name": "llm-model",
+        "type": "string"
+      },
+      {
+        "name": "non-interactive",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "password-stdin",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "provider",
+        "type": "string"
+      },
+      {
+        "name": "skip-provider-test",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "username",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu install",
+    "use": "install \u003charness\u003e",
+    "flags": [
+      {
+        "name": "agent-name",
+        "type": "string"
+      },
+      {
+        "name": "api-key",
+        "type": "string"
+      },
+      {
+        "name": "approve-writes",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "codex-home",
+        "type": "string"
+      },
+      {
+        "name": "create-agent",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "hook-mode",
+        "type": "string",
+        "default": "auto"
+      },
+      {
+        "name": "key-env",
+        "type": "string",
+        "default": "QUIPU_API_KEY"
+      },
+      {
+        "name": "no-trust-hooks",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "print",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "project-dir",
+        "type": "string"
+      },
+      {
+        "name": "quipu-bin",
+        "type": "string"
+      },
+      {
+        "name": "scope",
+        "type": "string",
+        "default": "user"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu migrate",
+    "use": "migrate",
+    "flags": [
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "no-backup",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu reindex",
+    "use": "reindex",
+    "flags": [
+      {
+        "name": "force",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "prune",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu serve",
+    "use": "serve",
+    "flags": [
+      {
+        "name": "init",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "listen",
+        "type": "string"
+      },
+      {
+        "name": "quiet",
+        "shorthand": "q",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu service",
+    "use": "service"
+  },
+  {
+    "path": "quipu service install",
+    "use": "install",
+    "flags": [
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "no-start",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu service uninstall",
+    "use": "uninstall"
+  },
+  {
+    "path": "quipu team",
+    "use": "team",
+    "flags": [
+      {
+        "name": "user",
+        "type": "string",
+        "persistent": true
+      }
+    ]
+  },
+  {
+    "path": "quipu team add",
+    "use": "add \u003cteam\u003e \u003cusername\u003e",
+    "flags": [
+      {
+        "name": "role",
+        "type": "string",
+        "default": "member"
+      }
+    ]
+  },
+  {
+    "path": "quipu team create",
+    "use": "create \u003cname\u003e",
+    "flags": [
+      {
+        "name": "description",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu team invite",
+    "use": "invite \u003cteam\u003e",
+    "flags": [
+      {
+        "name": "expires",
+        "type": "duration",
+        "default": "168h0m0s"
+      },
+      {
+        "name": "note",
+        "type": "string"
+      },
+      {
+        "name": "role",
+        "type": "string",
+        "default": "member"
+      }
+    ]
+  },
+  {
+    "path": "quipu team list",
+    "use": "list"
+  },
+  {
+    "path": "quipu team members",
+    "use": "members \u003cteam\u003e"
+  },
+  {
+    "path": "quipu team project",
+    "use": "project \u003cteam\u003e \u003cproject name\u003e",
+    "flags": [
+      {
+        "name": "description",
+        "type": "string"
+      },
+      {
+        "name": "repo",
+        "type": "stringSlice",
+        "default": "[]"
+      }
+    ]
+  },
+  {
+    "path": "quipu team remove",
+    "use": "remove \u003cteam\u003e \u003cusername\u003e"
+  },
+  {
+    "path": "quipu team role",
+    "use": "role \u003cteam\u003e \u003cusername\u003e \u003cowner|admin|member|viewer\u003e"
+  },
+  {
+    "path": "quipu uninstall",
+    "use": "uninstall \u003charness\u003e",
+    "flags": [
+      {
+        "name": "codex-home",
+        "type": "string"
+      },
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "key-env",
+        "type": "string",
+        "default": "QUIPU_API_KEY"
+      },
+      {
+        "name": "project-dir",
+        "type": "string"
+      },
+      {
+        "name": "quipu-bin",
+        "type": "string"
+      },
+      {
+        "name": "scope",
+        "type": "string",
+        "default": "user"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu user",
+    "use": "user"
+  },
+  {
+    "path": "quipu user add",
+    "use": "add \u003cusername\u003e",
+    "flags": [
+      {
+        "name": "admin",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "display-name",
+        "type": "string"
+      },
+      {
+        "name": "email",
+        "type": "string"
+      },
+      {
+        "name": "password-stdin",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu user disable",
+    "use": "disable \u003cusername\u003e"
+  },
+  {
+    "path": "quipu user enable",
+    "use": "enable \u003cusername\u003e"
+  },
+  {
+    "path": "quipu user list",
+    "use": "list",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu user passwd",
+    "use": "passwd [username]",
+    "flags": [
+      {
+        "name": "password-stdin",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu version",
+    "use": "version",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  }
+]

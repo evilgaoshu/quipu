@@ -2,6 +2,8 @@
 
 > 状态：v0.3 后端（统计、记忆衰减、记忆关系、Qdrant、Web 缺口补齐）见各节中标注 v0.3 的内容与文末"统计"一节。认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿；团队、用户、审计、导入导出、提升和 issue #33 的补齐项为 v0.2 实现。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
 > 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Binding、Agent、APIKey 等）。curl 示例见 [`api-examples.md`](api-examples.md)。
+>
+> **机器可读契约**是 [`openapi.yaml`](openapi.yaml)（OpenAPI 3.1，英文，渲染在 quipumem.com/docs/api/）。新增或修改端点时本文件和 `openapi.yaml` 要同步改；`internal/contract` 的契约测试会把已注册的 `/v1` 路由、是否公开、组件 schema 的字段与 `openapi.yaml` 双向比对，并对路由、MCP 工具、CLI 命令树做快照（`go test ./internal/contract -update` 更新快照）。1.x 的兼容性承诺、弃用流程和迁移规则见 [`compatibility.md`](compatibility.md)。每个 `/v1` 响应带 `Quipu-Api-Version: 1`，`GET /healthz` 返回 `api_version`。
 
 ## 通用
 
