@@ -87,7 +87,7 @@ function TeamDetail({ team }: { team: Team }) {
         <div className="badges">
           {team.role ? <Badge tone={ROLE_TONE[team.role] ?? 'muted'}>{t('team.youAre', { role: t(`role.${team.role}`) })}</Badge> : <Badge tone="muted">{t('team.notMember')}</Badge>}
           {archived ? <Badge tone="muted">{t('projects.archived')}</Badge> : null}
-          <span className="muted small">{t('team.memberCount', { n: team.member_count })}</span>
+          <span className="muted small">{team.member_count === 1 ? t('team.memberCountOne') : t('team.memberCount', { n: team.member_count })}</span>
         </div>
       </PageHeader>
       {archived ? (

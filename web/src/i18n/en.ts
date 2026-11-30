@@ -869,6 +869,14 @@ export const en = {
   'run.op.add': 'new',
   'run.openReview': 'Open review queue',
   'run.redacted': 'Redacted: {types}',
+  'inj.summaryOne': '1 memory · {tokens} tokens',
+  'inj.skippedOne': '1 more candidate was left out by the token budget or the auto-inject limit.',
+  'inj.pinnedOverOne': '1 pinned memory did not fit the budget and was left out. Raise the session-start budget or unpin it.',
+  'io.redactedNoteOne': '1 record contained a secret. It is imported with the secret replaced by [REDACTED:…].',
+  'io.confirmOne': 'Import 1 memory',
+  'io.importedOne': '1 memory imported',
+  'team.memberCountOne': '1 member',
+  'sessions.extract.pendingOne': '1 message waiting',
 } as const
 
 export type MessageKey = keyof typeof en

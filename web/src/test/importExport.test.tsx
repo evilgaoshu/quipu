@@ -38,7 +38,7 @@ describe('import', () => {
     expect(stat('New')).toBe('2')
     expect(stat('Duplicates')).toBe('2')
     expect(stat('Redacted')).toBe('1')
-    expect(within(section).getByText(/1 records contained secrets/)).toBeInTheDocument()
+    expect(within(section).getByText(/1 record contained a secret/)).toBeInTheDocument()
     expect(within(section).getByText('Redacted: aws_access_key')).toBeInTheDocument()
     // Nothing saved yet.
     expect(testDB.memories.length).toBe(before)
@@ -64,8 +64,8 @@ describe('import', () => {
     expect(within(section).getByText('record has no memory text')).toBeInTheDocument()
     expect(within(section).getByText('deleted in Mem0')).toBeInTheDocument()
     expect(testDB.projects.some((p) => p.name === 'mem0-cursor')).toBe(false)
-    await user.click(within(section).getByRole('button', { name: 'Import 1 memories' }))
-    await screen.findByText('1 memories imported')
+    await user.click(within(section).getByRole('button', { name: 'Import 1 memory' }))
+    await screen.findByText('1 memory imported')
     const p = testDB.projects.find((x) => x.name === 'mem0-cursor')!
     expect(testDB.memories.find((m) => m.project_id === p.id)).toMatchObject({ content: 'Prefers tabs', mode: 'manual', trust: 'agent' })
   })

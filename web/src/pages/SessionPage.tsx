@@ -208,7 +208,7 @@ function InjectionEntry({
           <Badge tone={inj.event === 'session-start' ? 'indigo' : 'ochre'} solid>
             {t(inj.event === 'session-start' ? 'inj.event.start' : 'inj.event.prompt')}
           </Badge>
-          <span className="inj-count">{t('inj.summary', { n: items.length, tokens: formatNumber(d.tokens || inj.tokens) })}</span>
+          <span className="inj-count">{items.length === 1 ? t('inj.summaryOne', { tokens: formatNumber(d.tokens || inj.tokens) }) : t('inj.summary', { n: items.length, tokens: formatNumber(d.tokens || inj.tokens) })}</span>
           <span className="muted small">
             #{n} · <Time iso={inj.created_at} />
           </span>
@@ -223,10 +223,10 @@ function InjectionEntry({
         <BudgetBar inj={inj} />
         {d.pinned_over_budget ? (
           <p className="alert alert-warn small" role="note">
-            {t('inj.pinnedOver', { n: d.pinned_over_budget })}
+            {d.pinned_over_budget === 1 ? t('inj.pinnedOverOne') : t('inj.pinnedOver', { n: d.pinned_over_budget })}
           </p>
         ) : null}
-        {d.skipped ? <p className="muted small">{t('inj.skipped', { n: d.skipped })}</p> : null}
+        {d.skipped ? <p className="muted small">{d.skipped === 1 ? t('inj.skippedOne') : t('inj.skipped', { n: d.skipped })}</p> : null}
         <ol className="inj-items">
           {items.map((it) => (
             <InjectedMemory key={it.id} event={inj.event} item={it} memory={lookup.get(it.id)} project={multiProject ? projectName(it.project_id) : undefined} />

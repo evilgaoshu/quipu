@@ -134,7 +134,7 @@ test('full flow against the real server', async ({ page, request }) => {
   const editCard = page.getByRole('article').filter({ hasText: 'clarify' })
   await expect(editCard.locator('ins').first()).toContainText('throwaway')
   await editCard.getByRole('button', { name: 'Approve' }).click()
-  await expect(page.getByText('Approved')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Notifications' }).getByText('Approved')).toBeVisible()
   const addCard = page.getByRole('article').filter({ hasText: 'e2e/real.spec.ts' })
   await addCard.getByRole('button', { name: 'Reject' }).click()
   await expect(page.getByText('Nothing to review')).toBeVisible()

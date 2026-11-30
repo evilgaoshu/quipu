@@ -58,7 +58,7 @@ function ReportView({ report }: { report: ImportReport }) {
       </dl>
       {report.redacted ? (
         <p className="alert alert-warn small" role="note">
-          {t('io.redactedNote', { n: report.redacted })}
+          {report.redacted === 1 ? t('io.redactedNoteOne') : t('io.redactedNote', { n: report.redacted })}
         </p>
       ) : null}
       {report.projects_created?.length ? (
@@ -165,7 +165,7 @@ function ImportSection() {
       void qc.invalidateQueries({ queryKey: qk.memoriesAll })
       void qc.invalidateQueries({ queryKey: qk.projects })
       void qc.invalidateQueries({ queryKey: qk.reviewsAll })
-      toast(t('io.imported', { n: r.created + r.updated }))
+      toast(r.created + r.updated === 1 ? t('io.importedOne') : t('io.imported', { n: r.created + r.updated }))
     },
   })
   function submit(e: FormEvent) {
@@ -270,7 +270,7 @@ function ImportSection() {
               {t('common.cancel')}
             </button>
             <button type="button" className="btn btn-primary" onClick={() => run.mutate()} disabled={run.isPending || changes === 0}>
-              {run.isPending ? t('io.importing') : t('io.confirm', { n: changes })}
+              {run.isPending ? t('io.importing') : changes === 1 ? t('io.confirmOne') : t('io.confirm', { n: changes })}
             </button>
           </div>
           {changes === 0 ? <p className="muted small">{t('io.nothingToImport')}</p> : null}

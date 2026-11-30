@@ -89,7 +89,7 @@ describe('injection log', () => {
     expect(entries.map((h) => h.textContent)).toEqual([
       expect.stringContaining('Session start4 memories · 214 tokens'),
       expect.stringContaining('Prompt2 memories · 118 tokens'),
-      expect.stringContaining('Prompt1 memories · 62 tokens'),
+      expect.stringContaining('Prompt1 memory · 62 tokens'),
     ])
     expect(within(section).getByText(/214 of 1,500 tokens used \(14%\)/)).toBeInTheDocument()
     expect(within(section).getByText('2 more candidates were left out by the token budget or the auto-inject limit.')).toBeInTheDocument()
@@ -115,7 +115,7 @@ describe('injection log', () => {
 
   it('warns about pinned memories over budget and shows failed runs', async () => {
     renderApp(`/injections/${testDB.sessions[1]!.id}`)
-    expect(await screen.findByText(/1 pinned memories did not fit the budget/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 pinned memory did not fit the budget/)).toBeInTheDocument()
     const runs = screen.getByRole('region', { name: 'Extraction runs' })
     expect(within(runs).getByText('Failed')).toBeInTheDocument()
     expect(within(runs).getByText('llm: context deadline exceeded (retrying)')).toBeInTheDocument()

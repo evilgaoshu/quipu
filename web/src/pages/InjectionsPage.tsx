@@ -9,6 +9,7 @@ import { useTitle } from '../lib/useTitle'
 
 /** How far session extraction got, for the list and the detail page. */
 export function extractionState(s: SessionView): { tone: string; key: MessageKey; vars?: Vars } {
+  if (s.events.unextracted_count === 1) return { tone: 'ochre', key: 'sessions.extract.pendingOne' }
   if (s.events.unextracted_count > 0) return { tone: 'ochre', key: 'sessions.extract.pending', vars: { n: s.events.unextracted_count } }
   if (s.last_extracted_at) return { tone: 'green', key: 'sessions.extract.done' }
   if (s.events.count === 0) return { tone: 'muted', key: 'sessions.extract.nothing' }

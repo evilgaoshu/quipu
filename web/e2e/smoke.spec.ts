@@ -180,7 +180,7 @@ test('v0.2 pages in mock mode', async ({ page }) => {
   const imp = page.getByRole('region', { name: 'Import' })
   await imp.getByLabel('File').setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('## Decisions\n\n- Ship on Fridays.\n- The key is AKIAIOSFODNN7EXAMPLE.\n') })
   await imp.getByRole('button', { name: 'Preview import' }).click()
-  await expect(imp.getByText(/1 records contained secrets/)).toBeVisible()
+  await expect(imp.getByText(/1 record contained a secret/)).toBeVisible()
   await shot(page, '26-import-preview')
   await imp.getByRole('button', { name: 'Import 2 memories' }).click()
   await expect(page.getByText('2 memories imported')).toBeVisible()

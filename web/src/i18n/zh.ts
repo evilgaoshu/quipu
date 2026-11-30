@@ -869,4 +869,12 @@ export const zh: Record<MessageKey, string> = {
   'run.op.add': '新增',
   'run.openReview': '打开审核队列',
   'run.redacted': '已脱敏：{types}',
+  'inj.summaryOne': '1 条记忆 · {tokens} token',
+  'inj.skippedOne': '另有 1 条候选因 token 预算或自动注入条数上限未被注入。',
+  'inj.pinnedOverOne': '有 1 条常驻记忆超出预算，没有被注入。请提高会话开始预算，或取消它的常驻。',
+  'io.redactedNoteOne': '1 条记录含有秘钥，导入时秘钥会被替换为 [REDACTED:…]。',
+  'io.confirmOne': '导入 1 条记忆',
+  'io.importedOne': '已导入 1 条记忆',
+  'team.memberCountOne': '1 名成员',
+  'sessions.extract.pendingOne': '1 条消息待提炼',
 }
