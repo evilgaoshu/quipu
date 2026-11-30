@@ -105,7 +105,7 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 - 内容上限 4000 字符；`kind`：`fact|preference|decision|procedure|note`；`mode`：`pinned|auto|manual`。
 - v0.3 列表参数：`stale=true|false`（只要 / 排除 stale 的记忆，见"记忆衰减"）；`ids=a,b`（批量按 id 取，最多 200 个，省略 `status` 时返回任何状态，agent 仍看不到 `deleted`；不可读或不存在的 id 直接略过）。
 - v0.3 `POST /v1/projects/{id}/memories` 可带 `"supersedes":["<memory id>",…]`（最多 10 个）：新记忆取代这些记忆，需要被取代记忆所在 project 的 update。新记忆直接生效时立即记录关系；需要审核时（含 agent 取代 `trust=human` 的记忆——这种情况**一律**进审核）关系放在审核项的 `proposed.supersedes` 里，批准时才记录。
-- v0.3 Memory 派生字段：`stale`（bool，见"记忆衰减"）、`superseded_by`（取代它的记忆 id；只算 `active`/`archived` 的取代者）。两者不写入版本快照。
+- v0.3 Memory 派生字段：`stale`（bool，见"记忆衰减"）、`superseded_by`（string 数组：取代它的记忆 id 列表，可能多个；只算 `active`/`archived` 的取代者）。两者不写入版本快照。
 
 ### 提升（个人记忆 → 团队记忆）
 
