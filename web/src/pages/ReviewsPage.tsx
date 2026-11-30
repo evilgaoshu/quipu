@@ -2,14 +2,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { reviews } from '../api/endpoints'
-import { qk, useAgents, useMe, useReviews } from '../api/queries'
-import type { Review, ReviewStatus } from '../api/types'
+import { qk, useAgents, useMe, useMemoriesByIds, useReviews } from '../api/queries'
+import type { Memory, Review, ReviewStatus } from '../api/types'
 import { DiffView } from '../components/DiffView'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Time } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { actorDisplay, actorLabel, errorMessage } from '../lib/util'
+import { actorDisplay, actorLabel, errorMessage, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', delete: 'red', restore: 'ochre' }
@@ -28,6 +28,9 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
   const [edited, setEdited] = useState(proposedContent)
+  const supersedes = review.action === 'add' ? (review.proposed?.supersedes ?? []) : []
+  const related = review.action === 'add' ? (review.proposed?.related ?? []) : []
+  const [linkOnly, setLinkOnly] = useState(false)
 
   const done = (msg: string) => {
     void qc.invalidateQueries({ queryKey: qk.reviewsAll })
@@ -37,8 +40,9 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   }
   const approve = useMutation({
     mutationFn: () => {
-      const body: { note?: string; edited_content?: string } = {}
+      const body: { note?: string; edited_content?: string; supersede?: boolean } = {}
       if (note.trim()) body.note = note.trim()
+      if (linkOnly && supersedes.length) body.supersede = false
       if (editing && edited.trim() !== proposedContent) body.edited_content = edited.trim()
       return reviews.approve(review.id, body)
     },
@@ -131,6 +135,10 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
         </div>
       ) : null}
 
+      {supersedes.length || related.length ? (
+        <ProposedRelations supersedes={supersedes} related={related} linkOnly={linkOnly} decided={decided} />
+      ) : null}
+
       {decided ? (
         <div className={`decision decision-${review.status}`}>
           <Badge tone={review.status === 'approved' ? 'green' : review.status === 'rejected' ? 'red' : 'muted'} solid>
@@ -159,6 +167,17 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
           {t('review.editBefore')}
         </label>
       ) : null}
+      {supersedes.length && !decided ? (
+        <div className="field">
+          <label className="check">
+            <input type="checkbox" checked={linkOnly} onChange={(e) => setLinkOnly(e.target.checked)} aria-describedby={`${editId}-linkonly`} />
+            {t('review.linkOnly')}
+          </label>
+          <p className="help" id={`${editId}-linkonly`}>
+            {t('review.linkOnlyHelp')}
+          </p>
+        </div>
+      ) : null}
       {editing ? (
         <div className="field">
           <label htmlFor={editId}>{t('review.editedContent')}</label>
@@ -186,6 +205,42 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
         </>
       )}
     </article>
+  )
+}
+
+/** The relations an `add` review proposes (recorded when it is approved). */
+function ProposedRelations({ supersedes, related, linkOnly, decided }: { supersedes: string[]; related: string[]; linkOnly: boolean; decided: boolean }) {
+  const { t } = useI18n()
+  const found = useMemoriesByIds([...supersedes, ...related])
+  const byId = new Map<string, Memory>((found.data ?? []).map((m) => [m.id, m]))
+  const item = (id: string) => {
+    const m = byId.get(id)
+    return (
+      <li key={id}>
+        <Link to={`/memories/${id}`}>{m ? summary(m.content, 120) : found.isPending ? t('common.loading') : <span className="mono small">{id}</span>}</Link>
+      </li>
+    )
+  }
+  const asRelated = linkOnly ? [...supersedes, ...related] : related
+  return (
+    <div className="proposed-relations">
+      {supersedes.length && !linkOnly ? (
+        <div>
+          <p className="small" style={{ margin: 0 }}>
+            <strong>{t(decided ? 'review.supersedesDecided' : 'review.supersedes')}</strong> <span className="muted">{t('review.supersedesHelp')}</span>
+          </p>
+          <ul>{supersedes.map(item)}</ul>
+        </div>
+      ) : null}
+      {asRelated.length ? (
+        <div>
+          <p className="small" style={{ margin: 0 }}>
+            <strong>{t(decided ? 'review.relatedDecided' : 'review.related')}</strong>
+          </p>
+          <ul>{asRelated.map(item)}</ul>
+        </div>
+      ) : null}
+    </div>
   )
 }
 

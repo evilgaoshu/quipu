@@ -1,9 +1,9 @@
 // TanStack Query keys and hooks. Mutations live next to the pages that use
 // them; shared reads live here.
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { agents, auth, index, memories, projects, reviews, sessions, settings, teams, users } from './endpoints'
-import type { MemoryFilters, ReviewStatus } from './types'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { agents, auth, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
+import type { MemoryFilters, ReviewStatus, StatsParams } from './types'
 
 export const qk = {
   me: ['me'] as const,
@@ -35,6 +35,10 @@ export const qk = {
   sessions: (agentId: string) => ['sessions', agentId] as const,
   session: (id: string) => ['session', id] as const,
   audit: (f: Record<string, string>) => ['audit', f] as const,
+  stats: (kind: 'overview' | 'injections' | 'usage', p: StatsParams) => ['stats', kind, p.project_id?.join(',') ?? '', p.days ?? 30] as const,
+  relations: (id: string) => ['memory', id, 'relations'] as const,
+  memoryInjections: (id: string) => ['memory', id, 'injections'] as const,
+  memoriesByIds: (ids: string[]) => ['memories', 'ids', ids.join(',')] as const,
 }
 
 export function useMe() {
@@ -121,4 +125,26 @@ export function useIndexStatus() {
     queryFn: index.status,
     refetchInterval: (q) => (q.state.data && (q.state.data.rebuilding || q.state.data.pending > 0) ? 3000 : false),
   })
+}
+
+// ---- statistics (v0.3) --------------------------------------------------------
+// Refetches keep the previous numbers on screen (dimmed by the page) instead
+// of flashing a spinner.
+
+export function useStatsOverview(p: StatsParams) {
+  return useQuery({ queryKey: qk.stats('overview', p), queryFn: () => stats.overview(p), placeholderData: keepPreviousData, staleTime: 30_000 })
+}
+
+export function useStatsInjections(p: StatsParams) {
+  return useQuery({ queryKey: qk.stats('injections', p), queryFn: () => stats.injections(p), placeholderData: keepPreviousData, staleTime: 30_000 })
+}
+
+export function useStatsUsage(p: StatsParams) {
+  return useQuery({ queryKey: qk.stats('usage', p), queryFn: () => stats.usage(p), placeholderData: keepPreviousData, staleTime: 30_000 })
+}
+
+/** One request for many memories (any status); unreadable ids are left out. */
+export function useMemoriesByIds(ids: string[]) {
+  const sorted = [...new Set(ids)].sort().slice(0, 200)
+  return useQuery({ queryKey: qk.memoriesByIds(sorted), queryFn: () => memories.byIds(sorted), enabled: sorted.length > 0, staleTime: 60_000 })
 }

@@ -1,33 +1,39 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
-import { useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { isApiError, setUnauthenticatedHandler } from './api/client'
 import { qk, useMe } from './api/queries'
-import { Layout, SOON } from './components/Layout'
+import { Layout } from './components/Layout'
 import { ToastProvider } from './components/Toast'
 import { ErrorState, Loading } from './components/ui'
 import { I18nProvider, type Lang } from './i18n'
 import { CurrentProjectProvider } from './lib/currentProject'
 import { ThemeProvider } from './lib/theme'
-import { AgentDetailPage } from './pages/AgentDetailPage'
-import { AgentsPage } from './pages/AgentsPage'
-import { AuditPage } from './pages/AuditPage'
-import { ImportExportPage } from './pages/ImportExportPage'
-import { InjectionsPage } from './pages/InjectionsPage'
-import { InvitePage } from './pages/InvitePage'
-import { ComingSoonPage, NotFoundPage } from './pages/MiscPages'
 import { LoginPage } from './pages/LoginPage'
-import { MemoriesPage } from './pages/MemoriesPage'
-import { MemoryDetailPage } from './pages/MemoryDetailPage'
-import { MemoryNewPage } from './pages/MemoryNewPage'
-import { ProjectDetailPage } from './pages/ProjectDetailPage'
-import { ProjectsPage } from './pages/ProjectsPage'
-import { ReviewsPage } from './pages/ReviewsPage'
-import { SessionPage } from './pages/SessionPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { TeamDetailPage } from './pages/TeamDetailPage'
-import { TeamsPage } from './pages/TeamsPage'
-import { UsersPage } from './pages/UsersPage'
+import { NotFoundPage } from './pages/MiscPages'
+
+// Pages load on demand so the first paint only needs the shell (the login
+// page and the 404 page stay in the main chunk).
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
+  lazy(() => load().then((m) => ({ default: m[name] })))
+const AgentDetailPage = page(() => import('./pages/AgentDetailPage'), 'AgentDetailPage')
+const AgentsPage = page(() => import('./pages/AgentsPage'), 'AgentsPage')
+const AuditPage = page(() => import('./pages/AuditPage'), 'AuditPage')
+const ImportExportPage = page(() => import('./pages/ImportExportPage'), 'ImportExportPage')
+const InjectionsPage = page(() => import('./pages/InjectionsPage'), 'InjectionsPage')
+const InvitePage = page(() => import('./pages/InvitePage'), 'InvitePage')
+const MemoriesPage = page(() => import('./pages/MemoriesPage'), 'MemoriesPage')
+const MemoryDetailPage = page(() => import('./pages/MemoryDetailPage'), 'MemoryDetailPage')
+const MemoryNewPage = page(() => import('./pages/MemoryNewPage'), 'MemoryNewPage')
+const ProjectDetailPage = page(() => import('./pages/ProjectDetailPage'), 'ProjectDetailPage')
+const ProjectsPage = page(() => import('./pages/ProjectsPage'), 'ProjectsPage')
+const ReviewsPage = page(() => import('./pages/ReviewsPage'), 'ReviewsPage')
+const SessionPage = page(() => import('./pages/SessionPage'), 'SessionPage')
+const SettingsPage = page(() => import('./pages/SettingsPage'), 'SettingsPage')
+const StatsPage = page(() => import('./pages/StatsPage'), 'StatsPage')
+const TeamDetailPage = page(() => import('./pages/TeamDetailPage'), 'TeamDetailPage')
+const TeamsPage = page(() => import('./pages/TeamsPage'), 'TeamsPage')
+const UsersPage = page(() => import('./pages/UsersPage'), 'UsersPage')
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -84,7 +90,14 @@ export function AppRoutes() {
       <AuthBridge />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/invite/:code" element={<InvitePage />} />
+        <Route
+          path="/invite/:code"
+          element={
+            <Suspense fallback={<Loading />}>
+              <InvitePage />
+            </Suspense>
+          }
+        />
         <Route
           element={
             <RequireAuth>
@@ -111,9 +124,7 @@ export function AppRoutes() {
           <Route path="audit" element={<AuditPage />} />
           <Route path="import-export" element={<ImportExportPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          {SOON.map((s) => (
-            <Route key={s.slug} path={s.slug} element={<ComingSoonPage feature={s.key} />} />
-          ))}
+          <Route path="stats" element={<StatsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

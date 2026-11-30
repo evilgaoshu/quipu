@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { auth } from '../api/endpoints'
 import { qk, useMe, useReviewCount } from '../api/queries'
 import { useI18n, type Lang, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
 import { useTheme, type ThemePref } from '../lib/theme'
+import { Loading } from './ui'
 
 export function Logo() {
   return (
@@ -28,8 +29,8 @@ export function Logo() {
   )
 }
 
-/** Planned pages, shown greyed out in the navigation (statistics: v0.3). */
-export const SOON: { slug: string; key: MessageKey }[] = [{ slug: 'stats', key: 'nav.stats' }]
+/** Planned pages, shown greyed out in the navigation (none right now). */
+export const SOON: { slug: string; key: MessageKey }[] = []
 
 export function Preferences() {
   const { t, lang, setLang } = useI18n()
@@ -123,6 +124,7 @@ export function Layout() {
     { to: '/memories', key: 'nav.memories' },
     { to: '/reviews', key: 'nav.reviews', ...(count ? { badge: String(count) } : {}) },
     { to: '/injections', key: 'nav.injections' },
+    { to: '/stats', key: 'nav.stats' },
     { to: '/projects', key: 'nav.projects' },
     { to: '/teams', key: 'nav.teams' },
     { to: '/agents', key: 'nav.agents' },
@@ -159,21 +161,25 @@ export function Layout() {
               </li>
             ))}
           </ul>
-          <p className="nav-group" id="nav-soon">
-            {t('nav.soon')}
-          </p>
-          <ul className="nav nav-soon" aria-labelledby="nav-soon">
-            {SOON.map((s) => (
-              <li key={s.slug}>
-                <span className="nav-item is-disabled" aria-disabled="true">
-                  <span>{t(s.key)}</span>
-                  <span className="soon-tag" aria-hidden="true">
-                    {t('nav.soonBadge')}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          {SOON.length ? (
+            <>
+              <p className="nav-group" id="nav-soon">
+                {t('nav.soon')}
+              </p>
+              <ul className="nav nav-soon" aria-labelledby="nav-soon">
+                {SOON.map((s) => (
+                  <li key={s.slug}>
+                    <span className="nav-item is-disabled" aria-disabled="true">
+                      <span>{t(s.key)}</span>
+                      <span className="soon-tag" aria-hidden="true">
+                        {t('nav.soonBadge')}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </nav>
         <div className="sidebar-foot">
           <Preferences />
@@ -188,7 +194,9 @@ export function Layout() {
         </div>
       </aside>
       <main id="main" ref={mainRef} tabIndex={-1} className="main">
-        <Outlet />
+        <Suspense fallback={<Loading />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   )

@@ -18,13 +18,14 @@ import {
   type SearchMode,
   type Trust,
 } from '../api/types'
-import { Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
+import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
 import { summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 const STATUS_FILTER = [...STATUSES, 'all'] as const
+const STALE_FILTER = ['true', 'false'] as const
 
 function pick<T extends string>(v: string | null, allowed: readonly T[]): T | undefined {
   return v && (allowed as readonly string[]).includes(v) ? (v as T) : undefined
@@ -139,6 +140,20 @@ function MemoryTable({
                       <StatusBadge status={m.status} />
                     </span>
                   ) : null}
+                  {m.stale ? (
+                    <span className="inline-badge">
+                      <Badge tone="ochre" title={t('memory.staleHelp')}>
+                        {t('memory.stale')}
+                      </Badge>
+                    </span>
+                  ) : null}
+                  {m.superseded_by?.length ? (
+                    <span className="inline-badge">
+                      <Badge tone="indigo" title={t('memory.supersededHelp')}>
+                        {t('memory.superseded')}
+                      </Badge>
+                    </span>
+                  ) : null}
                   {hit ? <Signals hit={hit} /> : null}
                 </td>
                 <td>
@@ -193,6 +208,8 @@ export function MemoriesPage() {
     trust: pick<Trust>(params.get('trust'), TRUSTS),
     status: pick<MemoryStatus | 'all'>(params.get('status'), STATUS_FILTER),
   }
+  const staleParam = pick(params.get('stale'), STALE_FILTER)
+  if (staleParam) filters.stale = staleParam === 'true'
   const q = (params.get('q') ?? '').trim()
   const [draft, setDraft] = useState(q)
   useEffect(() => setDraft(q), [q])
@@ -215,8 +232,9 @@ export function MemoriesPage() {
     if (filters.mode) f.mode = filters.mode
     if (filters.trust) f.trust = filters.trust
     if (filters.status) f.status = filters.status
+    if (filters.stale !== undefined) f.stale = filters.stale
     return f
-  }, [filters.kind, filters.mode, filters.trust, filters.status])
+  }, [filters.kind, filters.mode, filters.trust, filters.status, filters.stale])
 
   const list = useMemoryList(q ? undefined : projectId, listFilters)
   // Mode, trust and status filters are applied by the server before the limit.
@@ -235,7 +253,7 @@ export function MemoriesPage() {
       }),
   })
 
-  const anyFilter = Boolean(filters.kind || filters.mode || filters.trust || filters.status)
+  const anyFilter = Boolean(filters.kind || filters.mode || filters.trust || filters.status || filters.stale !== undefined)
 
   if (projectsLoading) return <Loading />
   if (!project) {
@@ -262,7 +280,8 @@ export function MemoriesPage() {
     if (searchQ.isPending) body = <Loading />
     else if (searchQ.isError) body = <ErrorState error={searchQ.error} onRetry={() => void searchQ.refetch()} />
     else {
-      const hits = searchQ.data.items
+      // Search has no stale parameter; every memory carries the derived flag.
+      const hits = searchQ.data.items.filter((h) => filters.stale === undefined || Boolean(h.memory.stale) === filters.stale)
       body = (
         <>
           <SearchModeNote mode={searchQ.data.mode} notice={searchQ.data.notice} />
@@ -382,6 +401,7 @@ export function MemoriesPage() {
             prefix="status"
             onChange={(v) => setParam('status', v === 'active' ? undefined : v)}
           />
+          <FilterSelect label={t('filter.stale')} value={staleParam} values={STALE_FILTER} prefix="staleFilter" anyLabel={t('common.any')} onChange={(v) => setParam('stale', v)} />
         </fieldset>
       </div>
       {body}

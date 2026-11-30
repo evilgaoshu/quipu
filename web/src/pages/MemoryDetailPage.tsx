@@ -7,6 +7,7 @@ import { qk, useAgents, useMe, useMemory, useVersions } from '../api/queries'
 import type { Memory, MemoryVersion, MemoryWriteResult, ProjectWithPerms, PromotionRef, UpdateMemoryRequest } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { DiffView } from '../components/DiffView'
+import { InjectionHistory, RelationsPanel } from '../components/MemoryExtras'
 import { draftFrom, MemoryFields, validateDraft, type MemoryDraft } from '../components/MemoryFields'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
@@ -206,6 +207,12 @@ function MemoryDetail({ memory }: { memory: Memory }) {
           <ModeBadge mode={memory.mode} />
           <TrustBadge trust={memory.trust} />
           <StatusBadge status={memory.status} />
+          {memory.stale ? (
+            <Badge tone="ochre" title={t('memory.staleHelp')}>
+              {t('memory.stale')}
+            </Badge>
+          ) : null}
+          {memory.superseded_by?.length ? <Badge tone="indigo">{t('memory.superseded')}</Badge> : null}
           {project ? <span className="muted small">{project.name}</span> : null}
         </div>
       </PageHeader>
@@ -215,6 +222,22 @@ function MemoryDetail({ memory }: { memory: Memory }) {
           {pendingReview ? (
             <p className="alert alert-info" role="note">
               {t('memory.pendingNote')} <Link to="/reviews">{t('memory.openReviews')}</Link>
+            </p>
+          ) : null}
+          {memory.superseded_by?.length ? (
+            <p className="alert alert-info" role="note">
+              {t('memory.supersededNote')}{' '}
+              {memory.superseded_by.map((sid, i) => (
+                <span key={sid}>
+                  {i ? ', ' : ''}
+                  <Link to={`/memories/${sid}`}>{memory.superseded_by!.length > 1 ? t('memory.openReplacementN', { n: i + 1 }) : t('memory.openReplacement')}</Link>
+                </span>
+              ))}
+            </p>
+          ) : null}
+          {memory.stale ? (
+            <p className="alert alert-warn" role="note">
+              {t('memory.staleNote')}
             </p>
           ) : null}
           {conflict ? (
@@ -273,7 +296,9 @@ function MemoryDetail({ memory }: { memory: Memory }) {
             ) : null}
           </form>
 
+          <RelationsPanel memory={memory} canEdit={canEdit} />
           <History memory={memory} canRestore={canEdit} />
+          <InjectionHistory memory={memory} />
         </div>
 
         <aside className="detail-side">

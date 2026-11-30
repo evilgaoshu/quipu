@@ -136,6 +136,14 @@ export function InjectionsPage() {
                       <td className="num">{s.injections ? <strong>{formatNumber(s.injections)}</strong> : <span className="muted">0</span>}</td>
                       <td>
                         <Badge tone={ex.tone}>{t(ex.key, ex.vars)}</Badge>
+                        {s.last_extraction?.status === 'failed' ? (
+                          <div className="small extraction-failed">
+                            <Badge tone="red" solid title={s.last_extraction.error}>
+                              {t('sessions.lastFailed')}
+                            </Badge>
+                            {s.last_extraction.error ? <div className="muted">{s.last_extraction.error}</div> : null}
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   )

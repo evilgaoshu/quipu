@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { projects as api } from '../api/endpoints'
 import { qk } from '../api/queries'
-import type { Binding, BindingType, ExtractionMode, InjectTrust, ProjectSettings, ProjectWithPerms } from '../api/types'
+import type { Binding, BindingType, DecayMode, ExtractionMode, InjectTrust, ProjectSettings, ProjectWithPerms } from '../api/types'
 import type { MessageKey } from '../i18n'
 import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
@@ -182,6 +182,7 @@ const LIMITS = {
   inject_budget_tokens: [1, 100000],
   prompt_budget_tokens: [1, 100000],
   auto_inject_limit: [1, 100],
+  decay_days: [1, 3650],
 } as const
 type NumberField = keyof typeof LIMITS
 
@@ -289,6 +290,26 @@ function SettingsSection({ projectId, disabled }: { projectId: string; disabled:
                 {t('project.agentWriteReviewHelp')}
               </p>
             </div>
+            <fieldset className="field decay" aria-describedby={`decay-help-${projectId}`}>
+              <legend>{t('project.decay')}</legend>
+              <p className="help" id={`decay-help-${projectId}`}>
+                {t('project.decayHelp')}
+              </p>
+              <div className="radio-cards">
+                {(['off', 'flag', 'demote'] as DecayMode[]).map((m) => (
+                  <label key={m} className={`radio-card${form.decay === m ? ' is-checked' : ''}`}>
+                    <input type="radio" name={`decay-${projectId}`} checked={form.decay === m} onChange={() => setForm({ ...form, decay: m })} aria-describedby={`decay-${m}-${projectId}`} />
+                    <span className="radio-card-body">
+                      <strong>{t(`decay.${m}`)}</strong>
+                      <span className="help" id={`decay-${m}-${projectId}`}>
+                        {t(`decay.${m}.help`, { days: form.decay_days || 90 })}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {form.decay !== 'off' ? <div className="row-3">{numberField('decay_days', 'project.decayDays', 'project.decayDaysHelp', 1)}</div> : null}
             <div className="form-actions">
               {save.isError && !isFieldError(save.error, Object.keys(LIMITS)) ? <span className="field-error">{errorMessage(t, save.error)}</span> : null}
               <button type="button" className="btn btn-ghost" disabled={!dirty} onClick={() => setForm(settings.data ?? null)}>

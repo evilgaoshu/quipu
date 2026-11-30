@@ -1,10 +1,8 @@
-import { useQueries } from '@tanstack/react-query'
 import { useId, useMemo } from 'react'
 import { Link, useParams } from 'react-router'
 import { isApiError } from '../api/client'
-import { memories } from '../api/endpoints'
-import { qk, useSession } from '../api/queries'
-import type { ExtractionAction, ExtractionRun, Injection, InjectionItem, Memory, SessionDetail } from '../api/types'
+import { useMemoriesByIds, useSession } from '../api/queries'
+import type { DroppedCandidate, ExtractionAction, ExtractionRun, Injection, InjectionItem, MemoryKind, MemoryStatus, SessionDetail } from '../api/types'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Section, Time } from '../components/ui'
 import { useI18n } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
@@ -13,26 +11,46 @@ import { summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 import { extractionState, RepoBranch } from './InjectionsPage'
 
-type MemoryLookup = Map<string, Memory | 'missing' | 'loading'>
+interface MemorySummary {
+  content: string
+  kind: MemoryKind
+  status?: MemoryStatus
+}
+type MemoryLookup = Map<string, MemorySummary | 'missing' | 'loading'>
 
-/** Loads every memory referenced by the session (cached per memory). */
-function useMemoryLookup(ids: string[]): MemoryLookup {
-  const results = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: qk.memory(id),
-      queryFn: () => memories.get(id),
-      staleTime: 60_000,
-      retry: false,
-    })),
-  })
+/**
+ * Summaries of every memory the session refers to. Injections carry their
+ * own (`memories`, v0.3); extraction results, dropped candidates and older
+ * log entries are filled in with one batch request.
+ */
+function useMemoryLookup(log: Injection[], runs: ExtractionRun[]): MemoryLookup {
+  const { known, wanted } = useMemo(() => {
+    const known = new Map<string, MemorySummary | 'missing'>()
+    const wanted = new Set<string>()
+    for (const inj of log) {
+      const ms = inj.memories
+      for (const it of inj.details?.items ?? []) {
+        if (!ms) wanted.add(it.id)
+        else if (ms[it.id]) known.set(it.id, ms[it.id]!)
+        else if (!known.has(it.id)) known.set(it.id, 'missing')
+      }
+      for (const dr of inj.details?.dropped ?? []) wanted.add(dr.id)
+    }
+    for (const run of runs) for (const r of run.results ?? []) if (r.memory_id) wanted.add(r.memory_id)
+    for (const id of known.keys()) if (known.get(id) !== 'missing') wanted.delete(id)
+    return { known, wanted: [...wanted] }
+  }, [log, runs])
+  const fetched = useMemoriesByIds(wanted)
   return useMemo(() => {
-    const m: MemoryLookup = new Map()
-    ids.forEach((id, i) => {
-      const r = results[i]
-      m.set(id, r?.data ?? (r?.isError ? 'missing' : 'loading'))
-    })
+    const m: MemoryLookup = new Map(known)
+    const found = new Map((fetched.data ?? []).map((x) => [x.id, x]))
+    for (const id of wanted) {
+      const f = found.get(id)
+      if (f) m.set(id, { content: f.content, kind: f.kind, status: f.status })
+      else if (!m.has(id) || m.get(id) === 'missing') m.set(id, fetched.isPending ? 'loading' : 'missing')
+    }
     return m
-  }, [ids, results])
+  }, [known, wanted, fetched.data, fetched.isPending])
 }
 
 export function SessionPage() {
@@ -61,13 +79,7 @@ function SessionView({ s }: { s: SessionDetail }) {
   const names = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   // Chronological: the log reads like the session did.
   const log = useMemo(() => [...s.injection_log].sort((a, b) => a.created_at.localeCompare(b.created_at)), [s.injection_log])
-  const ids = useMemo(() => {
-    const set = new Set<string>()
-    for (const inj of log) for (const it of inj.details?.items ?? []) set.add(it.id)
-    for (const run of s.extraction_runs) for (const r of run.results ?? []) if (r.memory_id) set.add(r.memory_id)
-    return [...set]
-  }, [log, s.extraction_runs])
-  const lookup = useMemoryLookup(ids)
+  const lookup = useMemoryLookup(log, s.extraction_runs)
   const ex = extractionState(s)
   const injectedTokens = log.reduce((n, i) => n + (i.tokens || 0), 0)
   const projectName = (id?: string) => (id ? (names.get(id) ?? id) : undefined)
@@ -170,6 +182,12 @@ function SessionView({ s }: { s: SessionDetail }) {
                 <dd>{formatNumber(s.extraction_runs.length)}</dd>
               </div>
             </dl>
+            {s.last_extraction?.status === 'failed' ? (
+              <div className="alert alert-error small" role="note">
+                <p className="alert-title">{t('sessions.lastFailed')}</p>
+                {s.last_extraction.error ? <p>{s.last_extraction.error}</p> : null}
+              </div>
+            ) : null}
             <p className="small">
               <Badge tone={ex.tone}>{t(ex.key, ex.vars)}</Badge>{' '}
               {s.events.unextracted_tokens ? <span className="muted">{t('session.unextractedTokens', { n: formatNumber(s.events.unextracted_tokens) })}</span> : null}
@@ -220,20 +238,72 @@ function InjectionEntry({
             {inj.query}
           </blockquote>
         ) : null}
+        {inj.event === 'prompt' && d.min_score ? (
+          <p className="threshold small muted">{t('inj.threshold', { score: d.min_score.toFixed(2), pct: Math.round(d.min_score * 100) })}</p>
+        ) : null}
         <BudgetBar inj={inj} />
         {d.pinned_over_budget ? (
           <p className="alert alert-warn small" role="note">
             {d.pinned_over_budget === 1 ? t('inj.pinnedOverOne') : t('inj.pinnedOver', { n: d.pinned_over_budget })}
           </p>
         ) : null}
-        {d.skipped ? <p className="muted small">{d.skipped === 1 ? t('inj.skippedOne') : t('inj.skipped', { n: d.skipped })}</p> : null}
         <ol className="inj-items">
           {items.map((it) => (
-            <InjectedMemory key={it.id} event={inj.event} item={it} memory={lookup.get(it.id)} project={multiProject ? projectName(it.project_id) : undefined} />
+            <InjectedMemory
+              key={it.id}
+              event={inj.event}
+              item={it}
+              memory={lookup.get(it.id)}
+              hit={inj.memories?.[it.id]?.hit}
+              project={multiProject ? projectName(it.project_id) : undefined}
+            />
           ))}
         </ol>
+        <Dropped inj={inj} lookup={lookup} />
       </div>
     </li>
+  )
+}
+
+const DROP_REASON = { budget: 'inj.drop.budget', limit: 'inj.drop.limit', char_cap: 'inj.drop.char_cap' } as const
+
+/** Candidates that were ranked but left out, and why (details.dropped, v0.3). */
+function Dropped({ inj, lookup }: { inj: Injection; lookup: MemoryLookup }) {
+  const { t, formatNumber } = useI18n()
+  const d = inj.details
+  const dropped: DroppedCandidate[] = d?.dropped ?? []
+  const n = Math.max(d?.skipped ?? 0, dropped.length)
+  if (!n) return null
+  const text = n === 1 ? t('inj.skippedOne') : t('inj.skipped', { n })
+  if (!dropped.length) return <p className="muted small">{text}</p>
+  return (
+    <details className="dropped">
+      <summary>{text}</summary>
+      <ul>
+        {dropped.map((c) => {
+          const m = lookup.get(c.id)
+          return (
+            <li key={c.id}>
+              <span>
+                {m === 'missing' ? (
+                  <span className="muted">
+                    {t('inj.memoryGone')} <span className="mono small">{c.id}</span>
+                  </span>
+                ) : (
+                  <Link to={`/memories/${c.id}`}>{typeof m === 'object' ? summary(m.content, 140) : <span className="mono small">{c.id}</span>}</Link>
+                )}
+              </span>
+              <span className="badges">
+                <ModeBadge mode={c.mode} />
+                <Badge tone="muted">{t('inj.tokens', { n: formatNumber(c.tokens) })}</Badge>
+                {c.score ? <span className="muted small">{t('inj.dropScore', { score: c.score.toFixed(inj.event === 'prompt' ? 3 : 2) })}</span> : null}
+              </span>
+              <span className="small">{t(DROP_REASON[c.reason] ?? 'inj.drop.other', { tokens: formatNumber(c.tokens) })}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
   )
 }
 
@@ -277,7 +347,19 @@ function BudgetBar({ inj }: { inj: Injection }) {
   )
 }
 
-function InjectedMemory({ event, item, memory, project }: { event: Injection['event']; item: InjectionItem; memory: Memory | 'missing' | 'loading' | undefined; project?: string | undefined }) {
+function InjectedMemory({
+  event,
+  item,
+  memory,
+  hit,
+  project,
+}: {
+  event: Injection['event']
+  item: InjectionItem
+  memory: MemorySummary | 'missing' | 'loading' | undefined
+  hit?: { at: string; via: 'transcript' | 'mcp' } | undefined
+  project?: string | undefined
+}) {
   const { t } = useI18n()
   const reasons = explainItem(event, item)
   const extras = extraSignals(item)
@@ -300,6 +382,11 @@ function InjectedMemory({ event, item, memory, project }: { event: Injection['ev
         {m ? <KindBadge kind={m.kind} /> : null}
         <ModeBadge mode={item.mode} />
         <Badge tone="muted">{t('inj.tokens', { n: item.tokens })}</Badge>
+        {hit ? (
+          <Badge tone="green" title={t('hit.help')}>
+            {t(`hit.via.${hit.via}`)}
+          </Badge>
+        ) : null}
         {project ? <span className="muted small">{project}</span> : null}
       </div>
       <div className="why">
