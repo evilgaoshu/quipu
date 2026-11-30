@@ -25,8 +25,9 @@ import type {
   UpdateProjectRequest,
   VersionOp,
 } from '../api/types'
-import { defaultSettings, hash, nextId, nowISO, refreshIndex, type MockDB } from './db'
+import { defaultSettings, hash, nextId, nowISO, refreshDerived, refreshIndex, type MockDB } from './db'
 import { createV02Handlers } from './handlers_v02'
+import { createV03Handlers } from './handlers_v03'
 import { access, body, conflict, err, invalid, noContent, notFound, page } from './respond'
 
 export type Ctx = { db: MockDB; latency: number }
@@ -51,6 +52,7 @@ export function createHandlers(ctx: Ctx) {
   function route(resolver: HttpResponseResolver, opts: { public?: boolean } = {}): HttpResponseResolver {
     return async (info) => {
       if (ctx.latency) await delay(ctx.latency)
+      refreshDerived(db)
       if (!opts.public) {
         if (!db.session.loggedIn) return err(401, 'unauthenticated', 'authentication required')
         const m = info.request.method
@@ -88,6 +90,9 @@ export function createHandlers(ctx: Ctx) {
   }
 
   return [
+    // v0.3 first: it refines a few v0.2 routes (injection log, sessions).
+    ...createV03Handlers({ db, route, me }),
+
     // ---- auth ---------------------------------------------------------------
     http.post(
       '/v1/auth/login',
@@ -196,6 +201,8 @@ export function createHandlers(ctx: Ctx) {
       if (!range(s.auto_inject_limit, 1, 100)) return invalid('auto_inject_limit must be 1..100')
       if (!['on', 'review', 'off'].includes(s.extraction)) return invalid('extraction: want on|review|off')
       if (!['any', 'human'].includes(s.inject_trust)) return invalid('inject_trust: want any|human')
+      if (!['off', 'flag', 'demote'].includes(s.decay)) return invalid('decay: want off|flag|demote', 'decay')
+      if (!range(s.decay_days, 1, 3650)) return invalid('decay_days must be 1..3650', 'decay_days')
       db.settings[id] = s
       return HttpResponse.json(s)
     })),
@@ -242,6 +249,7 @@ export function createHandlers(ctx: Ctx) {
         .filter((m) => m.project_id === pid && (status.includes('all') || status.includes(m.status)))
         .filter((m) => match('kind', m.kind) && match('mode', m.mode) && match('trust', m.trust))
         .filter((m) => !q || q.split(/\s+/).every((w) => m.content.toLowerCase().includes(w)))
+        .filter((m) => !f.get('stale') || Boolean(m.stale) === (f.get('stale') === 'true'))
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       return HttpResponse.json(page(items, url))
     })),
@@ -310,6 +318,7 @@ export function createHandlers(ctx: Ctx) {
       db.memories = db.memories.filter((m) => m.id !== id)
       db.versions = db.versions.filter((v) => v.memory_id !== id)
       db.reviews = db.reviews.filter((r) => r.memory_id !== id)
+      db.relations = db.relations.filter((r) => r.from_id !== id && r.to_id !== id)
       refreshIndex(db)
       return noContent()
     })),
@@ -434,6 +443,12 @@ export function createHandlers(ctx: Ctx) {
       bump(m)
       pushVersion(m, r.action === 'add' ? 'approve' : r.action === 'update' ? 'update' : r.action === 'unarchive' ? 'restore' : r.action, b.note ?? r.reason)
       Object.assign(r, { status: 'approved', decided_by: db.user.id, decided_at: nowISO(), ...(b.note ? { decision_note: b.note } : {}) })
+      if (r.action === 'add') {
+        // v0.3: proposed relations are recorded on approval; supersede:false links instead.
+        const note = `approved in review ${r.id}`
+        for (const to of r.proposed.supersedes ?? []) db.relations.push({ from_id: m.id, to_id: to, type: b.supersede === false ? 'related' : 'supersedes', created_by: me(), note, created_at: nowISO() })
+        for (const to of r.proposed.related ?? []) db.relations.push({ from_id: m.id, to_id: to, type: 'related', created_by: me(), note, created_at: nowISO() })
+      }
       refreshIndex(db)
       return HttpResponse.json({ review: view(r), memory: m })
     })),

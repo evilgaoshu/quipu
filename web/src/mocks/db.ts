@@ -28,6 +28,7 @@ import type {
   User,
   VersionOp,
   Actor,
+  RelationType,
 } from '../api/types'
 
 export const QUIPU_MOCK_DB = 'QUIPU_MOCK_DB'
@@ -63,6 +64,19 @@ export interface MockDB {
   injections: Injection[]
   runs: ExtractionRun[]
   audit: AuditEntry[]
+  /** v0.3 memory relations. */
+  relations: MockRelation[]
+  /** v0.3 injection hits: injection id -> memory id -> hit. */
+  hits: Record<string, Record<string, { at: string; via: 'transcript' | 'mcp' }>>
+}
+
+export interface MockRelation {
+  from_id: string
+  to_id: string
+  type: RelationType
+  created_by: Actor
+  note?: string
+  created_at: string
 }
 
 /** Team without the caller-dependent fields (role, member_count, can_manage). */
@@ -188,6 +202,15 @@ const SEED: SeedMemory[] = [
     project: 1, kind: 'fact', mode: 'auto', trust: 'agent', agent: 0, repo: 'github.com/example/dotfiles', branch: 'main', uses: 3, ago: 60 * 24 * 2,
     history: [{ content: 'The shell prompt is configured in .config/starship.toml.', by: 0, ago: 60 * 24 * 2 }],
   },
+  // v0.3: two memories nobody used for months (stale under decay_days = 90).
+  {
+    project: 0, kind: 'procedure', mode: 'auto', trust: 'agent', agent: 0, repo: REPO, branch: 'main', uses: 0, ago: 60 * 24 * 100,
+    history: [{ content: 'To embed the UI, run npm run build in web/ and copy web/dist into internal/webui/dist by hand.', by: 0, ago: 60 * 24 * 100 }],
+  },
+  {
+    project: 0, kind: 'fact', mode: 'auto', trust: 'human', uses: 0, ago: 60 * 24 * 130,
+    history: [{ content: 'The release checklist lives in docs/release.md.', by: 'user', ago: 60 * 24 * 130 }],
+  },
 ]
 
 export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
@@ -220,6 +243,8 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     injections: [],
     runs: [],
     audit: [],
+    relations: [],
+    hits: {},
     index: {
       provider: 'gemini', model: 'gemini-embedding-2', dim: 768, total: 0, indexed: 0, pending: 0, failed: 0, rebuilding: false,
       serving: 'gemini/gemini-embedding-2@768',
@@ -329,7 +354,7 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     }),
     review({
       memory_id: pending.id, action: 'add',
-      proposed: { content: pending.content, kind: pending.kind, mode: pending.mode, scope: {} },
+      proposed: { content: pending.content, kind: pending.kind, mode: pending.mode, scope: {}, supersedes: [m(14).id], related: [m(3).id] },
       proposed_by: { type: 'agent', id: a0 }, reason: 'Extracted from session', created_at: isoAgo(db, 50),
     }),
     review({
@@ -343,6 +368,7 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
   )
 
   seedV02(db, { userId, p0, p1, agents: [a0, a1, a2] })
+  seedV03(db, userId)
 
   refreshIndex(db)
   db.index.indexed = Math.max(0, db.index.total - 2)
@@ -522,6 +548,46 @@ function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agen
   entry(60 * 2, { type: 'system', id: '' }, 'memory.create', 'memory', m(8).id, p0, { kind: 'procedure', mode: 'auto', trust: 'agent', content_len: 87, status: 'pending' })
   entry(30, me, 'export', 'project', p0, p0, { format: 'quipu-jsonl', memories: 12, ...req })
   db.audit.reverse()
+}
+
+/** Relations and injection hits (v0.3). */
+function seedV03(db: MockDB, userId: string): void {
+  const m = (i: number) => db.memories[i]!
+  // The loopback fact replaced the archived 0.0.0.0:8080 one.
+  db.relations.push(
+    { from_id: m(11).id, to_id: m(9).id, type: 'supersedes', created_by: { type: 'user', id: userId }, note: 'listen address changed', created_at: isoAgo(db, 60 * 24) },
+    { from_id: m(1).id, to_id: m(4).id, type: 'related', created_by: { type: 'agent', id: db.agents[1]!.id }, created_at: isoAgo(db, 60 * 20) },
+  )
+  const [start, prompt1] = db.injections
+  if (start) {
+    start.details.dropped = [
+      { id: m(5).id, mode: 'auto', tokens: 29, score: 0.62, reason: 'limit' },
+      { id: m(14).id, mode: 'auto', tokens: 1240, score: 0.31, reason: 'budget' },
+    ]
+    db.hits[start.id] = { [m(1).id]: { at: isoAgo(db, 170), via: 'mcp' } }
+  }
+  for (const inj of db.injections) if (inj.event === 'prompt') inj.details.min_score = 0.55
+  if (prompt1) db.hits[prompt1.id] = { [m(3).id]: { at: isoAgo(db, 140), via: 'transcript' } }
+  refreshDerived(db)
+}
+
+/** Recomputes the derived memory fields (stale, superseded_by) like the server. */
+export function refreshDerived(db: MockDB): void {
+  const byId = new Map(db.memories.map((x) => [x.id, x]))
+  for (const mem of db.memories) {
+    const s = db.settings[mem.project_id]
+    const last = Math.max(Date.parse(mem.updated_at), mem.last_used_at ? Date.parse(mem.last_used_at) : 0)
+    const stale = Boolean(s && s.decay !== 'off' && mem.status === 'active' && mem.mode === 'auto' && last < Date.now() - s.decay_days * 864e5)
+    if (stale) mem.stale = true
+    else delete mem.stale
+    const by = db.relations
+      .filter((r) => r.type === 'supersedes' && r.to_id === mem.id)
+      .map((r) => byId.get(r.from_id))
+      .filter((x) => x && (x.status === 'active' || x.status === 'archived'))
+      .map((x) => x!.id)
+    if (by.length) mem.superseded_by = by
+    else delete mem.superseded_by
+  }
 }
 
 export function defaultSettings(): ProjectSettings {
