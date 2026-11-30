@@ -17,6 +17,7 @@ web/dist-mock/
 web/test-results/
 web/playwright-report/
 site/dist/
+site/build/
 .vite/
 
 # Python tooling used by evals/

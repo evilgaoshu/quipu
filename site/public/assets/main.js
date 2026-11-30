@@ -7,7 +7,6 @@
   var ZH = {
     "meta.title": "Quipu — 面向编码 agent 的透明、可审计记忆系统",
     "meta.desc": "Quipu 是面向编码 agent 的开源记忆系统，服务个人与小团队。每条记忆都有版本、可追溯来源，并按 agent 授权。单二进制，尚在开发中。",
-    "docs.metaTitle": "文档 — Quipu",
     "skip": "跳到正文",
     "nav.why": "为什么",
     "nav.features": "特性",
@@ -90,6 +89,7 @@
     "qs.s3d": "为 Claude Code 创建一个带独立 API Key 的 agent，并安装 hooks 和 MCP 配置。Codex CLI、Gemini CLI、Antigravity 和 Cursor 用法相同；其他 MCP 客户端用 <code>quipu install mcp --print</code> 输出配置片段。",
     "qs.s4": "可选：配置模型",
     "qs.s4d": "配置 OpenAI 兼容或 Gemini provider 即可启用自动提炼和语义检索：可以在 <code>quipu init</code> 时设置，也可以在 Web 界面的设置页或用 <code>QUIPU_*</code> 环境变量配置。不配置也能存储、检索和注入记忆。",
+    "qs.more": "完整的快速开始、Harness 接入、配置与 API 参考见文档（英文）→",
     "hist.eyebrow": "名字的由来",
     "hist.title": "用绳结写成的记录。",
     "hist.p1": "<em>奇普</em>（quipu，克丘亚语 <em>khipu</em>，意为“结”）是安第斯地区用打结的绳子记事的工具，以印加帝国的奇普最为人所知，但这一传统比印加更早。一根主绳上挂着几根到几百根分支绳，有的分支绳上还挂着更细的附属绳。材料是棉线和羊驼、美洲驼等骆驼科动物的毛。",
@@ -117,18 +117,6 @@
     "open.issues": "Issues",
     "open.roadmap": "路线图",
     "footer.license": "以 <a href=\"https://github.com/evilgaoshu/quipu/blob/main/LICENSE\">Apache-2.0</a> 协议发布。",
-    "docs.eyebrow": "文档",
-    "docs.title": "文档",
-    "docs.lede": "用户文档暂时放在代码仓库里：",
-    "docs.quickstart": "快速开始（英文）：安装、初始化、接入 Claude Code",
-    "docs.harness": "Harness 接入（英文）：Claude Code、Codex CLI、Gemini CLI、Antigravity、Cursor、其他 MCP 客户端与排障",
-    "docs.config": "配置参考（英文）：全部配置项与环境变量",
-    "docs.deploy": "团队部署（英文）：Docker、Compose、反向代理",
-    "docs.api": "REST API 参考（中文）",
-    "docs.design": "设计文档（中文）：概念、权限模型、记忆模型、架构",
-    "docs.roadmap": "项目规划（中文）：各阶段范围与验收标准",
-    "docs.readme": "README（英文）",
-    "docs.back": "← 返回首页",
     "nf.404title": "这根绳上没有这个结。",
     "nf.404desc": "你要找的页面不存在。",
     "nf.home": "返回首页"
@@ -136,7 +124,6 @@
   var EN = {
     "meta.title": document.title,
     "meta.desc": (document.querySelector('meta[name="description"]') || {}).content || "",
-    "docs.metaTitle": "Docs — Quipu",
     "copy": "Copy",
     "copied": "Copied"
   };
