@@ -30,18 +30,69 @@ func init() {
 type installFlags struct {
 	scope, server, hookMode, keyEnv, apiKey, agentName string
 	codexHome, projectDir, bin                         string
-	dryRun, approveWrites, noTrust, createAgent        bool
+	dryRun, approveWrites, noTrust, createAgent, print bool
+}
+
+// resolveServer picks the server URL for installers: --server, then
+// client.toml's server_url, then the server configuration.
+func resolveServer(g *globalFlags, quipuHome, flag string) string {
+	if flag != "" {
+		return flag
+	}
+	if st, err := hook.LoadSettings(quipuHome, os.Getenv); err == nil && st.URL != hook.DefaultURL {
+		return st.URL
+	}
+	if cfg, err := g.loadConfig(); err == nil {
+		return cfg.ServerURL()
+	}
+	return ""
+}
+
+// runInstallMCP prints the generic MCP snippet; with --create-agent the
+// snippet carries the new key.
+func runInstallMCP(ctx context.Context, g *globalFlags, out io.Writer, f installFlags) error {
+	quipuHome := hook.ResolveHome(g.home, os.Getenv)
+	server := resolveServer(g, quipuHome, f.server)
+	if server == "" {
+		server = hook.DefaultURL
+	}
+	key := f.apiKey
+	if f.createAgent {
+		name := f.agentName
+		if name == "" {
+			host, _ := os.Hostname()
+			if host == "" {
+				host = "local"
+			}
+			name = "mcp@" + host
+		}
+		k, err := createHarnessAgent(ctx, g, harness.Name("mcp"), name, out)
+		if err != nil {
+			return err
+		}
+		key = k
+		fmt.Fprintln(out, "API key (shown once) is in the snippet below.")
+	}
+	fmt.Fprint(out, install.MCPSnippet(server, f.keyEnv, key))
+	return nil
 }
 
 func newInstallCmd(g *globalFlags, uninstall bool) *cobra.Command {
 	var f installFlags
-	use, short := "install <harness>", "Install Quipu hooks and the MCP server into a harness (claude-code, codex, gemini-cli)"
+	use, short := "install <harness>", "Install Quipu hooks and the MCP server into a harness (claude-code, codex, gemini-cli, antigravity, cursor, mcp)"
 	long := `Write Quipu's hooks and MCP server entry into a harness's configuration.
 
   claude-code  ~/.claude/settings.json (hooks, tool permissions) and ~/.claude.json (MCP);
                --scope project: .claude/settings.json and .mcp.json
   codex        $CODEX_HOME/hooks.json and config.toml (MCP, hook trust hashes)
   gemini-cli   ~/.gemini/settings.json (hooks and MCP)
+  antigravity  ~/.gemini/config/hooks.json (SessionStart, Stop) and mcp_config.json;
+               --scope project: .agents/hooks.json and .agents/mcp_config.json
+               (from the documentation, not tested against a real install)
+  cursor       ~/.cursor/mcp.json (or .cursor/mcp.json with --scope project) and the
+               project rule .cursor/rules/quipu.mdc; MCP only, no hooks
+  mcp          --print: a generic Streamable HTTP MCP snippet (URL + Bearer key)
+               for other clients (VS Code, Zed, Devin Desktop/Windsurf, ...)
 
 Existing configuration is merged, not replaced; each changed file is backed up
 next to itself (*.quipu-backup-<time>). Running it again updates Quipu's entries
@@ -62,6 +113,12 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 		Long:  long,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.EqualFold(args[0], "mcp") {
+				if uninstall {
+					return errors.New("quipu install mcp only prints a snippet; remove it from your client's configuration by hand")
+				}
+				return runInstallMCP(cmd.Context(), g, cmd.OutOrStdout(), f)
+			}
 			h, err := harness.Parse(args[0])
 			if err != nil {
 				return err
@@ -84,6 +141,7 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 		fl.BoolVar(&f.createAgent, "create-agent", false, "create an agent and API key for this harness and save the key to <home>/client.toml")
 		fl.StringVar(&f.agentName, "agent-name", "", "name of the agent created by --create-agent (default <harness>@<hostname>)")
 		fl.StringVar(&f.apiKey, "api-key", "", "save this API key to <home>/client.toml for the hook client")
+		fl.BoolVar(&f.print, "print", false, "mcp: print the generic MCP configuration snippet")
 	}
 	return cmd
 }
@@ -114,6 +172,17 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		Harness: h, Scope: install.Scope(f.scope), ProjectDir: f.projectDir, CodexHome: f.codexHome,
 		QuipuHome: quipuHome, QuipuBin: bin, ServerURL: server, KeyEnv: f.keyEnv, HookMode: f.hookMode,
 		ApproveWrites: f.approveWrites, TrustHooks: !f.noTrust,
+	}
+	// Antigravity cannot read the key from the environment (undocumented),
+	// so its MCP entry gets the literal key when one is known.
+	literalKey := h == harness.Antigravity && !uninstall
+	if literalKey {
+		opts.APIKey = f.apiKey
+		if opts.APIKey == "" {
+			if st, err := hook.LoadSettingsFor(quipuHome, os.Getenv, h); err == nil {
+				opts.APIKey = st.Key
+			}
+		}
 	}
 	var plan *install.Plan
 	var err error
@@ -165,6 +234,12 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 				return err
 			}
 			key = k
+		}
+		if literalKey && key != "" && key != opts.APIKey {
+			opts.APIKey = key
+			if plan, err = install.Install(opts); err != nil {
+				return err
+			}
 		}
 	}
 

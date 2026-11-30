@@ -1,5 +1,7 @@
 // Package install writes and removes Quipu's harness integrations: hooks
-// and the MCP server entry for Claude Code, Codex CLI and Gemini CLI.
+// and the MCP server entry for Claude Code, Codex CLI, Gemini CLI and
+// Antigravity, the MCP server and a project rule for Cursor, and a generic
+// MCP snippet for other clients (MCPSnippet).
 //
 // Rules: installs are idempotent (re-running replaces Quipu's own entries
 // and leaves everything else alone), configuration is merged rather than
@@ -75,6 +77,10 @@ type Options struct {
 	// TrustHooks records Codex hook trust hashes so the hooks run without
 	// a manual review in the TUI (default true for Codex).
 	TrustHooks bool
+	// APIKey is the agent key, for harnesses whose MCP configuration
+	// cannot read it from the environment (Antigravity documents no
+	// variable expansion in headers, so the key is written literally).
+	APIKey string
 	// Now stamps backups (tests).
 	Now func() time.Time
 }
@@ -204,6 +210,10 @@ func Install(o Options) (*Plan, error) {
 		return planCodex(&o, false)
 	case harness.GeminiCLI:
 		return planGemini(&o, false)
+	case harness.Antigravity:
+		return planAntigravity(&o, false)
+	case harness.Cursor:
+		return planCursor(&o, false)
 	}
 	return nil, fmt.Errorf("unsupported harness %q", o.Harness)
 }
@@ -220,6 +230,10 @@ func Uninstall(o Options) (*Plan, error) {
 		return planCodex(&o, true)
 	case harness.GeminiCLI:
 		return planGemini(&o, true)
+	case harness.Antigravity:
+		return planAntigravity(&o, true)
+	case harness.Cursor:
+		return planCursor(&o, true)
 	}
 	return nil, fmt.Errorf("unsupported harness %q", o.Harness)
 }

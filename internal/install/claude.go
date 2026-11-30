@@ -171,7 +171,7 @@ func ownsMCP(servers *Object, serverURL string) bool {
 	if !ok {
 		return false
 	}
-	u := str(mustGet(o, "url")) + str(mustGet(o, "httpUrl"))
+	u := str(mustGet(o, "url")) + str(mustGet(o, "httpUrl")) + str(mustGet(o, "serverUrl"))
 	return u == serverURL+"/mcp"
 }
 

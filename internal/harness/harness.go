@@ -1,5 +1,6 @@
 // Package harness describes the coding-agent harnesses Quipu integrates
-// with (Claude Code, Codex CLI, Gemini CLI): their hook event names and
+// with (Claude Code, Codex CLI, Gemini CLI, Antigravity; Cursor is MCP
+// only): their hook event names and
 // input JSON, the injection output format they understand, and their
 // transcript files. It is shared by the server (internal/api/hooks) and the
 // hook client (internal/hook), so it must stay free of server dependencies.
@@ -22,10 +23,21 @@ const (
 	ClaudeCode Name = "claude-code"
 	Codex      Name = "codex"
 	GeminiCLI  Name = "gemini-cli"
+	// Antigravity has only SessionStart, PreInvocation, PostInvocation,
+	// PreToolUse, PostToolUse and Stop hooks, with camelCase input fields
+	// (see NormalizeInput) and injectSteps output. Quipu uses SessionStart
+	// (injection) and Stop (reporting); sessions end by the server's idle
+	// timeout. Configuration format from the documentation only, not run
+	// against a real Antigravity install.
+	Antigravity Name = "antigravity"
+	// Cursor is integrated through MCP and a rules file only: its
+	// sessionStart additional_context is dropped (confirmed bug) and
+	// beforeSubmitPrompt cannot inject.
+	Cursor Name = "cursor"
 )
 
-// All lists the supported harnesses.
-var All = []Name{ClaudeCode, Codex, GeminiCLI}
+// All lists the harnesses with hook integrations.
+var All = []Name{ClaudeCode, Codex, GeminiCLI, Antigravity}
 
 // Parse validates a harness name (accepting a few aliases).
 func Parse(s string) (Name, error) {
@@ -36,8 +48,12 @@ func Parse(s string) (Name, error) {
 		return Codex, nil
 	case "gemini-cli", "gemini":
 		return GeminiCLI, nil
+	case "antigravity", "antigravity-cli", "agy":
+		return Antigravity, nil
+	case "cursor":
+		return Cursor, nil
 	}
-	return "", fmt.Errorf("unknown harness %q: want claude-code, codex or gemini-cli", s)
+	return "", fmt.Errorf("unknown harness %q: want claude-code, codex, gemini-cli, antigravity or cursor", s)
 }
 
 // Kind is Quipu's harness-neutral event (design §11).
@@ -70,6 +86,17 @@ func KindOf(h Name, event string) (Kind, bool) {
 		return Kind(event), true
 	}
 	switch h {
+	case Cursor:
+		return "", false // MCP only, no hooks
+	case Antigravity:
+		// No prompt, pre-compact or session-end events. PreInvocation fires
+		// before every model call, not once per prompt, so it is not used.
+		switch event {
+		case "SessionStart":
+			return SessionStart, true
+		case "Stop":
+			return TurnEnd, true
+		}
 	case GeminiCLI:
 		switch event {
 		case "SessionStart":
@@ -101,6 +128,18 @@ func KindOf(h Name, event string) (Kind, bool) {
 // HookEventName returns the harness's own name for an internal event, as
 // used in the hookSpecificOutput.hookEventName field and in hook configs.
 func HookEventName(h Name, k Kind) string {
+	switch h {
+	case Cursor:
+		return ""
+	case Antigravity:
+		switch k {
+		case SessionStart:
+			return "SessionStart"
+		case TurnEnd:
+			return "Stop"
+		}
+		return ""
+	}
 	if h == GeminiCLI {
 		switch k {
 		case SessionStart:
@@ -133,6 +172,12 @@ func HookEventName(h Name, k Kind) string {
 
 // Events lists the hook events Quipu installs for a harness.
 func Events(h Name) []Kind {
+	switch h {
+	case Antigravity:
+		return []Kind{SessionStart, TurnEnd}
+	case Cursor:
+		return nil
+	}
 	if h == GeminiCLI {
 		// PreCompress maps to TurnEnd; installing both would report twice.
 		return []Kind{SessionStart, Prompt, TurnEnd, SessionEnd}
@@ -217,6 +262,40 @@ type Message struct {
 	At string `json:"at,omitempty"`
 }
 
+// antigravityFields maps Antigravity's camelCase hook input fields to the
+// snake_case fields the other harnesses use.
+var antigravityFields = [][2]string{
+	{"conversationId", "session_id"},
+	{"transcriptPath", "transcript_path"},
+	{"modelName", "model"},
+	{"lastUserInput", "prompt"},
+	{"hookEventName", "hook_event_name"},
+	{"terminationReason", "reason"},
+}
+
+// NormalizeInput rewrites a harness's hook input fields in place to the
+// shared snake_case shape of Input. Only Antigravity needs it: it sends
+// conversationId, transcriptPath, workspacePaths (the first one is used as
+// cwd), modelName and lastUserInput. Fields already present are kept.
+func NormalizeInput(h Name, fields map[string]json.RawMessage) {
+	if h != Antigravity || fields == nil {
+		return
+	}
+	for _, m := range antigravityFields {
+		if v, ok := fields[m[0]]; ok {
+			if _, dup := fields[m[1]]; !dup {
+				fields[m[1]] = v
+			}
+		}
+	}
+	if _, ok := fields["cwd"]; !ok {
+		var paths []string
+		if json.Unmarshal(fields["workspacePaths"], &paths) == nil && len(paths) > 0 {
+			fields["cwd"], _ = json.Marshal(paths[0])
+		}
+	}
+}
+
 // ParseInput decodes a hook input.
 func ParseInput(b []byte) (*Input, error) {
 	var in Input
@@ -227,10 +306,17 @@ func ParseInput(b []byte) (*Input, error) {
 }
 
 // InjectOutput is the JSON a harness accepts to add context from a
-// SessionStart or prompt hook. All three supported harnesses read
+// SessionStart or prompt hook. Claude Code, Codex and Gemini CLI read
 // hookSpecificOutput.additionalContext (measured, docs/research/harnesses.md
-// §1.2); event is the harness's hook_event_name.
+// §1.2); event is the harness's hook_event_name. Antigravity reads
+// {"injectSteps": [{"systemMessage": {"systemMessage": ...}}]} (documented).
 func InjectOutput(h Name, event, text string) []byte {
+	if h == Antigravity {
+		b, _ := json.Marshal(map[string]any{
+			"injectSteps": []any{map[string]any{"systemMessage": map[string]any{"systemMessage": text}}},
+		})
+		return b
+	}
 	out := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":     event,

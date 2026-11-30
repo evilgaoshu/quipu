@@ -180,6 +180,10 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return fmt.Errorf("hook input is not a JSON object: %w", err)
 	}
+	if o.Harness == harness.Antigravity {
+		harness.NormalizeInput(o.Harness, fields)
+		raw, _ = json.Marshal(fields)
+	}
 	in, err := harness.ParseInput(raw)
 	if err != nil {
 		return err
