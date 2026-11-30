@@ -31,10 +31,25 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 # fetch URL FILE: download URL to FILE.
 fetch() {
+  # HTTPS only, including redirects. Plain http is allowed solely when the
+  # caller explicitly points QUIPU_DOWNLOAD_BASE at an http:// mirror (e.g. a
+  # local test server): over http the archive and checksums.txt could be
+  # swapped together, so the checksum alone would not protect the download.
+  proto='=https'
+  case "${QUIPU_DOWNLOAD_BASE:-}" in http://*) proto='=https,http' ;; esac
+  case "$1" in
+    https://*) ;;
+    http://*) [ "$proto" = '=https,http' ] || err "refusing non-HTTPS URL: $1" ;;
+    *) err "unsupported URL: $1" ;;
+  esac
   if has curl; then
-    curl -fsSL --proto '=https,http' --retry 3 -o "$2" "$1"
+    curl -fsSL --proto "$proto" --proto-redir "$proto" --retry 3 -o "$2" "$1"
   elif has wget; then
-    wget -q -O "$2" "$1"
+    if [ "$proto" = '=https' ]; then
+      wget -q --https-only -O "$2" "$1"
+    else
+      wget -q -O "$2" "$1"
+    fi
   else
     err "need curl or wget"
   fi
