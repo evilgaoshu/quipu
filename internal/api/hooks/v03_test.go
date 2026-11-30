@@ -25,8 +25,10 @@ func TestInjectionV03(t *testing.T) {
 	// Many auto memories so that the auto limit drops some.
 	_, err = f.App.Projects.PutSettings(f.Ctx, f.Alice, f.Project.ID, service.ProjectSettingsInput{AutoInjectLimit: ptr(1)})
 	f.Must(err)
-	a1 := f.memory(f.Alice, "Widgets fact one.", domain.ModeAuto, domain.Scope{})
-	f.memory(f.Alice, "Widgets fact two.", domain.ModeAuto, domain.Scope{})
+	autos := map[string]string{}
+	for _, c := range []string{"Widgets fact alpha.", "Widgets fact beta."} {
+		autos[f.memory(f.Alice, c, domain.ModeAuto, domain.Scope{}).ID] = c
+	}
 
 	ctx := additional(t, f.hook("SessionStart", map[string]any{"source": "startup"}).Want(http.StatusOK))
 	if strings.Contains(ctx, old.ID) || !strings.Contains(ctx, repl.ID) {
@@ -50,18 +52,25 @@ func TestInjectionV03(t *testing.T) {
 		} `json:"dropped"`
 	}
 	f.Must(json.Unmarshal(list.Items[0].Details, &det))
-	if len(det.Dropped) == 0 || det.Dropped[0].Reason != "limit" {
-		t.Errorf("dropped = %s", list.Items[0].Details)
+	if len(det.Dropped) == 0 || det.Dropped[0].Reason != "limit" || autos[det.Dropped[0].ID] == "" {
+		t.Fatalf("dropped = %s", list.Items[0].Details)
+	}
+	dropped := det.Dropped[0].ID
+	var a1 string // the auto memory that was injected
+	for id := range autos {
+		if id != dropped {
+			a1 = id
+		}
 	}
 	if m := list.Items[0].Memories[repl.ID]; m == nil || m["kind"] != "fact" || !strings.Contains(m["content"].(string), "release workflow") {
 		t.Errorf("memories = %v", list.Items[0].Memories)
 	}
 
 	// Prompt injection records min_score.
-	r := f.hook("UserPromptSubmit", map[string]any{"prompt": "widgets fact two"}).Want(http.StatusOK)
+	r := f.hook("UserPromptSubmit", map[string]any{"prompt": strings.TrimSuffix(autos[dropped], ".")}).Want(http.StatusOK)
 	_ = r
 	c.Do("GET", "/v1/injections?limit=1", nil).Want(200).JSON(&list)
-	if len(list.Items) == 1 && !strings.Contains(string(list.Items[0].Details), `"min_score"`) {
+	if len(list.Items) != 1 || !strings.Contains(string(list.Items[0].Details), `"min_score"`) {
 		t.Errorf("prompt details lack min_score: %s", list.Items[0].Details)
 	}
 
@@ -78,10 +87,10 @@ func TestInjectionV03(t *testing.T) {
 
 	// An assistant message citing the memory is a hit, shown in the view.
 	sess := onlySession(t, f)
-	_, err = f.App.Store.AppendSessionEvents(f.Ctx, sess.ID, []store.SessionEvent{{Role: "assistant", Content: "Using [m:" + a1.ID + "]."}})
+	_, err = f.App.Store.AppendSessionEvents(f.Ctx, sess.ID, []store.SessionEvent{{Role: "assistant", Content: "Using [m:" + a1 + "]."}})
 	f.Must(err)
-	c.Do("GET", "/v1/injections?memory_id="+a1.ID, nil).Want(200).JSON(&list)
-	if len(list.Items) != 1 || list.Items[0].Memories[a1.ID]["hit"] == nil {
+	c.Do("GET", "/v1/injections?memory_id="+a1, nil).Want(200).JSON(&list)
+	if len(list.Items) != 1 || list.Items[0].Memories[a1]["hit"] == nil {
 		t.Errorf("hit not shown: %+v", list.Items)
 	}
 
