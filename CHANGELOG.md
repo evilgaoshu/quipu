@@ -8,7 +8,7 @@ under **Changed**. GitHub Releases also carry a generated list of commits.
 
 ## [Unreleased]
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-11-29
 
 First public release: a single binary for one person or a small team.
 
