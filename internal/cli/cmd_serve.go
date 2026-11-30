@@ -132,7 +132,7 @@ func printServeBanner(ctx context.Context, w io.Writer, a *app.App, addr string)
 	if agents == 0 {
 		steps = append(steps, "Connect Claude Code (in another terminal): quipu install claude-code --create-agent")
 	} else {
-		steps = append(steps, "Connect another harness: quipu install <claude-code|codex|gemini-cli>")
+		steps = append(steps, "Connect another harness: quipu install <claude-code|codex|gemini-cli|antigravity|cursor>")
 	}
 	if !a.Providers.Current(provider.KindLLM).Enabled() && !a.Providers.Current(provider.KindEmbedding).Enabled() {
 		steps = append(steps, "Optional: add a model provider in the Web UI settings for extraction and semantic search")

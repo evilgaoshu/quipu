@@ -5,7 +5,16 @@ Quipu plugs into coding-agent harnesses in two ways:
 - **Hooks** inject relevant memories automatically (at session start and on every prompt) and report the session so that durable knowledge is extracted into memories after it ends.
 - **MCP tools** (`memory_search`, `memory_get`, `memory_add`, `memory_update`, `memory_archive`, `project_list`) let the agent look things up and maintain memories on demand.
 
-`quipu install <harness>` writes both into the harness's configuration. Supported today: **Claude Code**, **Codex CLI** and **Gemini CLI**.
+`quipu install <harness>` writes both into the harness's configuration. Supported today:
+
+| Harness | Hooks | MCP | Tested |
+|---|---|---|---|
+| **Claude Code** | session start, every prompt, turn end, compaction, session end | yes | yes (2.1.332) |
+| **Codex CLI** | session start, every prompt, turn end, compaction, session end | yes | yes (0.172.0) |
+| **Gemini CLI** | session start, every prompt, turn end, session end | yes | yes (0.71.1) |
+| **Antigravity** | session start, turn end (no prompt or session-end event) | yes | **no**: from the documentation only |
+| **Cursor** | none (MCP plus a project rule) | yes | **no**: from the documentation only |
+| **Other MCP clients** (VS Code, Zed, Devin Desktop / Windsurf, ...) | none | yes, by hand: `quipu install mcp --print` | no |
 
 ## Before you start
 
@@ -95,6 +104,101 @@ Writes `~/.gemini/settings.json` (or `.gemini/settings.json` with `--scope proje
 - `mcpServers.quipu`: `httpUrl` (Streamable HTTP; `url` would be the legacy SSE transport) and `Authorization: Bearer $QUIPU_API_KEY`. Gemini CLI only has per-server trust, so `trust` is `true` only with `--approve-writes`; otherwise it asks before each Quipu tool call.
 
 Gemini CLI runs hooks only in trusted folders. In headless runs set `GEMINI_CLI_TRUST_WORKSPACE=true` or pass `--skip-trust`.
+
+## Antigravity
+
+> **Not tested yet.** This follows Antigravity's documentation (<https://antigravity.google/docs/hooks> and <https://antigravity.google/docs/mcp>, read 2026-11-29); we have not run it against a real Antigravity install. Reports are welcome.
+
+```sh
+quipu install antigravity --create-agent     # or --api-key qp_..., --scope project
+```
+
+Writes (the App, the IDE and the CLI share these files):
+
+- `~/.gemini/config/hooks.json` (or `.agents/hooks.json` with `--scope project`): a hook named `quipu` with two command hooks, `SessionStart` (5 s) and `Stop` (10 s). Other hooks in the file are left alone; an existing hook named `quipu` that Quipu did not write stops the install.
+- `~/.gemini/config/mcp_config.json` (or `.agents/mcp_config.json`): `mcpServers.quipu` with `serverUrl` (Streamable HTTP; Antigravity does not support `httpUrl` or SSE) and an `Authorization` header. The documentation says nothing about environment variables in headers, so the installer writes the **literal key** when it knows one (`--create-agent`, `--api-key`, or the key in `~/.quipu/client.toml`) and sets the file to mode 0600. Without a key it writes `Bearer ${QUIPU_API_KEY}` and tells you to run it again with a key if the tools fail with 401.
+
+What works and what does not:
+
+| | Antigravity |
+|---|---|
+| Injection at session start | yes: `SessionStart` returns `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` |
+| Injection per prompt | **no**. Antigravity has no prompt event; `PreInvocation` runs before every model call, not once per prompt, and what it injects stays in the history. The agent can still search with `memory_search`. |
+| Session capture | `Stop` reports the new part of the transcript (`transcriptPath`). The hook client maps Antigravity's camelCase input (`conversationId`, `workspacePaths`, `transcriptPath`, `lastUserInput`) to Quipu's fields. |
+| Extraction | Antigravity has no compaction or session-end event. Extraction runs when about 8k tokens have accumulated since the last one (checked on every `Stop`) and when the session has been idle for 30 minutes (`[capture] idle_timeout`), which also closes the session. |
+| MCP tool approval | Unconfigured MCP tools run in Ask mode; allow them with a policy such as `mcp(quipu/*)` or per tool. |
+
+## Cursor
+
+> **Not tested yet** (no Cursor install available). Based on <https://cursor.com/docs/context/mcp>, <https://cursor.com/docs/context/rules> and <https://cursor.com/docs/agent/hooks>, read 2026-11-29.
+
+```sh
+cd ~/src/my-repo
+quipu install cursor --create-agent          # --scope project for .cursor/mcp.json in the repo
+```
+
+Writes:
+
+- `~/.cursor/mcp.json` (or `.cursor/mcp.json` with `--scope project`): `mcpServers.quipu` with `url` and `"Authorization": "Bearer ${env:QUIPU_API_KEY}"` (Cursor interpolates `${env:NAME}` in `url` and `headers`).
+- `.cursor/rules/quipu.mdc` in the project directory (the current directory, or `--project-dir`), an always-applied rule that tells the agent to call `memory_search` when it starts a task, `memory_add` when it learns a durable convention, decision or pitfall, and `memory_update` for an outdated memory, and never to save secrets or one-off details. Cursor keeps user-wide rules in its settings rather than in files, so run the install in each repository where you want the rule (the user-scope MCP entry is shared). Uninstall removes every rule file the installer wrote.
+
+Cursor is **MCP-only** in Quipu: no hooks are installed. Cursor's `sessionStart` hook can return `additional_context`, but Cursor has confirmed that the context is dropped (a timing bug between the hook and the composer, forum thread [158452](https://forum.cursor.com/t/sessionstart-hook-additional-context-is-never-injected-into-agents-initial-system-context/158452), no fix seen as of 2026-11-29), and `beforeSubmitPrompt` cannot add context at all. So memories reach the agent only when it calls the tools, which is what the rule asks it to do, and Cursor sessions are not captured for automatic extraction. Cursor asks before running MCP tools unless you allow them in its run mode or MCP allowlist.
+
+## Other MCP clients
+
+Any client that speaks MCP over Streamable HTTP with a custom header can use Quipu's tools (search, get and maintain memories; no automatic injection or extraction). Print the connection details:
+
+```sh
+quipu install mcp --print                    # add --create-agent to create an agent and put its key in the snippet
+```
+
+It prints the URL (`<server>/mcp`), the header (`Authorization: Bearer <key>`) and a generic `mcpServers` snippet. The field names differ per client. The examples below follow each client's documentation as read on 2026-11-29 and are **not tested**; replace `qp_...` with the agent's key or use the client's variable syntax where it has one.
+
+**VS Code (GitHub Copilot agent mode)**, `.vscode/mcp.json` in the workspace or the user-profile `mcp.json` ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)). VS Code prompts for `${input:...}` values once and stores them securely:
+
+```json
+{
+  "inputs": [
+    {"type": "promptString", "id": "quipu-key", "description": "Quipu API key", "password": true}
+  ],
+  "servers": {
+    "quipu": {
+      "type": "http",
+      "url": "http://127.0.0.1:7737/mcp",
+      "headers": {"Authorization": "Bearer ${input:quipu-key}"}
+    }
+  }
+}
+```
+
+**Zed**, `context_servers` in `settings.json` ([docs](https://zed.dev/docs/ai/mcp)). The documentation does not mention environment variables in headers, so use the literal key (Zed falls back to MCP OAuth when there is no `Authorization` header, which Quipu does not offer yet):
+
+```json
+{
+  "context_servers": {
+    "quipu": {
+      "url": "http://127.0.0.1:7737/mcp",
+      "headers": {"Authorization": "Bearer qp_..."}
+    }
+  }
+}
+```
+
+**Devin Desktop (formerly Windsurf)**, `~/.config/devin/mcp_config.json`, or `.devin/mcp_config.local.json` in a project for a key you don't want to commit ([docs](https://docs.devin.ai/cli/extensibility/mcp/configuration)). The documentation lists `url`, `transport` and `headers` for remote servers; `${env:VAR}` expansion is documented for OAuth fields, not explicitly for headers:
+
+```json
+{
+  "mcpServers": {
+    "quipu": {
+      "url": "http://127.0.0.1:7737/mcp",
+      "transport": "http",
+      "headers": {"Authorization": "Bearer qp_..."}
+    }
+  }
+}
+```
+
+Older Windsurf versions read `~/.codeium/windsurf/mcp_config.json`; check your version's documentation for the field names.
 
 ## What gets injected
 

@@ -197,7 +197,7 @@
       <article class="feature">
         <span class="feature-mark mk-red2" aria-hidden="true"></span>
         <h3 data-i18n="feat.f6">Hooks and MCP</h3>
-        <p data-i18n="feat.f6d">Hooks for Claude Code and Codex drive injection and extraction; MCP over Streamable HTTP covers on-demand search for every other harness. Hooks fail open — they never block you.</p>
+        <p data-i18n="feat.f6d">Hooks for Claude Code, Codex CLI and Gemini CLI drive injection and extraction, and Antigravity (preview, not yet tested on a real install) gets session-start injection and capture. Cursor and any other client (VS Code, Zed, Windsurf, ...) use MCP over Streamable HTTP for on-demand search. Hooks fail open — they never block you.</p>
       </article>
     </div>
 
@@ -236,7 +236,7 @@ quipu serve</code></pre>
       </li>
       <li>
         <h3 data-i18n="qs.s3">Connect your harness</h3>
-        <p data-i18n="qs.s3d">Creates an agent with its own API key and installs the hooks and MCP configuration for Claude Code. Codex CLI and Gemini CLI work the same way.</p>
+        <p data-i18n="qs.s3d">Creates an agent with its own API key and installs the hooks and MCP configuration for Claude Code. Codex CLI, Gemini CLI, Antigravity and Cursor work the same way; <code>quipu install mcp --print</code> prints the snippet for other MCP clients.</p>
         <pre class="code-block"><code>quipu install claude-code --create-agent
 export QUIPU_API_KEY=qp_...   # the key it printed</code></pre>
       </li>

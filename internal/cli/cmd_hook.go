@@ -20,10 +20,10 @@ input JSON on stdin, adds the local git remote and branch and, for turn-end /
 pre-compact / session-end events, the redacted new part of the transcript, then
 calls POST /v1/hooks/<harness> and prints the context to inject (if any).
 
-Harnesses: claude-code, codex, gemini-cli. Events: the harness's own names
-(SessionStart, UserPromptSubmit, Stop, PreCompact, SessionEnd; Gemini CLI:
-BeforeAgent, AfterAgent, PreCompress) or session-start, prompt, turn-end,
-pre-compact, session-end.
+Harnesses: claude-code, codex, gemini-cli, antigravity. Events: the harness's
+own names (SessionStart, UserPromptSubmit, Stop, PreCompact, SessionEnd; Gemini
+CLI: BeforeAgent, AfterAgent, PreCompress; Antigravity: SessionStart, Stop) or
+session-start, prompt, turn-end, pre-compact, session-end.
 
 Server and key: QUIPU_URL and QUIPU_API_KEY, else <home>/client.toml
 (server_url, api_key). Timeouts: 2s for injection events, 5s for reports

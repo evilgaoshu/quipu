@@ -148,6 +148,7 @@
 - **超时**：秒，默认 30。
 - **MCP**：`~/.gemini/config/mcp_config.json` 或 `.agents/mcp_config.json`，`{"mcpServers": {"quipu": {"serverUrl": "http://127.0.0.1:7878/mcp", "headers": {"Authorization": "Bearer …"}}}}`；远程只支持 Streamable HTTP；文档没提 headers 的环境变量展开，安装器可能要把 key 写成明文（文件权限 600）。
 - **打包**：插件根目录放 `hooks.json` 和 `mcp_config.json`。
+- **补充（2026-11-29 复查文档，v0.3 安装器据此实现，仍未实测）**：`PreToolUse` / `PostToolUse` 之外的事件，handler 直接放在事件键下（没有 `matcher` / `hooks` 分组），hook 可设 `"enabled": false`；stdin 的通用字段还有 `artifactDirectoryPath`，`Stop` 另有 `executionNum`、`error`，**payload 里没有事件名字段**，所以 `quipu hook antigravity <event>` 靠命令行参数识别事件；MCP 文档明确 `httpUrl` 不支持、`url` 也可用，仍未提 headers 里的环境变量展开。`quipu install antigravity` 只装 `SessionStart`（注入）和 `Stop`（上报），不装 `PreInvocation`；没有会话结束事件，提炼靠 `Stop` 时的累计量阈值和服务端空闲超时。
 
 ## 7. 对 Quipu 的结论与适配方案
 
