@@ -41,6 +41,9 @@ provider = ""                  # openai | gemini [QUIPU_EMBEDDING_PROVIDER]
 
 [index]
 backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
+# qdrant_url = "http://127.0.0.1:6333"  # qdrant backend only [QUIPU_QDRANT_URL]
+# qdrant_api_key = ""          # prefer the env var [QUIPU_QDRANT_API_KEY]
+# qdrant_collection_prefix = "quipu"    # [QUIPU_QDRANT_COLLECTION_PREFIX]
 
 # Web UI login sessions.
 [auth]

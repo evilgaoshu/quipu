@@ -294,6 +294,6 @@ func TestBruteForceMatchesSort(t *testing.T) {
 
 func TestOpenBackends(t *testing.T) {
 	if _, err := index.Open(nil, config.IndexConfig{Backend: "qdrant"}, nil); err == nil {
-		t.Error("qdrant should not be implemented yet")
+		t.Error("qdrant without qdrant_url must be refused")
 	}
 }

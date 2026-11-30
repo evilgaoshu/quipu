@@ -14,8 +14,9 @@
 // rebuilt from the memories table, and callers must re-check search hits
 // against SQLite (status, permissions) before returning them.
 //
-// A Qdrant backend (one collection per space) is planned for v0.3; it will
-// implement the same interface.
+// The Qdrant backend (NewQdrant, index.backend = "qdrant") keeps the same
+// spaces and bookkeeping in SQLite and stores the vectors in one Qdrant
+// collection per space.
 package index
 
 import (
@@ -108,9 +109,24 @@ type Index interface {
 func Open(st *store.Store, cfg config.IndexConfig, log *slog.Logger) (Index, error) {
 	switch cfg.Backend {
 	case "", "sqlite":
+		if st != nil {
+			// Bookkeeping rows left by the qdrant backend have no vector
+			// here: drop them so that the next reindex embeds those
+			// memories again.
+			res, err := st.Exec(context.Background(), `DELETE FROM memory_embeddings WHERE length(vector) = 0`)
+			if err != nil {
+				return nil, fmt.Errorf("index: %w", err)
+			}
+			if n, _ := res.RowsAffected(); n > 0 && log != nil {
+				log.Warn("index: vectors were stored in qdrant; they will be re-embedded", "count", n)
+			}
+		}
 		return NewSQLite(st, log), nil
 	case "qdrant":
-		return nil, fmt.Errorf("index.backend %q is not implemented yet (planned for v0.3); use \"sqlite\"", cfg.Backend)
+		if cfg.QdrantURL == "" {
+			return nil, fmt.Errorf("index.backend = \"qdrant\" needs index.qdrant_url")
+		}
+		return NewQdrant(st, QdrantOptions{URL: cfg.QdrantURL, APIKey: cfg.QdrantKey, Prefix: cfg.QdrantPrefix}, log)
 	default:
 		return nil, fmt.Errorf("unknown index.backend %q", cfg.Backend)
 	}

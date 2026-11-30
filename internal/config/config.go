@@ -109,6 +109,9 @@ type IndexConfig struct {
 	Backend   string `toml:"backend" env:"QUIPU_INDEX_BACKEND"` // sqlite | qdrant
 	QdrantURL string `toml:"qdrant_url" env:"QUIPU_QDRANT_URL"`
 	QdrantKey string `toml:"qdrant_api_key" env:"QUIPU_QDRANT_API_KEY"`
+	// QdrantPrefix prefixes collection names (default "quipu"): one
+	// collection per embedding space, {prefix}__{provider_model}__{dim}.
+	QdrantPrefix string `toml:"qdrant_collection_prefix" env:"QUIPU_QDRANT_COLLECTION_PREFIX"`
 }
 
 // SearchConfig tunes hybrid retrieval (internal/search).
@@ -153,7 +156,7 @@ func Default(home string) *Config {
 		Log:       LogConfig{Level: "info", Format: "text"},
 		LLM:       ProviderConfig{MaxTokens: 4096, Timeout: Duration(120 * time.Second)},
 		Embedding: EmbeddingConfig{Timeout: Duration(30 * time.Second)},
-		Index:     IndexConfig{Backend: "sqlite"},
+		Index:     IndexConfig{Backend: "sqlite", QdrantPrefix: "quipu"},
 		Search:    SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
 		Client:    ClientConfig{Timeout: Duration(2 * time.Second)},
 		Auth:      defaultAuth(),
@@ -305,7 +308,11 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("search.rrf_k, candidates and weights must be >= 0"))
 	}
 	switch c.Index.Backend {
-	case "sqlite", "qdrant":
+	case "sqlite":
+	case "qdrant":
+		if strings.TrimSpace(c.Index.QdrantURL) == "" {
+			errs = append(errs, errors.New("index.backend = \"qdrant\" needs index.qdrant_url"))
+		}
 	default:
 		errs = append(errs, fmt.Errorf("index.backend %q: want sqlite|qdrant", c.Index.Backend))
 	}
