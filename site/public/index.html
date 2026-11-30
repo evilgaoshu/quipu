@@ -63,19 +63,20 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap hero-grid">
     <div class="hero-copy">
-      <p class="status-pill"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.status">Pre-release · in early development</span></p>
+      <p class="status-pill"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.status">v0.1 · open source · Apache-2.0</span></p>
       <h1 id="hero-title" data-i18n="hero.title">Memory your coding agents can account for.</h1>
       <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for coding agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it, and permissioned per agent.</p>
       <div class="terminal" role="group" aria-labelledby="term-label">
         <div class="terminal-bar">
-          <span id="term-label" class="terminal-title" data-i18n="hero.termLabel">Intended setup</span>
-          <span class="soon" data-i18n="hero.soon">coming soon</span>
-          <button type="button" class="copy" data-copy="quipu serve&#10;quipu install claude-code" data-i18n="copy">Copy</button>
+          <span id="term-label" class="terminal-title" data-i18n="hero.termLabel">Install and connect Claude Code</span>
+          <button type="button" class="copy" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu serve&#10;quipu install claude-code --create-agent" data-i18n="copy">Copy</button>
         </div>
-<pre><code><span class="prompt" aria-hidden="true">$ </span>quipu serve
-<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code</code></pre>
+<pre><code><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://quipumem.com/install.sh | sh
+<span class="prompt" aria-hidden="true">$ </span>quipu init
+<span class="prompt" aria-hidden="true">$ </span>quipu serve
+<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --create-agent</code></pre>
       </div>
-      <p class="hero-note" data-i18n="hero.note">There is no release to download yet. Follow along on GitHub; the commands above are the planned v0.1 flow.</p>
+      <p class="hero-note" data-i18n="hero.note">One binary for Linux, macOS and Windows (amd64 and arm64), verified by checksum, installed to <code>~/.local/bin</code> without root.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/evilgaoshu/quipu" data-i18n="hero.ctaGithub">View on GitHub</a>
         <a class="btn" href="https://github.com/evilgaoshu/quipu/blob/main/docs/design.md" data-i18n="hero.ctaDesign">Read the design (Chinese)</a>
@@ -166,7 +167,7 @@
   <div class="wrap">
     <p class="eyebrow" data-i18n="feat.eyebrow">Design</p>
     <h2 id="features-title" data-i18n="feat.title">Built like a record, not a black box.</h2>
-    <p class="section-lede" data-i18n="feat.lede">What v0.1 and v0.2 are being built to do. Quipu is developed in the open; details may change before the first release.</p>
+    <p class="section-lede" data-i18n="feat.lede">What Quipu does today. It is developed in the open; interfaces may still change before 1.0.</p>
     <div class="feature-grid">
       <article class="feature">
         <span class="feature-mark mk-red" aria-hidden="true"></span>
@@ -218,31 +219,30 @@
 <section class="section" id="quickstart" aria-labelledby="qs-title">
   <div class="wrap">
     <p class="eyebrow" data-i18n="qs.eyebrow">Quickstart</p>
-    <h2 id="qs-title" data-i18n="qs.title">Five minutes, once it ships.</h2>
-    <div class="notice" role="note">
-      <strong data-i18n="qs.noticeStrong">Pre-release.</strong>
-      <span data-i18n="qs.notice">Quipu is in early development and nothing is installable yet. This is the intended v0.1 flow, so you know what to expect.</span>
-    </div>
+    <h2 id="qs-title" data-i18n="qs.title">From zero to remembered in five minutes.</h2>
     <ol class="steps">
       <li>
-        <h3 data-i18n="qs.s1">Get the binary <span class="soon">coming soon</span></h3>
-        <p data-i18n="qs.s1d">Prebuilt binaries will be published on GitHub Releases. With a Go toolchain:</p>
+        <h3 data-i18n="qs.s1">Get the binary</h3>
+        <p data-i18n="qs.s1d">The script picks the release for your OS and CPU from GitHub Releases, verifies its SHA-256 and installs <code>quipu</code> to <code>~/.local/bin</code>. No root, no changes to your shell profile.</p>
+        <pre class="code-block"><code>curl -fsSL https://quipumem.com/install.sh | sh</code></pre>
+        <p data-i18n="qs.s1go">Or with a Go toolchain (builds without the embedded Web UI):</p>
         <pre class="code-block"><code>go install github.com/evilgaoshu/quipu/cmd/quipu@latest</code></pre>
       </li>
       <li>
         <h3 data-i18n="qs.s2">Initialise and start the server</h3>
-        <p data-i18n="qs.s2d"><code>init</code> creates the data directory (<code>~/.quipu/</code>), an admin user and a personal project. <code>serve</code> runs the web console, REST API and MCP endpoint in one process, listening on localhost by default.</p>
+        <p data-i18n="qs.s2d"><code>init</code> creates the data directory (<code>~/.quipu/</code>), an admin user and a personal project, and asks for a Web login password and an optional model provider. <code>serve</code> runs the web console, REST API and MCP endpoint in one process, listening on localhost by default, and prints their addresses.</p>
         <pre class="code-block"><code>quipu init
 quipu serve</code></pre>
       </li>
       <li>
         <h3 data-i18n="qs.s3">Connect your harness</h3>
-        <p data-i18n="qs.s3d">Installs the hooks and MCP configuration for Claude Code. Other harnesses follow.</p>
-        <pre class="code-block"><code>quipu install claude-code</code></pre>
+        <p data-i18n="qs.s3d">Creates an agent with its own API key and installs the hooks and MCP configuration for Claude Code. Codex CLI and Gemini CLI work the same way.</p>
+        <pre class="code-block"><code>quipu install claude-code --create-agent
+export QUIPU_API_KEY=qp_...   # the key it printed</code></pre>
       </li>
       <li>
         <h3 data-i18n="qs.s4">Optional: add a model</h3>
-        <p data-i18n="qs.s4d">Configure an OpenAI-compatible or Gemini provider in <code>~/.quipu/config.toml</code> or <code>QUIPU_*</code> environment variables to enable extraction and semantic search. Without one, Quipu still stores, searches and injects memories.</p>
+        <p data-i18n="qs.s4d">An OpenAI-compatible or Gemini provider enables extraction and semantic search. Set it up in <code>quipu init</code>, in the Web UI settings, or with <code>QUIPU_*</code> environment variables. Without one, Quipu still stores, searches and injects memories.</p>
       </li>
     </ol>
   </div>
@@ -292,15 +292,15 @@ quipu serve</code></pre>
     <h2 id="rm-title" data-i18n="rm.title">Tied one knot at a time.</h2>
     <p class="section-lede" data-i18n="rm.lede">Scope, not dates. Progress is tracked in GitHub issues and milestones.</p>
     <ol class="roadmap">
-      <li class="rm-item is-current">
+      <li class="rm-item">
         <span class="rm-knot" aria-hidden="true"></span>
-        <p class="rm-ver">P0 <span class="rm-now" data-i18n="rm.now">now</span></p>
+        <p class="rm-ver">P0</p>
         <h3 data-i18n="rm.p0">Groundwork</h3>
         <p data-i18n="rm.p0d">Study existing tools, verify each harness's hooks, test extraction quality on real sessions, set up the Go skeleton and CI.</p>
       </li>
-      <li class="rm-item">
+      <li class="rm-item is-current">
         <span class="rm-knot" aria-hidden="true"></span>
-        <p class="rm-ver">v0.1</p>
+        <p class="rm-ver">v0.1 <span class="rm-now" data-i18n="rm.now">now</span></p>
         <h3 data-i18n="rm.v01">Usable by one person</h3>
         <p data-i18n="rm.v01d">Personal projects and bindings, agents, keys and grants, versioned memories, hybrid search, MCP, Claude Code hooks for injection and extraction, secret scanning, web console.</p>
       </li>
