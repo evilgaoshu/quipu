@@ -357,7 +357,7 @@ func initProvider(ctx context.Context, a *app.App, f initFlags, pr prompter, get
 				continue
 			}
 			if pr != nil {
-				pr.Say("Testing the %s provider...", kindLabel(kind))
+				pr.Say("Testing the %s provider...", strings.ToLower(kindLabel(kind)))
 			}
 			tctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 			r := a.Providers.Test(tctx, kind)
