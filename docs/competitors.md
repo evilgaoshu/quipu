@@ -14,7 +14,7 @@
 | 谁决定写什么 | LLM 在 `add()` 时抽取事实（默认 `infer=True`） | 旁路的"观察者" LLM 把每次工具调用压缩成 observation | 主 agent 自己调 `mem_save` | 主 agent 调 `write_note` / `edit_note`，人也直接改文件 | agent 用工具自己改 memory block | LLM 从 episode 抽实体和关系 |
 | 静默改写 / 删除 | 旧版本 LLM 直接决定 ADD/UPDATE/DELETE；v3 管线改成只 ADD，矛盾事实会堆积 | observation 是追加的，不改写；但存什么由观察者决定 | 同 `topic_key` 的保存会 upsert 覆盖 | agent 可以覆盖整篇笔记 | agent 可以随时改写 core memory | 旧事实**失效而不删除**（双时间轴） |
 | 来源追溯 | metadata 自定义；无会话 / 原文摘录 | observation 有 ID，关联会话和工具调用 | 有会话和项目字段 | 文件本身，有 git 就有历史 | 消息历史可查 | 每条边都能追到 episode 原文 |
-| 版本历史 | 有 `GET /memories/{id}/history` | 无（追加式） | 无 | 靠用户自己的 git | 未查到面向用户的块编辑历史（未核实） | 有（失效时间、episode） |
+| 版本历史 | 有 `GET /memories/{id}/history` | 无（追加式） | 无 | 靠用户自己的 git | 文档未提供块编辑历史，写入整体替换、last write wins（2026-11-30 查阅 memory blocks 文档） | 有（失效时间、episode） |
 | 权限与多 agent | `user_id` / `agent_id` / `run_id` 维度隔离；OpenMemory 有按 app 的访问控制 | 按项目目录；无 agent 级权限 | 按项目；会话绑定 | 按项目；文件系统权限 | 共享 block 可挂到多个 agent | `group_id` 分区 |
 | 团队共享 | 托管平台（组织 / 项目） | 托管的 cloud sync | Git Sync（导出压缩块）+ 可选 Engram Cloud | Basic Memory Cloud / Teams（托管） | 服务端多 agent | Zep 托管 / BYOC |
 | 注入是否可解释 | 只是检索结果，没有注入日志 | 会话开始注入 observation 索引，可显示各层 token 开销 | 由 agent 主动搜索 | 由 agent 主动搜索 | block 常驻系统提示，可见 | 由调用方决定 |
@@ -124,3 +124,20 @@
 | 9 | **可读、可导出的纯文本**：Markdown 导出、JSONL 导入导出，不锁定 | basic-memory 的 Markdown 路线受欢迎；Mem0 导入是用户迁移进来的主要通道。 |
 
 **不应该宣传的**："更准的召回"（没有对比数据）、"比 claude-mem 更省 token"（没有在同一任务上实测）、"团队协作"（v0.2 才有）。README 的对比表要等 v0.3 有了端到端评测再写。
+
+## 10. README 对比表的依据（issue #26，2026-11-30 复核）
+
+README 的 "How Quipu compares" 表只写本文件里有依据的内容；下表是每个格子的出处。2026-11-30 复核了：许可证和 star（GitHub API：claude-mem Apache-2.0 约 12.1 万、Mem0 Apache-2.0 约 7.0 万、Graphiti Apache-2.0 约 3.3 万、Letta Apache-2.0 约 2.6 万、engram MIT 约 8.4 千、basic-memory AGPL-3.0 约 4.8 千，与 11-28 一致）；engram README（"14 setup targets"，含 Claude Code、Codex、Gemini CLI、Antigravity CLI、Cursor、VS Code 等，`engram setup` 写 MCP 和集成配置，只对 Claude Code 插件提到 hooks；按 `topic_key` 复用来更新同一主题；README 没有记忆级版本历史和按 agent 的权限）；Letta memory blocks 文档（<https://docs.letta.com/guides/agents/memory-blocks>：设置 `value` 会整体替换块内容、"last write wins"，没有记录块的编辑历史或撤销），据此把 §1 里 Letta 的"未核实"改为"文档未提供"。其余格子仍以 2026-11-28 的调研为准。
+
+| 维度 | 依据 |
+|---|---|
+| 部署依赖 | §1 "部署依赖" 行；Mem0 §2 "部署"；Graphiti §7 |
+| 写入是否被 LLM 静默改写 | §1 "谁决定写什么""静默改写 / 删除" 两行；Mem0 §2 写入机制（默认 `infer=True`，旧版 ADD/UPDATE/DELETE，v3 只 ADD）；claude-mem §3（观察者 LLM）；engram §4（`topic_key` upsert）；basic-memory §5（agent 可覆盖整篇笔记）；Letta 文档（last write wins）；Graphiti §7（失效不删除） |
+| 版本历史 / 审计 | §1 "版本历史" 行；Letta 见上 |
+| 来源追溯 | §1 "来源追溯" 行 |
+| 团队与 agent 级权限 | §1 "权限与多 agent""团队共享" 两行；§8 第 6 条 |
+| 注入是否可解释 | §1 "注入是否可解释" 行 |
+| harness hooks 深度 | §1 "harness 集成深度" 行；engram 见上；Quipu 见 [harness-setup.md](harness-setup.md) |
+| License | GitHub API（见上） |
+
+评测数字（README 引用）来自 [evals.md](evals.md)：都是作者自己写的合成数据集，只用于回归和自查，**不是**与上述产品的对比测试。

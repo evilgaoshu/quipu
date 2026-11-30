@@ -3,7 +3,7 @@
     "memories": 70,
     "queries": 51
   },
-  "date": "2026-11-29",
+  "date": "2026-11-30",
   "dim": 768,
   "model": "gemini-embedding-2",
   "results": {
@@ -71,7 +71,7 @@
         "q38",
         "q43"
       ],
-      "query_latency_p50_ms": 269.385
+      "query_latency_p50_ms": 281.233
     },
     "hybrid-768 (default, fts_weight 0.5)": {
       "mode": "hybrid",
@@ -137,7 +137,7 @@
         "q38",
         "q43"
       ],
-      "query_latency_p50_ms": 282.771
+      "query_latency_p50_ms": 294.31
     },
     "hybrid-768 (fts_weight 1.0)": {
       "mode": "hybrid",
@@ -203,7 +203,7 @@
         "q38",
         "q43"
       ],
-      "query_latency_p50_ms": 269.992
+      "query_latency_p50_ms": 285.239
     },
     "hybrid-768 via openai format": {
       "mode": "hybrid",
@@ -269,7 +269,7 @@
         "q38",
         "q43"
       ],
-      "query_latency_p50_ms": 272.535
+      "query_latency_p50_ms": 275.221
     },
     "keyword only (no embedding)": {
       "mode": "keyword",
@@ -356,8 +356,8 @@
         "q43",
         "q44"
       ],
-      "query_latency_p50_ms": 0.875
+      "query_latency_p50_ms": 1.894
     }
   },
-  "table": "| 配置 | mode | recall@5 | MRR | hit@1 | easy | hard | en-en | zh-zh | zh-en | en-zh | mixed | ident | p50 ms | 未全召回 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| hybrid-768 (default, fts_weight 0.5) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 283 | q17, q19, q38, q43 |\n| hybrid-768 (fts_weight 1.0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 270 | q17, q19, q38, q43 |\n| dense-768 (fts_weight ~0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 269 | q17, q19, q38, q43 |\n| hybrid-768 via openai format | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 273 | q17, q19, q38, q43 |\n| keyword only (no embedding) | keyword | 0.559 | 0.528 | 0.451 | 0.65 | 0.33 | 0.85 | 0.75 | 0.18 | 0.17 | 1.00 | 1.00 | 1 | q01, q07, q12, q16, q17, q18, q19, q20, q21, q22, q23, q24, q25, q28, q32, q33, q34, q35, q36, q37, q39, q40, q42, q43, q44 |\n"
+  "table": "| config | mode | recall@5 | MRR | hit@1 | easy | hard | en-en | zh-zh | zh-en | en-zh | mixed | ident | p50 ms | not fully recalled |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| hybrid-768 (default, fts_weight 0.5) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 294.3 | q17, q19, q38, q43 |\n| hybrid-768 (fts_weight 1.0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 285.2 | q17, q19, q38, q43 |\n| dense-768 (fts_weight ~0) | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 281.2 | q17, q19, q38, q43 |\n| hybrid-768 via openai format | hybrid | 0.931 | 0.920 | 0.882 | 0.96 | 0.87 | 1.00 | 1.00 | 0.77 | 0.92 | 1.00 | 1.00 | 275.2 | q17, q19, q38, q43 |\n| keyword only (no embedding) | keyword | 0.559 | 0.528 | 0.451 | 0.65 | 0.33 | 0.85 | 0.75 | 0.18 | 0.17 | 1.00 | 1.00 | 1.9 | q01, q07, q12, q16, q17, q18, q19, q20, q21, q22, q23, q24, q25, q28, q32, q33, q34, q35, q36, q37, q39, q40, q42, q43, q44 |\n"
 }

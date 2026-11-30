@@ -8,6 +8,12 @@ under **Changed**. GitHub Releases also carry a generated list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **More harnesses.** `quipu install antigravity` (session-start injection and turn capture through Antigravity's hooks, MCP via `mcp_config.json`; from the documentation, not yet tested on a real install), `quipu install cursor` (MCP plus a `.cursor/rules/quipu.mdc` project rule; no hooks because Cursor drops `sessionStart` context), and `quipu install mcp --print` (a generic Streamable HTTP snippet for other MCP clients). Configuration examples for VS Code, Zed and Devin Desktop / Windsurf in `docs/harness-setup.md`.
+- **Evaluations in CI.** Offline regressions for retrieval (committed gemini-embedding-2 vectors), extraction (recorded gemini-4-hydrogen replies replayed through the real pipeline) and hook latency, in a new `evals` CI job with results in the job summary; live variants with `-tags live`. See `docs/evals.md`.
+- **README comparison** with Mem0 / OpenMemory, claude-mem, engram, basic-memory, Letta and Zep / Graphiti.
+
 ## [0.1.0] - 2026-11-29
 
 First public release: a single binary for one person or a small team.
