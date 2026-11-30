@@ -39,6 +39,19 @@ jobs:
       - name: go test -race
         run: go test -race -count=1 ./...
 
+  evals:
+    # Offline regressions (docs/evals.md): retrieval with committed embedding
+    # vectors, extraction with recorded LLM replies, hook latency. No network,
+    # no credentials. Results go to the job summary.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: retrieval, extraction and hook latency regressions
+        run: go test -count=1 -v -run 'TestRetrievalRegression|TestExtractionRegression|TestHookLatency' ./evals/...
+
   build:
     runs-on: ubuntu-latest
     strategy:

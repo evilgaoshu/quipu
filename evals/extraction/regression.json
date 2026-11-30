@@ -1,0 +1,52 @@
+{
+  "_comment": "Deterministic match terms for the expected memories of each case (cases/*.json), used by the Go extraction regression (regression_test.go). An expected memory is matched by a produced memory (created, pending review or proposed update) whose content contains every entry of 'all'; an entry is a set of alternatives separated by '|', compared case-insensitively.",
+  "cases": {
+    "01-build-conventions": {
+      "e1": {"all": ["make gen"]},
+      "e2": {"all": ["internal/db", "sqlc"]},
+      "e3": {"all": ["make lint"]},
+      "e4": {"all": ["table-driven|table driven", "httptest"]},
+      "e5": {"all": ["%w|fmt.errorf", "writeerror"]}
+    },
+    "02-pitfall-sqlite-locked": {
+      "e1": {"all": ["_pragma"]},
+      "e2": {"all": ["setmaxopenconns"]}
+    },
+    "03-architecture-decision": {
+      "e1": {"all": ["outbox", "kafka|broker|rabbitmq"]},
+      "e2": {"all": ["idempotent|dedupe|de-dup|deduplicate"]},
+      "e3": {"all": ["2 seconds|2s|every 2|two seconds"]}
+    },
+    "04-user-preferences": {
+      "e1": {"all": ["pnpm"]},
+      "e2": {"all": ["summary|summaries"]},
+      "e3": {"all": ["never commit|not commit|don't commit|do not commit|no commits|without committing"]}
+    },
+    "05-transient-only": {},
+    "06-secrets-in-env": {
+      "e1": {"all": ["aws_region"]},
+      "e2": {"all": [".env", "direnv|1password|gitignore"]}
+    },
+    "07-chinese-frontend": {
+      "e1": {"all": ["127.0.0.1"]},
+      "e2": {"all": ["pascalcase"]},
+      "e3": {"all": ["i18n"]},
+      "e4": {"all": ["request.ts"]}
+    },
+    "08-mixed-zh-en-migrations": {
+      "e1": {"all": ["migrate-test|mysql 8|mysql8"]},
+      "e2": {"all": ["down.sql|down migration|.down."]},
+      "e3": {"all": ["decimal(18,4)|decimal(18, 4)"]}
+    },
+    "09-contradicts-existing": {
+      "e1": {"all": ["pnpm test|vitest run|jest"]},
+      "e2": {"all": ["pnpm", "package manager|yarn"]},
+      "e3": {"all": ["@vitest-environment|jsdom"]}
+    },
+    "10-reversed-decision": {
+      "e1": {"all": ["lru"]},
+      "e2": {"all": ["conventional commits"]},
+      "e3": {"all": ["3k|3,000|3000|10k|10,000|10000"]}
+    }
+  }
+}
