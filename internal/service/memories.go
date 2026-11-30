@@ -19,6 +19,8 @@ type MemoryService struct {
 	base
 	mu    sync.RWMutex
 	hooks []MemoryHook
+	// names resolves actor display names (UserService.ActorNames).
+	names func(ctx context.Context, actors []domain.Actor) (map[domain.Actor]string, error)
 }
 
 // MemoryEvent describes a committed-in-transaction change to a memory.
@@ -74,7 +76,21 @@ type CreateMemoryInput struct {
 	// (extraction uses it for suspected conflicts with existing memories).
 	ForceReview bool   `json:"-"`
 	Reason      string `json:"reason,omitempty"`
+	// Supersedes lists memories the new one replaces (relation supersedes;
+	// needs update on their projects). An agent superseding a
+	// human-confirmed memory always goes to review. When the new memory
+	// waits for review the relations are proposed and recorded on approval.
+	Supersedes []string `json:"supersedes,omitempty"`
+	// Related lists memories to link with a related relation (same
+	// recording rules; read permission suffices).
+	Related []string `json:"-"`
 }
+
+// MaxBatchIDs bounds ListMemoriesInput.IDs (GET /v1/memories?ids=).
+const MaxBatchIDs = 200
+
+// MaxRelationsPerWrite bounds Supersedes/Related of one write.
+const MaxRelationsPerWrite = 10
 
 // MutationResult is the outcome of a change. When Review is non-nil the
 // change was not applied but queued for human review, and Memory is the
@@ -134,7 +150,12 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	}
 	policy := proj.Settings.Policy(proj.Kind)
 	status := domain.StatusActive
-	needsReview := in.ForceReview || (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview)
+	rels, touchesHuman, err := s.checkWriteRelations(ctx, p, in.Supersedes, in.Related)
+	if err != nil {
+		return nil, err
+	}
+	needsReview := in.ForceReview || (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview) ||
+		(p.IsAgent() && touchesHuman)
 	if needsReview {
 		status = domain.StatusPending
 	}
@@ -167,12 +188,17 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		meta := map[string]any{"version": m.Version, "content_hash": m.ContentHash, "content_len": len([]rune(m.Content)),
 			"kind": m.Kind, "mode": m.Mode, "status": m.Status, "trust": m.Trust}
 		if needsReview {
-			rv, err := s.queueReview(ctx, q, p, m, "add", nil, in.Reason, src.SessionID)
+			rv, err := s.queueReview(ctx, q, p, m, "add", rels.proposal(), in.Reason, src.SessionID)
 			if err != nil {
 				return err
 			}
 			res.Review = rv
 			meta["review_id"] = rv.ID
+		} else if err := s.insertWriteRelations(ctx, q, p, m, rels, ""); err != nil {
+			return err
+		}
+		if len(rels.supersedes) > 0 {
+			meta["supersedes"] = rels.supersedes
 		}
 		if in.AutoCaptured {
 			meta["auto_captured"] = true
@@ -250,6 +276,11 @@ type ListMemoriesInput struct {
 	Offset int
 	// Cursor continues a ListPage listing (next_cursor of the previous page).
 	Cursor string
+	// Stale keeps only stale (true) or non-stale (false) memories (decay,
+	// domain.Policy.Stale); nil = no filter.
+	Stale *bool
+	// IDs restricts the listing to these memories (batch lookup).
+	IDs []string
 }
 
 // List returns memories in projects the principal can read.
@@ -279,8 +310,10 @@ func (s *MemoryService) listFilter(ctx context.Context, p *domain.Principal, in 
 		return store.MemoryFilter{}, false, err
 	}
 	allowed := map[string]bool{}
+	policies := map[string]domain.Policy{}
 	for _, pa := range readable {
 		allowed[pa.Project.ID] = true
+		policies[pa.Project.ID] = pa.Project.Settings.Policy(pa.Project.Kind)
 	}
 	var ids []string
 	if len(in.ProjectIDs) == 0 {
@@ -332,6 +365,26 @@ func (s *MemoryService) listFilter(ctx context.Context, p *domain.Principal, in 
 	f := store.MemoryFilter{
 		ProjectIDs: ids, Statuses: statuses, Kinds: in.Kinds, Modes: in.Modes,
 		Trust: in.Trust, Query: strings.TrimSpace(in.Query), Limit: in.Limit, Offset: in.Offset,
+	}
+	for _, id := range in.IDs {
+		if id = cleanID(id); id != "" {
+			f.IDs = append(f.IDs, id)
+		}
+	}
+	if len(in.IDs) > 0 && len(f.IDs) == 0 {
+		return store.MemoryFilter{}, false, nil
+	}
+	if len(f.IDs) > MaxBatchIDs {
+		return store.MemoryFilter{}, false, domain.InvalidFieldf("ids", "at most %d ids", MaxBatchIDs)
+	}
+	if in.Stale != nil {
+		now := domain.Now()
+		f.Stale, f.StaleCutoffs = in.Stale, map[string]time.Time{}
+		for _, id := range ids {
+			if cut, ok := policies[id].StaleCutoff(now); ok {
+				f.StaleCutoffs[id] = cut
+			}
+		}
 	}
 	if in.Cursor != "" {
 		t, id, err := decodeCursor(in.Cursor)
@@ -693,12 +746,14 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 }
 
 func (s *MemoryService) insertVersion(ctx context.Context, q *store.Q, m *domain.Memory, op domain.VersionOp, p *domain.Principal, reason string) error {
+	snap := *m
+	snap.ClearDerived()
 	return q.InsertVersion(ctx, &domain.MemoryVersion{
 		ID:        domain.NewID(),
 		MemoryID:  m.ID,
 		Version:   m.Version,
 		Op:        op,
-		Snapshot:  *m,
+		Snapshot:  snap,
 		Actor:     p.Actor(),
 		Reason:    strings.TrimSpace(reason),
 		CreatedAt: m.UpdatedAt,

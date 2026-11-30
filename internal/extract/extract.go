@@ -396,7 +396,7 @@ func (x *Extractor) call(ctx context.Context, llm provider.LLM, run *store.Extra
 		MaxTokens: maxTokens, Temperature: &temp, JSON: true}
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		resp, err := llm.Chat(ctx, req)
+		resp, err := llm.Chat(provider.WithPurpose(ctx, provider.PurposeExtract), req)
 		run.LLMCalls++
 		if err != nil {
 			return nil, err

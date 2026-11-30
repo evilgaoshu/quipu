@@ -46,7 +46,31 @@ type ProjectSettings struct {
 	PromptBudget       int   `json:"prompt_budget,omitempty"`        // tokens
 	// AutoInjectLimit caps how many mode=auto memories one injection may add.
 	AutoInjectLimit int `json:"auto_inject_limit,omitempty"`
+	// Decay is off | flag | demote (default flag); DecayDays is the idle
+	// period after which a mode=auto memory is stale (default 90).
+	Decay     DecayMode `json:"decay,omitempty"`
+	DecayDays int       `json:"decay_days,omitempty"`
 }
+
+// DecayMode is what happens to mode=auto memories that have not been used
+// for DecayDays (design §4.5).
+type DecayMode string
+
+// Decay modes.
+const (
+	// DecayOff: memories never become stale.
+	DecayOff DecayMode = "off"
+	// DecayFlag: stale memories are only marked (Memory.Stale), listed and
+	// counted; nothing changes.
+	DecayFlag DecayMode = "flag"
+	// DecayDemote: in addition, a daily job switches stale agent-written
+	// memories to mode=manual (versioned, audited, restorable).
+	// Human-confirmed memories are only flagged.
+	DecayDemote DecayMode = "demote"
+)
+
+// Valid reports whether d is a known decay mode.
+func (d DecayMode) Valid() bool { return d == DecayOff || d == DecayFlag || d == DecayDemote }
 
 // Policy is the fully resolved project policy (design §3.3, §8.2).
 type Policy struct {
@@ -57,6 +81,9 @@ type Policy struct {
 	SessionStartBudget int   `json:"session_start_budget"`
 	PromptBudget       int   `json:"prompt_budget"`
 	AutoInjectLimit    int   `json:"auto_inject_limit"`
+	// Decay and DecayDays: see ProjectSettings.
+	Decay     DecayMode `json:"decay"`
+	DecayDays int       `json:"decay_days"`
 }
 
 // Limits for project settings.
@@ -66,6 +93,8 @@ const (
 	DefaultAutoInject   = 8
 	DefaultStartBudget  = 1500
 	DefaultPromptBudget = 800
+	DefaultDecayDays    = 90
+	MaxDecayDays        = 3650
 )
 
 // Policy resolves settings against the defaults for kind. Team projects
@@ -81,6 +110,8 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 		SessionStartBudget: DefaultStartBudget,
 		PromptBudget:       DefaultPromptBudget,
 		AutoInjectLimit:    DefaultAutoInject,
+		Decay:              DecayFlag,
+		DecayDays:          DefaultDecayDays,
 	}
 	if kind == ProjectTeam {
 		p.InjectMinTrust = TrustHuman
@@ -106,7 +137,52 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	if s.AutoInjectLimit > 0 {
 		p.AutoInjectLimit = s.AutoInjectLimit
 	}
+	if s.Decay != "" {
+		p.Decay = s.Decay
+	}
+	if s.DecayDays > 0 {
+		p.DecayDays = s.DecayDays
+	}
 	return p
+}
+
+// LastActivity is when a memory was last used (injected, returned by
+// search) or changed, whichever is later. Decay is measured from it: using
+// only last_used_at would make a memory restored after demotion stale again
+// the next day.
+func (m *Memory) LastActivity() time.Time {
+	if m.LastUsedAt != nil && m.LastUsedAt.After(m.UpdatedAt) {
+		return *m.LastUsedAt
+	}
+	return m.UpdatedAt
+}
+
+// StaleCutoff returns the time before which a memory's last activity makes
+// it stale, and false when decay is off.
+func (p Policy) StaleCutoff(now time.Time) (time.Time, bool) {
+	if p.Decay == DecayOff || p.DecayDays <= 0 {
+		return time.Time{}, false
+	}
+	return now.Add(-time.Duration(p.DecayDays) * 24 * time.Hour), true
+}
+
+// Stale reports whether m has decayed under this policy: an active
+// mode=auto memory whose last activity is older than DecayDays. pinned and
+// manual memories never decay. Stale is derived; it does not change the
+// memory.
+func (p Policy) Stale(m *Memory, now time.Time) bool {
+	if m == nil || m.Status != StatusActive || m.Mode != ModeAuto {
+		return false
+	}
+	cutoff, ok := p.StaleCutoff(now)
+	return ok && m.LastActivity().Before(cutoff)
+}
+
+// Demotable reports whether the decay job may switch m to mode=manual:
+// decay=demote, m is stale and not human-confirmed (people's decisions are
+// never changed automatically; those memories are only flagged).
+func (p Policy) Demotable(m *Memory, now time.Time) bool {
+	return p.Decay == DecayDemote && m.Trust != TrustHuman && p.Stale(m, now)
 }
 
 // Injectable reports whether automatic injection (hooks) may use memory m
@@ -131,6 +207,12 @@ func (s ProjectSettings) Validate() error {
 	}
 	if s.AutoInjectLimit < 0 || s.AutoInjectLimit > MaxAutoInjectLimit {
 		return Invalidf("auto_inject_limit must be between 0 and %d", MaxAutoInjectLimit)
+	}
+	if s.Decay != "" && !s.Decay.Valid() {
+		return InvalidFieldf("decay", "decay %q: want off|flag|demote", s.Decay)
+	}
+	if s.DecayDays < 0 || s.DecayDays > MaxDecayDays {
+		return InvalidFieldf("decay_days", "decay_days must be between 1 and %d", MaxDecayDays)
 	}
 	return nil
 }

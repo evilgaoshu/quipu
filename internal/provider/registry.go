@@ -101,6 +101,7 @@ type Registry struct {
 	embEff    Effective
 	listeners []EmbedderListener
 	updateMu  sync.Mutex
+	usage     *Usage
 }
 
 // NewRegistry returns an empty registry; call Load.
@@ -108,8 +109,12 @@ func NewRegistry(st *store.Store, cfg *config.Config, log *slog.Logger) *Registr
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Registry{st: st, cfg: cfg, log: log}
+	return &Registry{st: st, cfg: cfg, log: log, usage: NewUsage()}
 }
+
+// Usage returns the in-memory counters of every call made through the
+// registry's providers (drained into provider_usage by the stats wiring).
+func (r *Registry) Usage() *Usage { return r.usage }
 
 // LLM returns the current LLM, or nil when none is configured.
 func (r *Registry) LLM() LLM {
@@ -172,7 +177,8 @@ func (r *Registry) install(llmEff, embEff Effective) {
 		if err != nil {
 			llmEff.Err = err.Error()
 		} else {
-			llm = l
+			prov, model := splitName(l.Name())
+			llm = meteredLLM{LLM: l, usage: r.usage, provider: prov, model: model}
 		}
 	}
 	if embEff.Enabled() && embEff.Err == "" {
@@ -182,7 +188,7 @@ func (r *Registry) install(llmEff, embEff Effective) {
 		if err != nil {
 			embEff.Err = err.Error()
 		} else {
-			emb = e
+			emb = meteredEmbedder{Embedder: e, usage: r.usage}
 			embEff.Dim = e.Model().Dim
 		}
 	}
@@ -444,6 +450,7 @@ func (r *Registry) Test(ctx context.Context, kind string) TestResult {
 		return TestResult{Detail: eff.Err}
 	}
 	start := time.Now()
+	ctx = WithPurpose(ctx, PurposeTest)
 	switch kind {
 	case KindEmbedding:
 		emb := r.Embedder()

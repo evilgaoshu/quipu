@@ -36,6 +36,11 @@ type ProjectSettingsView struct {
 	// into other people's sessions (an agent's own writes are always eligible
 	// for its owner).
 	InjectTrust string `json:"inject_trust"`
+	// Decay is off | flag | demote: what happens to mode=auto memories not
+	// used for DecayDays (flag: marked stale; demote: also switched to
+	// manual daily, except human-confirmed ones).
+	Decay     domain.DecayMode `json:"decay"`
+	DecayDays int              `json:"decay_days"`
 }
 
 // ProjectSettingsInput is the body of PUT /v1/projects/{id}/settings. It
@@ -48,6 +53,8 @@ type ProjectSettingsInput struct {
 	Extraction         *string `json:"extraction,omitempty"`
 	AgentWriteReview   *bool   `json:"agent_write_review,omitempty"`
 	InjectTrust        *string `json:"inject_trust,omitempty"`
+	Decay              *string `json:"decay,omitempty"`
+	DecayDays          *int    `json:"decay_days,omitempty"`
 }
 
 // SettingsView converts a resolved policy to its REST shape.
@@ -59,6 +66,8 @@ func SettingsView(pol domain.Policy) ProjectSettingsView {
 		AgentWriteReview:   pol.AgentWriteReview,
 		Extraction:         ExtractionOn,
 		InjectTrust:        InjectTrustAny,
+		Decay:              pol.Decay,
+		DecayDays:          pol.DecayDays,
 	}
 	switch {
 	case !pol.AutoCapture:
@@ -120,6 +129,16 @@ func (in ProjectSettingsInput) toDomain() (domain.ProjectSettings, error) {
 		default:
 			return s, domain.InvalidFieldf("inject_trust", "inject_trust %q: want any|human", *in.InjectTrust)
 		}
+	}
+	if in.Decay != nil {
+		d := domain.DecayMode(*in.Decay)
+		if !d.Valid() {
+			return s, domain.InvalidFieldf("decay", "decay %q: want off|flag|demote", *in.Decay)
+		}
+		s.Decay = d
+	}
+	if s.DecayDays, err = positive("decay_days", in.DecayDays); err != nil {
+		return s, err
 	}
 	return s, s.Validate()
 }

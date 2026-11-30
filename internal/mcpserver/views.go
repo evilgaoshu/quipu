@@ -37,6 +37,9 @@ type MemoryView struct {
 	ExpiresAt string       `json:"expires_at,omitempty"`
 	// Redactions are secret types removed before storing.
 	Redactions []string `json:"redactions,omitempty" jsonschema:"types of secrets that were replaced by [REDACTED:<type>] markers before storing"`
+	// Stale and SupersededBy are derived (decay and relations).
+	Stale        bool     `json:"stale,omitempty" jsonschema:"true when this auto memory has not been used for the project's decay period; check whether it is still accurate"`
+	SupersededBy []string `json:"superseded_by,omitempty" jsonschema:"ids of memories that replace this one; prefer them, this one is outdated"`
 }
 
 // SourceView is a memory's provenance.
@@ -79,10 +82,12 @@ func memoryView(m *domain.Memory) MemoryView {
 			AgentID: m.Source.AgentID, SessionID: m.Source.SessionID, Harness: m.Source.Harness,
 			Repo: m.Source.Repo, Branch: m.Source.Branch, Excerpt: m.Source.Excerpt,
 		},
-		Version:    m.Version,
-		CreatedAt:  fmtTime(m.CreatedAt),
-		UpdatedAt:  fmtTime(m.UpdatedAt),
-		Redactions: m.Redactions,
+		Version:      m.Version,
+		CreatedAt:    fmtTime(m.CreatedAt),
+		UpdatedAt:    fmtTime(m.UpdatedAt),
+		Redactions:   m.Redactions,
+		Stale:        m.Stale,
+		SupersededBy: m.SupersededBy,
 	}
 	if m.ExpiresAt != nil {
 		v.ExpiresAt = fmtTime(*m.ExpiresAt)

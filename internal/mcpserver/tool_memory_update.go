@@ -53,6 +53,9 @@ Memories confirmed by a person (trust=human) are never changed directly: the cha
 			up.Mode = &mode
 		}
 		res, err := a.Memories.Update(ctx, p, id, up)
+		if err == nil {
+			a.Stats.NoteAgentUse(ctx, p, id)
+		}
 		if err != nil {
 			return MemoryWriteOutput{}, err
 		}

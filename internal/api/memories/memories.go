@@ -39,6 +39,8 @@ type CreateRequest struct {
 	Source    SourceRequest     `json:"source"`
 	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
 	Reason    string            `json:"reason,omitempty"`
+	// Supersedes lists memories the new one replaces (relation supersedes).
+	Supersedes []string `json:"supersedes,omitempty"`
 }
 
 // UpdateRequest is the body of PATCH /v1/memories/{id}.
@@ -124,11 +126,31 @@ func listInput(req *http.Request, projectIDs ...string) (service.ListMemoriesInp
 		}
 		in.Statuses = append(in.Statuses, domain.MemoryStatus(s))
 	}
+	switch v := strings.TrimSpace(req.URL.Query().Get("stale")); v {
+	case "":
+	case "true", "1":
+		t := true
+		in.Stale = &t
+	case "false", "0":
+		f := false
+		in.Stale = &f
+	default:
+		return in, domain.InvalidFieldf("stale", "stale must be true or false")
+	}
+	in.IDs = api.QueryList(req, "ids")
+	if len(in.IDs) > 0 && len(in.Statuses) == 0 {
+		// A batch lookup by id returns the memories whatever their status
+		// (agents never see deleted ones).
+		in.Statuses = []domain.MemoryStatus{domain.StatusActive, domain.StatusPending, domain.StatusArchived, domain.StatusDeleted}
+	}
 	limit, err := api.QueryInt(req, "limit", 0)
 	if err != nil {
 		return in, err
 	}
 	in.Limit = limit
+	if len(in.IDs) > 0 && in.Limit == 0 {
+		in.Limit = len(in.IDs)
+	}
 	return in, nil
 }
 
@@ -178,7 +200,7 @@ func Register(r *api.Router, a *app.App) {
 			ProjectID: req.PathValue("id"), Content: in.Content, Kind: in.Kind, Mode: in.Mode, Scope: in.Scope,
 			Source: domain.Source{Harness: strings.TrimSpace(in.Source.Harness), Repo: in.Source.Repo,
 				Branch: in.Source.Branch, Cwd: in.Source.Cwd, Excerpt: in.Source.Excerpt},
-			ExpiresAt: in.ExpiresAt, Reason: in.Reason,
+			ExpiresAt: in.ExpiresAt, Reason: in.Reason, Supersedes: in.Supersedes,
 		})
 		if err != nil {
 			return err

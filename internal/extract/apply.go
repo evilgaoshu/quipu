@@ -119,6 +119,10 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	// Near duplicate or suspected conflict (vector neighbours, or keyword
 	// overlap without embeddings).
 	forceReview := false
+	// Relations proposed with the memory: the memories the LLM says it
+	// conflicts with are superseded once a person approves it; a memory
+	// that is only similar is linked as related.
+	var supersedes, related []string
 	if nb, score, smode := x.nearest(ctx, t.project.ID, content); nb != nil {
 		dupAt, conflictAt := x.cfg.DedupeThreshold, x.cfg.ConflictThreshold
 		if smode == search.ModeKeyword {
@@ -132,11 +136,19 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 		case score >= conflictAt && !contains(pr.ConflictsWith, nb.ID):
 			forceReview = true
 			notes = append(notes, fmt.Sprintf("possible conflict with m:%s (similarity %.2f)", nb.ID, score))
+			related = append(related, nb.ID)
 		}
 	}
 	if len(pr.ConflictsWith) > 0 {
 		forceReview = true
 		notes = append(notes, "conflicts with "+prefixed(pr.ConflictsWith))
+		for _, raw := range pr.ConflictsWith {
+			id := strings.TrimPrefix(strings.TrimSpace(raw), "m:")
+			if m, err := x.memories.Get(ctx, p, id); err == nil && m.ProjectID == t.project.ID &&
+				m.Status == domain.StatusActive && len(supersedes) < service.MaxRelationsPerWrite/2 {
+				supersedes = append(supersedes, m.ID)
+			}
+		}
 	}
 
 	scope := domain.Scope{}
@@ -149,12 +161,20 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	if len(notes) > 0 {
 		reason = strings.TrimSpace(reason + " [" + strings.Join(notes, "; ") + "]")
 	}
-	res, err := x.memories.Create(ctx, p, service.CreateMemoryInput{
+	in := service.CreateMemoryInput{
 		ProjectID: t.project.ID, Content: content, Kind: kind, Mode: mode, Scope: scope,
 		Source: domain.Source{SessionID: sess.ID, Harness: sess.Harness, Repo: sess.Repo, Branch: sess.Branch,
 			Cwd: sess.Cwd, Excerpt: evidence},
 		AutoCaptured: true, ForceReview: forceReview, Reason: domain.TruncateRunes("auto-extracted: "+reason, 1000),
-	})
+		Supersedes: supersedes, Related: related,
+	}
+	res, err := x.memories.Create(ctx, p, in)
+	if err != nil && len(supersedes)+len(related) > 0 {
+		// e.g. no update permission on the conflicting memory: keep the
+		// memory (still reviewed), drop the proposed relations.
+		in.Supersedes, in.Related = nil, nil
+		res, err = x.memories.Create(ctx, p, in)
+	}
 	if err != nil {
 		return skip(out, errText(err))
 	}

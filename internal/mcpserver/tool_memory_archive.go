@@ -36,6 +36,9 @@ To correct a memory rather than retire it, use memory_update. Archiving a memory
 			return MemoryWriteOutput{}, domain.Invalidf("reason is required: say why the memory no longer applies")
 		}
 		res, err := a.Memories.Archive(ctx, p, id, in.Reason)
+		if err == nil {
+			a.Stats.NoteAgentUse(ctx, p, id)
+		}
 		if err != nil {
 			return MemoryWriteOutput{}, err
 		}

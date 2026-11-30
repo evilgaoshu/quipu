@@ -210,6 +210,9 @@ func (sc *sessionScope) eligible(m *domain.Memory) (bool, string) {
 	if m.Mode == domain.ModeManual {
 		return false, "manual"
 	}
+	if len(m.SupersededBy) > 0 {
+		return false, "superseded"
+	}
 	if m.ExpiresAt != nil && !m.ExpiresAt.After(domain.Now()) {
 		return false, "expired"
 	}
@@ -301,7 +304,7 @@ func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *st
 	}
 	mems, err := e.st.ListMemories(ctx, store.MemoryFilter{
 		ProjectIDs: sc.ids(), Statuses: []domain.MemoryStatus{domain.StatusActive},
-		Modes: []domain.MemoryMode{domain.ModePinned, domain.ModeAuto}, Limit: 500,
+		Modes: []domain.MemoryMode{domain.ModePinned, domain.ModeAuto}, Limit: 500, ExcludeSuperseded: true,
 	})
 	if err != nil {
 		return nil, err

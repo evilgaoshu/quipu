@@ -11,6 +11,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/index"
+	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/store"
 	"github.com/evilgaoshu/quipu/internal/textseg"
 )
@@ -51,7 +52,13 @@ type Signals struct {
 	FTSPartial  bool    `json:"fts_partial,omitempty"`
 	VectorRank  int     `json:"vector_rank,omitempty"`
 	VectorScore float32 `json:"vector_score,omitempty"`
+	// Superseded: the memory has been replaced (Memory.SupersededBy) and
+	// its score was multiplied by SupersededPenalty.
+	Superseded bool `json:"superseded,omitempty"`
 }
+
+// SupersededPenalty multiplies the score of superseded memories.
+const SupersededPenalty = 0.5
 
 // Item is a search hit.
 type Item struct {
@@ -214,13 +221,25 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 		byID[m.ID] = m
 	}
 	var used []string
+	var items []Item
 	for _, f := range fused {
 		m, ok := byID[f.id]
 		if !ok {
 			continue
 		}
-		res.Items = append(res.Items, Item{Memory: m, Score: f.score, Signals: f.signals})
-		used = append(used, m.ID)
+		it := Item{Memory: m, Score: f.score, Signals: f.signals}
+		if len(m.SupersededBy) > 0 {
+			// Replaced by another memory (relation supersedes): still
+			// findable, but ranked below current knowledge.
+			it.Score *= SupersededPenalty
+			it.Signals.Superseded = true
+		}
+		items = append(items, it)
+	}
+	sort.SliceStable(items, func(a, b int) bool { return items[a].Score > items[b].Score })
+	for _, it := range items {
+		res.Items = append(res.Items, it)
+		used = append(used, it.Memory.ID)
 		if len(res.Items) == limit {
 			break
 		}
@@ -333,7 +352,7 @@ func (e *Engine) queryVector(ctx context.Context, b *binding, query string) ([]f
 	}
 	qctx, cancel := context.WithTimeout(ctx, e.opts.QueryTimeout)
 	defer cancel()
-	vs, err := b.emb.Embed(qctx, []string{query})
+	vs, err := b.emb.Embed(provider.WithPurpose(qctx, provider.PurposeQuery), []string{query})
 	if err != nil {
 		return nil, err
 	}

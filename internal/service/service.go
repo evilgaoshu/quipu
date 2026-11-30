@@ -35,6 +35,7 @@ func New(st *store.Store, az *authz.Authorizer, log *slog.Logger) *Services {
 	b := base{st: st, az: az, log: log}
 	users := &UserService{base: b}
 	memories := &MemoryService{base: b}
+	memories.names = users.ActorNames
 	return &Services{
 		Users:    users,
 		Projects: &ProjectService{base: b},

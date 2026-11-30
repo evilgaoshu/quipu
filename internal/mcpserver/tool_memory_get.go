@@ -29,17 +29,29 @@ type VersionView struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// RelationOut is a relation of the memory.
+type RelationOut struct {
+	Type      string `json:"type" jsonschema:"supersedes, related or contradicts"`
+	Direction string `json:"direction" jsonschema:"outgoing: this memory -> other; incoming: other -> this memory (incoming supersedes means this memory is outdated)"`
+	OtherID   string `json:"other_id"`
+	Other     string `json:"other_content" jsonschema:"the other memory's content (truncated)"`
+	Status    string `json:"other_status"`
+	Effective bool   `json:"effective,omitempty" jsonschema:"for supersedes: the replacement is in effect"`
+	Note      string `json:"note,omitempty"`
+}
+
 // MemoryGetOutput wraps the memory.
 type MemoryGetOutput struct {
-	Memory  MemoryView    `json:"memory"`
-	History []VersionView `json:"history,omitempty"`
+	Memory    MemoryView    `json:"memory"`
+	Relations []RelationOut `json:"relations,omitempty"`
+	History   []VersionView `json:"history,omitempty"`
 }
 
 func registerMemoryGet(s *mcp.Server, a *app.App) {
 	AddTool(s, a, &mcp.Tool{
 		Name:        "memory_get",
 		Title:       "Get a memory",
-		Description: `Fetch one memory by id: its content, kind, mode, trust (human = confirmed by a person), provenance (agent, session, repo, branch, excerpt) and current version (pass it as expected_version to memory_update). Set include_history to see earlier versions. Requires read permission on its project.`,
+		Description: `Fetch one memory by id: its content, kind, mode, trust (human = confirmed by a person), provenance (agent, session, repo, branch, excerpt), current version (pass it as expected_version to memory_update) and relations to other memories (supersedes, related, contradicts; superseded_by lists replacements). Set include_history to see earlier versions. Requires read permission on its project.`,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, p *domain.Principal, in MemoryGetInput) (MemoryGetOutput, error) {
 		id := strings.TrimPrefix(strings.TrimSpace(in.ID), "m:")
@@ -50,7 +62,16 @@ func registerMemoryGet(s *mcp.Server, a *app.App) {
 		if err != nil {
 			return MemoryGetOutput{}, err
 		}
+		a.Stats.NoteAgentUse(ctx, p, m.ID)
 		out := MemoryGetOutput{Memory: memoryView(m)}
+		rels, err := a.Memories.Relations(ctx, p, m.ID)
+		if err != nil {
+			return MemoryGetOutput{}, err
+		}
+		for _, r := range rels {
+			out.Relations = append(out.Relations, RelationOut{Type: string(r.Type), Direction: r.Direction, OtherID: r.Other.ID,
+				Other: r.Other.Content, Status: string(r.Other.Status), Effective: r.Effective, Note: r.Note})
+		}
 		if in.IncludeHistory {
 			vs, err := a.Memories.Versions(ctx, p, id)
 			if err != nil {

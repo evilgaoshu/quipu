@@ -203,9 +203,20 @@ func (s *ReviewService) view(ctx context.Context, q *store.Q, r *domain.Review, 
 			v.Stale = r.BaseVersion > 0 && m.Version != r.BaseVersion && r.Status == domain.ReviewPending
 		}
 	}
-	if r.Op == "add" && v.Current != nil && (len(r.Proposed) == 0 || string(r.Proposed) == "{}") {
-		b, err := json.Marshal(map[string]any{"content": v.Current.Content, "kind": v.Current.Kind,
-			"mode": v.Current.Mode, "scope": v.Current.Scope})
+	if r.Op == "add" && v.Current != nil {
+		// The pending memory holds the proposed content; relations it
+		// proposes (supersedes, related) are kept in the review.
+		fields := map[string]any{}
+		if len(r.Proposed) > 0 {
+			_ = json.Unmarshal(r.Proposed, &fields)
+		}
+		for k, val := range map[string]any{"content": v.Current.Content, "kind": v.Current.Kind,
+			"mode": v.Current.Mode, "scope": v.Current.Scope} {
+			if _, ok := fields[k]; !ok {
+				fields[k] = val
+			}
+		}
+		b, err := json.Marshal(fields)
 		if err != nil {
 			return nil, err
 		}
@@ -247,6 +258,12 @@ type ApproveInput struct {
 	Note string `json:"note,omitempty"`
 	// EditedContent replaces the proposed content (add and update only).
 	EditedContent *string `json:"edited_content,omitempty"`
+	// Supersede applies to add reviews that propose supersedes relations
+	// (memory_add with supersedes, or a conflict found by extraction): by
+	// default (nil or true) they are recorded when the memory is approved;
+	// false records them as related instead, so the old memories stay in
+	// use.
+	Supersede *bool `json:"supersede,omitempty"`
 }
 
 // Decision is the outcome of approving or rejecting a review.
@@ -263,6 +280,9 @@ type proposal struct {
 	Scope     *domain.Scope      `json:"scope"`
 	ExpiresAt *time.Time         `json:"expires_at"`
 	Version   int                `json:"version"`
+	// Relations proposed with a new memory (add reviews).
+	Supersedes []string `json:"supersedes"`
+	Related    []string `json:"related"`
 }
 
 // Approve applies a pending review. The change is recorded as made by the
@@ -278,6 +298,7 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 		}
 		edited = &c
 	}
+	var relate func() error
 	return s.decide(ctx, p, id, func(q *store.Q, r *domain.Review, m *domain.Memory) (domain.VersionOp, error) {
 		var pr proposal
 		if len(r.Proposed) > 0 {
@@ -295,6 +316,13 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 				return "", domain.Conflictf("memory is no longer pending (status %s)", m.Status)
 			}
 			m.Status, op = domain.StatusActive, domain.OpApprove
+			w := writeRelations{supersedes: pr.Supersedes, related: pr.Related}
+			if in.Supersede != nil && !*in.Supersede {
+				w = writeRelations{related: append(append([]string{}, pr.Related...), pr.Supersedes...)}
+			}
+			relate = func() error {
+				return s.mem.insertWriteRelations(ctx, q, p, m, w, "approved in review "+r.ID)
+			}
 		case "update":
 			if m.Status == domain.StatusDeleted {
 				return "", domain.Conflictf("memory is deleted; restore it first")
@@ -351,7 +379,7 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 		m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
 		m.Trust = domain.TrustHuman
 		return op, nil
-	}, domain.ReviewApproved, in.Note)
+	}, domain.ReviewApproved, in.Note, &relate)
 }
 
 // Reject declines a pending review. A rejected "add" leaves the proposed
@@ -364,14 +392,14 @@ func (s *ReviewService) Reject(ctx context.Context, p *domain.Principal, id, not
 			return domain.OpReject, nil
 		}
 		return "", nil // nothing to change
-	}, domain.ReviewRejected, note)
+	}, domain.ReviewRejected, note, nil)
 }
 
 // decide runs a decision in one transaction. apply mutates the memory and
 // returns the version op to record ("" = memory unchanged).
 func (s *ReviewService) decide(ctx context.Context, p *domain.Principal, id string,
 	apply func(q *store.Q, r *domain.Review, m *domain.Memory) (domain.VersionOp, error),
-	status domain.ReviewStatus, note string) (*Decision, error) {
+	status domain.ReviewStatus, note string, after *func() error) (*Decision, error) {
 	if err := requireUser(p); err != nil {
 		return nil, err
 	}
@@ -426,6 +454,13 @@ func (s *ReviewService) decide(ctx context.Context, p *domain.Principal, id stri
 			}
 			if err := s.mem.runHooks(ctx, q, MemoryEvent{Op: op, Memory: m, Previous: &prev, Actor: p.Actor()}); err != nil {
 				return err
+			}
+			// Follow-ups that need the applied change (relations proposed
+			// with a new memory).
+			if after != nil && *after != nil {
+				if err := (*after)(); err != nil {
+					return err
+				}
 			}
 		}
 		decider := p.UserID

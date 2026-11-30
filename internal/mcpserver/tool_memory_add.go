@@ -15,16 +15,17 @@ func init() { RegisterTools("memory_add", registerMemoryAdd) }
 
 // MemoryAddInput describes a new memory.
 type MemoryAddInput struct {
-	Content   string      `json:"content" jsonschema:"one short, self-contained statement that is still useful in future sessions (max 4000 characters, ideally under 1000); for decisions include the reason"`
-	Kind      string      `json:"kind" jsonschema:"fact | preference | decision | procedure | note"`
-	Mode      string      `json:"mode,omitempty" jsonschema:"pinned (injected at every session start), auto (injected when relevant; default) or manual (only found by search)"`
-	Project   string      `json:"project,omitempty" jsonschema:"project id or name from project_list; omit to choose automatically from the repository/directory bindings"`
-	Scope     *ScopeInput `json:"scope,omitempty"`
-	Repo      string      `json:"repo,omitempty" jsonschema:"git remote of the current repository (e.g. the output of: git remote get-url origin); used to choose the project and recorded as provenance"`
-	Cwd       string      `json:"cwd,omitempty" jsonschema:"absolute path of the current working directory; used to choose the project"`
-	Branch    string      `json:"branch,omitempty" jsonschema:"current git branch, recorded as provenance"`
-	SessionID string      `json:"session_id,omitempty" jsonschema:"the harness session id, if known; links the memory to the session reported by Quipu hooks"`
-	Reason    string      `json:"reason,omitempty" jsonschema:"why this is worth remembering (shown in the version history)"`
+	Content    string      `json:"content" jsonschema:"one short, self-contained statement that is still useful in future sessions (max 4000 characters, ideally under 1000); for decisions include the reason"`
+	Kind       string      `json:"kind" jsonschema:"fact | preference | decision | procedure | note"`
+	Mode       string      `json:"mode,omitempty" jsonschema:"pinned (injected at every session start), auto (injected when relevant; default) or manual (only found by search)"`
+	Project    string      `json:"project,omitempty" jsonschema:"project id or name from project_list; omit to choose automatically from the repository/directory bindings"`
+	Scope      *ScopeInput `json:"scope,omitempty"`
+	Repo       string      `json:"repo,omitempty" jsonschema:"git remote of the current repository (e.g. the output of: git remote get-url origin); used to choose the project and recorded as provenance"`
+	Cwd        string      `json:"cwd,omitempty" jsonschema:"absolute path of the current working directory; used to choose the project"`
+	Branch     string      `json:"branch,omitempty" jsonschema:"current git branch, recorded as provenance"`
+	SessionID  string      `json:"session_id,omitempty" jsonschema:"the harness session id, if known; links the memory to the session reported by Quipu hooks"`
+	Reason     string      `json:"reason,omitempty" jsonschema:"why this is worth remembering (shown in the version history)"`
+	Supersedes []string    `json:"supersedes,omitempty" jsonschema:"ids of existing memories this one replaces (they stop being injected once this memory is active); replacing a human-confirmed memory always goes to review"`
 }
 
 func registerMemoryAdd(s *mcp.Server, a *app.App) {
@@ -37,7 +38,7 @@ Write a single self-contained statement ("Migrations must be verified on MySQL 8
 
 Project choice when "project" is omitted: a writable project bound to the current repository (pass "repo") or directory (pass "cwd"); otherwise your only writable project; otherwise your only writable project without bindings. If that is ambiguous the call fails and lists the candidates; call again with "project".
 
-If an identical memory already exists, nothing is written and status is "duplicate"; use memory_update to change it. Projects may require review of agent writes, in which case status is "pending_review". Requires write permission.`,
+If an identical memory already exists, nothing is written and status is "duplicate"; use memory_update to change it. When the new memory replaces outdated ones, pass their ids in "supersedes": they are no longer injected once it is active. Projects may require review of agent writes, in which case status is "pending_review". Requires write permission.`,
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptrFalse(), IdempotentHint: false},
 	}, func(ctx context.Context, p *domain.Principal, in MemoryAddInput) (MemoryWriteOutput, error) {
 		if strings.TrimSpace(in.Content) == "" {
@@ -75,6 +76,7 @@ If an identical memory already exists, nothing is written and status is "duplica
 		res, err := a.Memories.Create(ctx, p, service.CreateMemoryInput{
 			ProjectID: ref.ID, Content: in.Content, Kind: kind,
 			Mode: domain.MemoryMode(strings.ToLower(strings.TrimSpace(in.Mode))), Scope: scope, Source: src, Reason: in.Reason,
+			Supersedes: in.Supersedes,
 		})
 		if err != nil {
 			return MemoryWriteOutput{}, err
@@ -83,6 +85,10 @@ If an identical memory already exists, nothing is written and status is "duplica
 		if res.Queued() {
 			out.Message = "Memory " + res.Memory.ID + " was saved as pending: project " + ref.Name +
 				" requires a person to approve agent writes (review " + res.Review.ID + ")."
+			if len(in.Supersedes) > 0 {
+				out.Message = "Memory " + res.Memory.ID + " was saved as pending (review " + res.Review.ID +
+					"); the memories it supersedes stay in use until a person approves it."
+			}
 			out.Redacted = nil
 			out = withRedactionNote(out, res)
 		}

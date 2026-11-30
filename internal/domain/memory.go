@@ -166,7 +166,53 @@ type Memory struct {
 	// from this memory. Both are derived from memory_promotions.
 	PromotedFrom *PromotionRef  `json:"promoted_from,omitempty"`
 	PromotedTo   []PromotionRef `json:"promoted_to,omitempty"`
+	// Stale marks an active mode=auto memory that has not been used or
+	// changed for the project's decay_days (Policy.Stale). Derived.
+	Stale bool `json:"stale,omitempty"`
+	// SupersededBy lists the memories that replace this one (relations of
+	// type supersedes whose source is active or archived). A superseded
+	// memory is not injected and is ranked down in search. Derived.
+	SupersededBy []string `json:"superseded_by,omitempty"`
 }
+
+// ClearDerived resets the fields computed at read time that do not belong
+// in version snapshots (stale, superseded_by).
+func (m *Memory) ClearDerived() {
+	m.Stale = false
+	m.SupersededBy = nil
+}
+
+// RelationType is the type of a memory relation (design §4.4).
+type RelationType string
+
+// Relation types.
+const (
+	// RelSupersedes: from replaces to; to stops being injected and is
+	// ranked down in search while from is active or archived.
+	RelSupersedes RelationType = "supersedes"
+	// RelRelated: an informational link.
+	RelRelated RelationType = "related"
+	// RelContradicts: the two memories disagree; a person should decide.
+	RelContradicts RelationType = "contradicts"
+)
+
+// Valid reports whether t is a known relation type.
+func (t RelationType) Valid() bool {
+	return t == RelSupersedes || t == RelRelated || t == RelContradicts
+}
+
+// Relation is a directed link between two memories.
+type Relation struct {
+	FromID    string       `json:"from_id"`
+	ToID      string       `json:"to_id"`
+	Type      RelationType `json:"type"`
+	CreatedBy Actor        `json:"created_by"`
+	Note      string       `json:"note,omitempty"`
+	CreatedAt time.Time    `json:"created_at"`
+}
+
+// RelationNoteLimit bounds Relation.Note, in characters.
+const RelationNoteLimit = 500
 
 // PromotionRef points at the other side of a promotion.
 type PromotionRef struct {

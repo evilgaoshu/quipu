@@ -120,7 +120,7 @@ func (e *Engine) embedChunk(ctx context.Context, emb provider.Embedder, chunk []
 	for i, r := range chunk {
 		texts[i] = r.Content
 	}
-	vecs, err := emb.Embed(ctx, texts)
+	vecs, err := emb.Embed(provider.WithPurpose(ctx, provider.PurposeIndex), texts)
 	if err == nil {
 		items := make([]index.Item, len(chunk))
 		for i, r := range chunk {
@@ -140,7 +140,7 @@ func (e *Engine) embedChunk(ctx context.Context, emb provider.Embedder, chunk []
 	var items []index.Item
 	failed := map[string]error{}
 	for _, r := range chunk {
-		v, err := emb.Embed(ctx, []string{r.Content})
+		v, err := emb.Embed(provider.WithPurpose(ctx, provider.PurposeIndex), []string{r.Content})
 		switch {
 		case err == nil:
 			items = append(items, index.Item{MemoryID: r.ID, ContentHash: r.Hash, Vector: v[0]})

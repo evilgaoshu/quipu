@@ -42,6 +42,7 @@ type App struct {
 	HooksDeps
 	TeamDeps
 	WebDeps
+	InsightsDeps
 
 	mu         sync.Mutex
 	background []backgroundTask
@@ -76,6 +77,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, er
 		{"hooks", a.initHooks},
 		{"teams", a.initTeams},
 		{"web", a.initWeb},
+		{"insights", a.initInsights},
 	}
 	for _, in := range inits {
 		if err := in.fn(ctx); err != nil {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -69,7 +71,7 @@ func (q *Q) GetMemory(ctx context.Context, id string) (*domain.Memory, error) {
 	if err != nil {
 		return nil, mapErr(err, "memory")
 	}
-	if err := q.attachPromotions(ctx, []*domain.Memory{m}); err != nil {
+	if err := q.attachDerived(ctx, []*domain.Memory{m}); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -93,6 +95,47 @@ type MemoryFilter struct {
 	BeforeID      string
 	Limit         int // default 50, max 500
 	Offset        int
+	// ExcludeSuperseded drops memories replaced by an active or archived
+	// memory (relations of type supersedes).
+	ExcludeSuperseded bool
+	// Stale, when non-nil, keeps only stale (true) or only non-stale
+	// (false) memories. StaleCutoffs gives, per project, the time before
+	// which an active mode=auto memory's last activity makes it stale;
+	// projects without an entry (decay off) have no stale memories.
+	Stale        *bool
+	StaleCutoffs map[string]time.Time
+}
+
+// activitySQL is the last activity of a memory (domain.Memory.LastActivity),
+// spelled exactly like the memories_activity index expression.
+const activitySQL = `max(COALESCE(last_used_at, updated_at), updated_at)`
+
+// staleCondition returns the SQL condition "memory is stale" for the given
+// per-project cutoffs, or "0" when no project decays.
+func staleCondition(cutoffs map[string]time.Time) (string, []any) {
+	if len(cutoffs) == 0 {
+		return "0", nil
+	}
+	var (
+		b    strings.Builder
+		args []any
+	)
+	b.WriteString("(status = 'active' AND mode = 'auto' AND " + activitySQL + " < CASE project_id")
+	for _, id := range sortedKeys(cutoffs) {
+		b.WriteString(" WHEN ? THEN ?")
+		args = append(args, id, ts(cutoffs[id]))
+	}
+	b.WriteString(" ELSE '' END)")
+	return b.String(), args
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ListMemories returns memories matching f, most recently updated first.
@@ -139,6 +182,17 @@ func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory,
 		where = append(where, "(updated_at < ? OR (updated_at = ? AND id < ?))")
 		args = append(args, c, c, f.BeforeID)
 	}
+	if f.ExcludeSuperseded {
+		where = append(where, "NOT "+fmt.Sprintf(supersededSQL, "memories.id"))
+	}
+	if f.Stale != nil {
+		cond, cargs := staleCondition(f.StaleCutoffs)
+		if !*f.Stale {
+			cond = "NOT " + cond
+		}
+		where = append(where, cond)
+		args = append(args, cargs...)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 50
@@ -180,7 +234,7 @@ func (q *Q) ListMemories(ctx context.Context, f MemoryFilter) ([]*domain.Memory,
 		return nil, err
 	}
 	rows.Close()
-	if err := q.attachPromotions(ctx, out); err != nil {
+	if err := q.attachDerived(ctx, out); err != nil {
 		return nil, err
 	}
 	return out, nil
