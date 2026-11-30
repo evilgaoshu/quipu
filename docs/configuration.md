@@ -80,9 +80,12 @@ The embedding model used for semantic search and injection. Leave `provider` emp
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `backend` | `QUIPU_INDEX_BACKEND` | `sqlite` | Vector index. `sqlite` stores float32 vectors in the database and searches them in process (target: up to about 100 000 memories). `qdrant` is reserved for a later release and currently refuses to start. |
-| `qdrant_url` | `QUIPU_QDRANT_URL` | | Reserved for the Qdrant backend. |
-| `qdrant_api_key` | `QUIPU_QDRANT_API_KEY` | | Reserved for the Qdrant backend. |
+| `backend` | `QUIPU_INDEX_BACKEND` | `sqlite` | Vector index. `sqlite` stores float32 vectors in the database and searches them in process (target: up to about 100 000 memories). `qdrant` stores them in a Qdrant server; the database stays the source of truth (see [deploy.md](deploy.md#qdrant-optional)). |
+| `qdrant_url` | `QUIPU_QDRANT_URL` | | Qdrant REST URL, e.g. `http://127.0.0.1:6333`. Required with `backend = "qdrant"`. |
+| `qdrant_api_key` | `QUIPU_QDRANT_API_KEY` | | Sent as the `api-key` header. Prefer the environment variable. |
+| `qdrant_collection_prefix` | `QUIPU_QDRANT_COLLECTION_PREFIX` | `quipu` | Collections are named `<prefix>__<provider>_<model>__<dim>`, one per embedding model. Use different prefixes for instances sharing one Qdrant. |
+
+Switching from `sqlite` to `qdrant` uploads the vectors already stored in the database; switching back re-embeds them in the background. Vectors missing in Qdrant (lost volume) are detected at start-up and re-embedded.
 
 ### `[search]`
 
@@ -131,6 +134,8 @@ Whether extraction stores memories directly, sends them to review or is off is a
 | `min_score` | `QUIPU_INJECT_MIN_SCORE` | `0.66` | Minimum similarity between a prompt and an `auto` memory for prompt-time injection. |
 | `prompt_timeout` | `QUIPU_INJECT_PROMPT_TIMEOUT` | `1.5s` | Retrieval limit for prompt injection; then keyword results only. |
 | `min_prompt_chars` | `QUIPU_INJECT_MIN_PROMPT_CHARS` | `4` | Skip prompt injection for very short prompts ("ok", "yes"). |
+
+Per-project injection budgets, review policies and memory decay are project settings, not `config.toml` keys: change them in the Web UI or with `PUT /v1/projects/{id}/settings` (see [api.md](api.md)). Decay (`decay = off | flag | demote`, `decay_days`, default `flag` after 90 days) marks `auto` memories that have not been used or edited for that long as *stale*; with `demote` a daily job switches stale agent-written memories to `manual` (versioned and restorable). Human-confirmed memories are never demoted automatically.
 
 ### `[client]`
 

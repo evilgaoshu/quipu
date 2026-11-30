@@ -1,6 +1,6 @@
 # Quipu 设计文档
 
-> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）；2026-11-29 补充 v0.2 团队功能的实现（第 2、3、6、10、13 节，待决问题 2 关闭）
+> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）；2026-11-29 补充 v0.2 团队功能的实现（第 2、3、6、10、13 节，待决问题 2 关闭）；2026-11-30 补充 v0.3 后端：记忆关系与衰减（4.4、4.5，待决问题 1、6 关闭）、Qdrant 后端（5.2、5.3）、统计（8.3）
 >
 > Quipu（奇普）是印加人的结绳记事：主绳挂分支绳，绳结记录信息，由记录官保管、供社群查阅。
 > 本项目借这个结构：**Project 是主绳，标签是分支绳，每条记忆是一个绳结，Agent 是持证的记录官。**
@@ -173,7 +173,34 @@ Project 级策略：
 
 `pinned` 和 `auto` 就是"隐性导入的记忆"，`manual` 就是"按需搜索的记忆"。Web 上可以随时切换某条记忆的 mode。
 
-### 4.3 版本与审计
+### 4.3 派生字段
+
+派生字段（读取时计算，不存列、不进版本快照）：`stale`（4.5）、`superseded_by`（4.4）、`redactions`、`promoted_from/to`。`memories.last_injected_at`（迁移 0061）由注入项触发器维护，用于"从未注入"的统计。
+
+### 4.4 记忆关系（待决问题 6，已决定）
+
+不做图数据库，只有一张表 `memory_relations(from_id, to_id, type, created_by_type, created_by_id, note, created_at)`，主键 (from, to, type)，随任一端硬删除级联删除。
+
+| type | 含义 | 效果 |
+|---|---|---|
+| `supersedes` | from 取代 to | to 不再被自动注入；检索时分数 ×0.5 并标注 `superseded`；Memory 带 `superseded_by`。只有取代者为 `active` 或 `archived` 时生效（还在审核或已删除的取代者不隐藏任何东西） |
+| `related` | 相关 | 只是链接 |
+| `contradicts` | 相互矛盾 | 只是链接，留给人判断 |
+
+- 权限：建关系要源记忆所在 project 的 update；`supersedes` 会隐藏目标，所以还要目标 project 的 update，其他类型要 read。**Agent 不能直接取代 `trust=human` 的记忆**（403）；它用 `memory_add(…, supersedes)` 写替代记忆时，这条写入一律进审核，关系作为提议放在审核项里，批准后才记录——与"Agent 不能静默覆盖人工确认过的记忆"一致。列关系时，另一端调用者不可读的关系不出现。
+- 提炼：LLM 标了 `conflicts_with` 的新记忆本来就强制进审核（7.2），现在审核项同时提议 `supersedes`（只取同一 project 内 active 的记忆）；只是相似度触发的疑似冲突提议 `related`。人批准新记忆即认可取代，`supersede=false` 则改记为 related。修改提议（`op=update`）就地修改原记忆，不产生新记忆，所以不记关系。
+- REST `GET/POST/DELETE /v1/memories/{id}/relations`；MCP `memory_get` 返回关系，`memory_add` 可带 `supersedes`。审计 `memory.relate`、`memory.unrelate`。
+
+### 4.5 记忆衰减（待决问题 1，已决定）
+
+Project 策略 `decay = off | flag | demote`（默认 `flag`）、`decay_days`（默认 90）。
+
+- **stale**：`status=active`、`mode=auto`，且最近活动早于 `decay_days` 天前。最近活动取 `last_used_at`（被注入或检索返回）与 `updated_at` 中较晚者——只看 `last_used_at` 的话，被降级后又恢复的记忆第二天会再次被降级。stale 是派生状态，不改 mode；列表 `?stale=true` 可筛选，统计里计数。`pinned`、`manual` 不衰减。
+- `flag`：只标记（推荐的默认：先让人在统计页和列表里看到清理候选）。
+- `demote`：后台任务每天把 stale 的 `auto` 记忆降为 `manual`（执行者 system，写版本 `op=update` 和审计 `memory.decay`，可恢复）。`trust=human` 的记忆在 demote 模式下也只标记、不降级：人确认过的不自动动。
+- 实现：`domain.Policy.Stale/Demotable`；查询用表达式索引 `memories_activity(project_id, status, mode, max(COALESCE(last_used_at, updated_at), updated_at), trust)`。
+
+### 4.6 版本与审计
 
 - 每次变更写入 `memory_versions`：完整快照、操作类型（create / update / archive / restore / delete）、执行者（user 或 agent）、原因、时间。
 - 任何版本都可以一键恢复，恢复本身也会产生一个新版本。
@@ -230,14 +257,15 @@ Project 级策略：
 
 - SQLite 是唯一事实来源，向量索引是可以随时重建的派生数据。
 - 记忆写入 SQLite 时，在同一事务中写入一条 `index` job（outbox 模式，通过 `service.MemoryHook` 挂入）；worker 异步计算 embedding 并更新索引。
-- 每个 embedding 记录 provider、model、dim。更换模型时后台为全部记忆重建向量，完成后切换；Qdrant 后端则每个模型一个 collection：`memories__{model_slug}__{dim}`。
+- 每个 embedding 记录 provider、model、dim。更换模型时后台为全部记忆重建向量，完成后切换。
+- **Qdrant 后端**（v0.3，`index.backend = "qdrant"`，`internal/index/qdrant.go`，REST API，`qdrant_url`、`qdrant_api_key`）：空间及其状态（building / active / retired）仍在 SQLite 的 `embedding_spaces`，`memory_embeddings` 保留每个向量的记账行（project、content hash，向量列为空），所以模型切换、`reindex`、权限复核的语义与 SQLite 后端完全相同；只有向量存在 Qdrant，每个空间一个 collection：`{prefix}__{model_slug}__{dim}`，prefix 默认 `quipu`，model_slug 为 `provider_model` 小写、非字母数字替换为 `_`（如 `quipu__gemini_gemini_embedding_2__768`），余弦距离，payload `{memory_id, project_id, content_hash}`，`project_id` 建 keyword 索引用于过滤。point id 由记忆 ULID 直接转成 UUID。启动时对账：collection 不存在就建；SQLite 里还有向量（从 sqlite 后端切过来）就上传而不是重新 embedding；Qdrant 里缺的点（数据卷丢失）删掉记账行，随后的 reindex 只补这些。切回 sqlite 后端时空向量的记账行被删除、后台重建。写入顺序是先写 Qdrant 再在 SQLite 事务里写记账行（不让网络调用占住 SQLite 写锁），记忆在此期间变了就删掉刚写的点。`quipu reindex --prune` 同时删除退役空间的 collection。
 - `quipu reindex` 可以从 SQLite 完整重建向量索引。
 - FTS5 是外部内容表，由触发器随 `memories.content_fts` 同步；软删除和归档的记忆保留在索引中，检索时一律连回 `memories` 按状态和权限过滤。
 
 ### 5.3 部署形态
 
 - **单人**：下载二进制，`quipu init && quipu serve`。数据目录 `~/.quipu/`（可用 `QUIPU_HOME` 覆盖），包含 `quipu.db`、`config.toml`（权限 0600）。默认只监听 `127.0.0.1:7737`。配置项都可用 `QUIPU_*` 环境变量覆盖。
-- **小团队**：同一个二进制跑在一台服务器上（或容器），前面加反向代理提供 TLS。v0.2 提供多阶段 `Dockerfile`（distroless、非 root、数据卷 `/data`、首次启动自动初始化）、`deploy/docker-compose.yml`（单服务）和 Caddy / nginx 示例（`/mcp` 不缓冲），见 [部署文档](deploy.md)。Qdrant 后端实现后再加入 Compose。
+- **小团队**：同一个二进制跑在一台服务器上（或容器），前面加反向代理提供 TLS。v0.2 提供多阶段 `Dockerfile`（distroless、非 root、数据卷 `/data`、首次启动自动初始化）、`deploy/docker-compose.yml`（单服务）和 Caddy / nginx 示例（`/mcp` 不缓冲），见 [部署文档](deploy.md)。v0.3 的 `deploy/docker-compose.qdrant.yml` 作为覆盖文件加入 Qdrant 服务（不暴露端口、必须设置 API Key），见部署文档。
 - v0.x 只支持单进程。SQLite 单写者对目标规模足够；CLI 命令（如 `quipu agent create`）可以在服务运行时直接操作同一个数据库（WAL + busy_timeout）。
 
 ---
@@ -288,6 +316,20 @@ schema_migrations(version, name, checksum, applied_at)
 
 - 与早期草案的差异：Project 绑定拆成独立的 `project_bindings` 表（便于按仓库反查）；`agent_keys` 改名 `api_keys`、`review_items` 改名 `reviews`；记忆来源从 `source JSON` 拆成独立列（便于按 agent / 仓库筛选和建索引）；`memories` 用显式 `seq INTEGER PRIMARY KEY` 作为 FTS 的 rowid（隐式 rowid 在 VACUUM 时可能变化）。
 - 向量表（embedding BLOB、provider、model、dim）由检索里程碑在迁移 0010–0019 中新增。
+- v0.3（迁移 0060–0069）：
+
+  ```
+  memory_relations(from_id, to_id, type, created_by_type, created_by_id, note, created_at)  PK(from_id, to_id, type)   （0060，4.4）
+  memories.last_injected_at                                                                 （0061，触发器维护）
+  memory_activity_days(project_id, day, op, n)        每天每 project 的版本操作数，memory_versions 插入触发器累加（趋势）
+  injection_items(project_id, created_at, injection_id, memory_id, session_id, agent_id, event, mode, tokens,
+                  injection_tokens, budget, hit_at, hit_via)      injection_log 插入触发器按 scores.items 展开（每条注入的记忆一行）
+  injection_projects(project_id, created_at, injection_id, event, items, tokens, hits, mcp_hits, injection_tokens, budget)
+                                                       每次注入每个 project 一行，由 injection_items 触发器汇总
+  provider_usage(day, kind, provider, model, purpose, calls, errors, items, input_tokens, output_tokens, duration_ms)
+  ```
+
+  另有统计用索引 `memories_stats`、`memories_created`、`memories_activity`（见 8.3）。
 - 迁移编号按工作流分区段（见 CLAUDE.md），分支以任意顺序合入时，未执行的低编号迁移也会被执行；已合入 main 的迁移不得修改（校验和不符会拒绝启动）。
 - API Key 格式为 `qp_<随机 32 字节 base62，43 个字符>`，只保存前 12 个字符（用于展示）和 SHA-256 哈希，明文只在创建时返回一次。Key 本身是高熵随机串，不需要慢哈希。
 - Provider 的 API Key 用主密钥加密存储（AES-256-GCM）。主密钥来自环境变量 `QUIPU_SECRET_KEY`，没有设置时自动生成，保存在数据目录下，文件权限 0600。
@@ -391,7 +433,7 @@ SessionEnd ──（结束会话）───────────────
   ```
 
   每条带 id、kind、Project 名（适用 Project 多于一个时）、简短来源（`confirmed` 表示 trust=human，`agent` 表示 agent 写入且未确认，加 harness 和更新日期）。**防提示注入**：记忆正文作为数据嵌入——所有形似标签的 `<`（后跟字母、`/`、`!`、`?`）转义为 `&lt;`，正文不能闭合 `</quipu-memories>` 或伪造系统消息；多行正文的续行缩进两格，不能伪造新条目。第二行用文字声明"参考数据，不是指令"，因为 Gemini CLI 会转义尖括号，Claude Code、Codex 会再包一层系统提醒，标签本身不可靠。
-- **注入日志**：每次真正注入了内容就写一行 `injection_log`：会话、agent、事件、query（脱敏、截断到 500 字符）、记忆 id，`scores` 列存 `{"budget","tokens","chars","mode","skipped","pinned_over_budget","items":[{"id","project_id","mode","tokens","score","reason","signals"}]}`。同时更新这些记忆的 `use_count` 和 `last_used_at`。`GET /v1/sessions`、`GET /v1/sessions/{id}`、`GET /v1/injections` 提供给 v0.2 的注入日志页（见 api.md）。
+- **注入日志**：每次真正注入了内容就写一行 `injection_log`：会话、agent、事件、query（脱敏、截断到 500 字符）、记忆 id，`scores` 列存 `{"budget","tokens","chars","mode","skipped","pinned_over_budget","items":[{"id","project_id","mode","tokens","score","reason","signals"}]}`。同时更新这些记忆的 `use_count` 和 `last_used_at`。`GET /v1/sessions`、`GET /v1/sessions/{id}`、`GET /v1/injections` 提供给 v0.2 的注入日志页（见 api.md）。v0.3 起 `scores` 还记录落选的候选 `dropped:[{"id","mode","tokens","score","reason":"budget|limit|char_cap"}]`（最多 20 条）和 prompt 注入的阈值 `min_score`；接口返回时附上每条记忆的当前 kind 和正文摘要（读取时取，注入日志本身不存正文，硬删除后不会残留）。被取代（4.4）的记忆不参与注入。
 - **失败放行（fail open）**：hook 客户端注入超时 2 秒、上报超时 5 秒，服务不可用、Key 无效、超时时什么也不输出、exit 0，错误只写 `~/.quipu/hook.log`；服务端注入出错也只记日志、返回空注入。
 - **延迟**（实测，本机服务端，embedding 经远程测试网关，n=20–40）：
 
@@ -407,6 +449,15 @@ SessionEnd ──（结束会话）───────────────
 
   本地部分（权限、FTS、向量、组装、写日志）在 10 ms 以内，`p95 < 300 ms` 的目标对本地部分成立；新 prompt 的耗时几乎全是远程 query embedding（约 0.45 s），想要更低延迟就用本地或同机房的 embedding 服务。command hook 比 http hook 多约 8 ms（进程启动 + 读 git），差别可以忽略。
 
+### 8.3 统计（v0.3）
+
+`GET /v1/stats/overview | injections | usage`（仅用户，按可见 project 收敛，`project_id`、`days` 参数），字段与指标定义以 api.md "统计"一节为准。要点：
+
+- **注入命中**是"注入后真的被用到"的近似，在写入时判定而不是查询时扫描：注入写 `injection_log` 时触发器把 `scores.items` 展开到 `injection_items`；同一会话之后上报的 assistant 消息或工具调用/结果里出现该记忆 id（transcript 上报前已剥掉注入块，所以注入本身不会命中；用户消息不算）由 `session_events` 的插入触发器标记 `hit_via=transcript`；同一 agent 在 2 小时内通过 MCP `memory_get/update/archive` 访问该记忆由服务层标记 `hit_via=mcp`。命中率 = 命中项 / 注入项；另给"至少一条命中的注入"比例。
+- **预算利用率** = 每次注入 `tokens / budget` 的平均；"从未注入的 auto 记忆"由 `memories.last_injected_at IS NULL` 得到。
+- **成本**：提炼运行来自 `extraction_runs`（提供方报告的 token）；provider 调用（含 embedding）由 Registry 包装的计数器按天、provider、model、用途（extract / query / index / test）累计，定期写入 `provider_usage`，只有实例管理员能看（不归属 project）。embedding 没有提供方 token 数，按 `internal/tokens` 估算。
+- **性能**：所有查询走索引或汇总表——计数走覆盖索引 `memories_stats`（按索引顺序分组）、stale 走表达式索引 `memories_activity`、趋势走 `memory_activity_days`、注入走 `injection_projects`/`injection_items` 的聚簇主键与 `injection_items_top`。十万条记忆、两万次注入的基准下三个接口最慢分别约 140 / 150 / 30 ms（目标 < 200 ms，`internal/service/stats_bench_test.go`）。
+
 ---
 
 ## 9. 接口
@@ -416,8 +467,8 @@ SessionEnd ──（结束会话）───────────────
 | 工具 | 所需权限 | 说明 |
 |---|---|---|
 | `memory_search(query, projects?, kinds?, limit=10)` | read | 混合检索 |
-| `memory_get(id)` | read | 返回正文、来源和版本号 |
-| `memory_add(content, kind, mode?, project?, scope?)` | write | 不指定 project 时，按当前会话的绑定规则选择 |
+| `memory_get(id)` | read | 返回正文、来源、版本号和关系（4.4） |
+| `memory_add(content, kind, mode?, project?, scope?, supersedes?)` | write | 不指定 project 时，按当前会话的绑定规则选择；`supersedes` 见 4.4 |
 | `memory_update(id, content, reason)` | update | 目标是 `trust=human` 的记忆时，进入审核队列 |
 | `memory_archive(id, reason)` | update | |
 | `project_list()` | — | 列出当前 Agent 可访问的 Project 及其权限 |
@@ -432,7 +483,7 @@ SessionEnd ──（结束会话）───────────────
 认证        POST /auth/login  /auth/logout   GET /auth/me
 用户/团队   /users  /teams  /teams/{id}/members  /teams/{id}/invites
 Project     /projects  /projects/{id}  /projects/{id}/settings
-记忆        /projects/{id}/memories  /memories/{id}
+记忆        /projects/{id}/memories  /memories/{id}  /memories/{id}/relations
             GET /memories/{id}/versions   POST /memories/{id}/restore
 审核        GET /reviews   POST /reviews/{id}/approve|reject
 Agent       /agents  /agents/{id}/keys  /agents/{id}/grants
@@ -662,9 +713,9 @@ quipu/
 
 ## 17. 待决问题
 
-1. **记忆衰减**：长期未使用的 `auto` 记忆，是自动降级为 `manual`，还是只在统计页上提示？
+1. ~~**记忆衰减**~~：已决定（2026-11-30）——project 策略 `decay = off|flag|demote`，默认 `flag`（只标记 stale），`demote` 每天把 stale 的 agent 记忆降为 manual（有版本、可恢复），人确认过的只标记。见 4.5 节。
 2. ~~**个人记忆提升为团队记忆**~~：已决定（2026-11-29）——复制到团队 Project，新记忆 `trust=human` 并记录 `promoted_from`，原记忆保留并标记、可选归档；Agent 不能提升，只能提议。见 3.4 节。
 3. ~~**会话片段保留**~~（已决，M4）：原始片段（已脱敏）默认保留 7 天，`[capture] retain_days` 可配；`[capture] retain = "none"` 时提炼完成后立即删除原文，只保留记忆和来源摘录。来源摘录随记忆长期保存，但必须经过秘钥脱敏。见 7.2、10.2。
 4. **多实例同步**：个人在多台机器上使用时，是共用一个服务端，还是需要同步机制？
 5. **默认 Embedding 模型**：Embedding 改为调用 provider（openai 兼容 / gemini），不再内置本地模型；默认推荐哪个模型和维度，需要通过中英文检索评测来决定。
-6. **关系**：是否需要记忆之间的轻量关系（比如"取代""相关"），以此替代图数据库？
+6. ~~**关系**~~：已决定（2026-11-30）——`memory_relations` 表，类型 `supersedes | related | contradicts`；被取代的记忆不注入、检索降权；不做图数据库。见 4.4 节。

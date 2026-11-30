@@ -13,6 +13,11 @@ under **Changed**. GitHub Releases also carry a generated list of commits.
 - **More harnesses.** `quipu install antigravity` (session-start injection and turn capture through Antigravity's hooks, MCP via `mcp_config.json`; from the documentation, not yet tested on a real install), `quipu install cursor` (MCP plus a `.cursor/rules/quipu.mdc` project rule; no hooks because Cursor drops `sessionStart` context), and `quipu install mcp --print` (a generic Streamable HTTP snippet for other MCP clients). Configuration examples for VS Code, Zed and Devin Desktop / Windsurf in `docs/harness-setup.md`.
 - **Evaluations in CI.** Offline regressions for retrieval (committed gemini-embedding-2 vectors), extraction (recorded gemini-4-hydrogen replies replayed through the real pipeline) and hook latency, in a new `evals` CI job with results in the job summary; live variants with `-tags live`. See `docs/evals.md`.
 - **README comparison** with Mem0 / OpenMemory, claude-mem, engram, basic-memory, Letta and Zep / Graphiti.
+- **Statistics API**: `GET /v1/stats/overview`, `/v1/stats/injections` and `/v1/stats/usage` (memory counts, stale memories, trends, writers; injections, token budget use, approximate injection hit rate, most and never injected memories; extraction runs, tokens and provider calls by provider, model and purpose).
+- **Memory decay**: project settings `decay` (`off`, `flag`, `demote`; default `flag`) and `decay_days` (default 90). Stale `auto` memories are flagged (`stale`, `?stale=true`); with `demote` a daily job switches stale agent-written memories to `manual` (versioned, restorable).
+- **Memory relations**: `supersedes`, `related`, `contradicts` (`/v1/memories/{id}/relations`, MCP `memory_get` relations, `memory_add` `supersedes`). Superseded memories are no longer injected and rank lower in search. Approving an extraction conflict records the replacement.
+- **Qdrant vector backend** (`index.backend = "qdrant"`), with `deploy/docker-compose.qdrant.yml`.
+- Injection log: dropped candidates and the prompt threshold in `details`, memory summaries and hits per item, `GET /v1/injections?memory_id=`; `GET /v1/memories?ids=`; `SessionView.last_extraction`; `GET /v1/users?q=`; `GET /v1/reviews?session_id=`; `AuditEntry.target_name`.
 
 ## [0.1.0] - 2026-11-29
 

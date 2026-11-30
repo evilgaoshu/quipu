@@ -6,8 +6,8 @@
 #   cp env.example .env     # set QUIPU_ADMIN_PASSWORD and QUIPU_PUBLIC_URL
 #   docker compose up -d --build
 #
-# The optional Qdrant vector backend is not implemented yet, so there is no
-# Qdrant service here: vectors live in the SQLite database.
+# Vectors live in the SQLite database. To store them in Qdrant instead, add
+# docker-compose.qdrant.yml (see that file and docs/deploy.md).
 
 name: quipu
 

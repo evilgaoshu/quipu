@@ -1,6 +1,6 @@
 # Quipu REST API（v1 契约）
 
-> 状态：认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿；团队、用户、审计、导入导出、提升和 issue #33 的补齐项为 v0.2 实现。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
+> 状态：v0.3 后端（统计、记忆衰减、记忆关系、Qdrant、Web 缺口补齐）见各节中标注 v0.3 的内容与文末"统计"一节。认证、Project、Memory、审核、Agent 部分已按实现定稿（M3）；检索、设置两节由检索 agent 定稿；Hooks 与会话一节按 M4 实现定稿；团队、用户、审计、导入导出、提升和 issue #33 的补齐项为 v0.2 实现。Web UI、检索、hooks 各方以本文件为准；改动契约必须同步更新本文件。
 > 领域对象的 JSON 形状以 `internal/domain` 的 json tag 为准（Memory、MemoryVersion、Project、Binding、Agent、APIKey 等）。curl 示例见 [`api-examples.md`](api-examples.md)。
 
 ## 通用
@@ -73,6 +73,8 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
   | `extraction` | `on\|review\|off` | `on` | `review` | 自动提炼：直接入库 / 进审核队列 / 关闭 |
   | `agent_write_review` | bool | false | **true** | agent 显式写入（`memory_add`、POST memories）是否先进审核 |
   | `inject_trust` | `any\|human` | `any` | `human` | 自动注入给他人的最低信任级别（agent 自己写的记忆注入给自己的属主不受限） |
+  | `decay` | `off\|flag\|demote` | `flag` | `flag` | v0.3 记忆衰减：`flag` 只把长期未用的 `auto` 记忆标为 `stale`；`demote` 另由每日任务把其中 `trust=agent` 的降为 `manual`（见"记忆衰减"） |
+  | `decay_days` | int | 90 | 90 | 多少天未被使用或修改算 stale（1–3650） |
 
   存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。注入是否可用某条记忆由 `domain.Policy.Injectable(m, ownWrite)` 判定：`status=active`、`mode≠manual`，且 `trust` 达到 `InjectMinTrust` 或者是本人 agent 写的（`ownWrite`）；`inject` 权限和 scope 另行检查。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
 - **Binding**：`{"id","project_id","type":"git_remote|path","pattern","created_at"}`。请求体 `{"type","pattern"}`：`git_remote` 的 pattern 接受任意 remote 写法并规范化为 `host/org/repo`（`repo` 是 `git_remote` 的别名，`value` 是 `pattern` 的别名）；`path` 是绝对路径前缀（匹配该目录及子目录），可含 glob（`path.Match` 语法，匹配目录或其任一上级）。没有绑定的 project 是全局的。草案中的 `default` 类型取消：MCP `memory_add` 的默认 project 规则见下文。
@@ -99,6 +101,9 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 - Memory 新增只读字段：`promoted_from?: {"memory_id","project_id","at","actor"}`（这条记忆是从别处提升来的），`promoted_to?: [同形状]`（这条记忆被提升出的副本）。
 - 版本操作 `op`：`create`、`update`、`archive`、`restore`、`delete`、`approve`（审核通过的新增）、`confirm`、`reject`（审核驳回的新增）。
 - 内容上限 4000 字符；`kind`：`fact|preference|decision|procedure|note`；`mode`：`pinned|auto|manual`。
+- v0.3 列表参数：`stale=true|false`（只要 / 排除 stale 的记忆，见"记忆衰减"）；`ids=a,b`（批量按 id 取，最多 200 个，省略 `status` 时返回任何状态，agent 仍看不到 `deleted`；不可读或不存在的 id 直接略过）。
+- v0.3 `POST /v1/projects/{id}/memories` 可带 `"supersedes":["<memory id>",…]`（最多 10 个）：新记忆取代这些记忆，需要被取代记忆所在 project 的 update。新记忆直接生效时立即记录关系；需要审核时（含 agent 取代 `trust=human` 的记忆——这种情况**一律**进审核）关系放在审核项的 `proposed.supersedes` 里，批准时才记录。
+- v0.3 Memory 派生字段：`stale`（bool，见"记忆衰减"）、`superseded_by`（取代它的记忆 id；只算 `active`/`archived` 的取代者）。两者不写入版本快照。
 
 ### 提升（个人记忆 → 团队记忆）
 
@@ -117,14 +122,14 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}` |
+| GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&session_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}`。`session_id` 是 hooks 会话 id（`sessions.id`，提炼产生的审核项带它） |
 | GET | `/v1/reviews/count` | `?project_id=`（可选）→ `{"pending":N,"by_project":{"<project_id>":n}}`，只统计调用者能审核的 project。导航栏角标用它，不要拉列表计数 |
 | GET | `/v1/reviews/{id}` | ReviewView |
-| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。已处理的审核 409 |
+| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?","supersede?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。`action=add` 且提议了关系（`proposed.supersedes` / `proposed.related`）时，批准即记录这些关系（`created_by` 为审核人，note `approved in review <id>`）；`"supersede":false` 把提议的 supersedes 改记为 related（旧记忆继续使用）。已处理的审核 409 |
 | POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该待审核记忆被软删除（`op=reject`，属主可恢复）；其他动作记忆不变 |
 
 - **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|unarchive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_by_name?","decided_at?","decision_note?","created_at"}`。
-  - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`。
+  - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`，并可能带 v0.3 的 `supersedes`、`related`（id 数组）：提炼时 LLM 标出 `conflicts_with` 的已有记忆进 `supersedes`，只是相似度高的疑似冲突进 `related`；agent 用 `memory_add` 的 `supersedes` 也在这里。
   - `current` 是记忆现在的状态；`stale=true` 表示提议之后记忆又被改过（批准时提议的字段覆盖在当前状态上）。
   - `Actor` 是 `{"type":"user|agent|system","id"}`；`proposer_name` 是 agent 名称或用户名；`decided_by_name` 是审核人的用户名。
 - 202 响应里的 `review` 是 `internal/domain.Review`（字段 `op`、`proposer`），详情用 `GET /v1/reviews/{id}` 取 ReviewView。
@@ -153,8 +158,8 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 | 工具 | 权限 | 说明 |
 |---|---|---|
 | `project_list(repo?, cwd?)` | — | 可访问的 project、有效权限、绑定；给了 `repo`/`cwd` 时额外返回 `default_write_project`（`memory_add` 不指定 project 时会写入哪里）或 `default_write_error` |
-| `memory_get(id, include_history?)` | read | 正文、来源、版本号；`include_history` 返回版本历史（新的在前） |
-| `memory_add(content, kind, mode?, project?, scope?, repo?, cwd?, branch?, session_id?, reason?)` | write | → `{"status":"created|pending_review|duplicate","memory","project":{"id","name","reason"},"review_id?","message"}`。同一 project 内已有正文相同（忽略大小写和空白）的 active/pending 记忆时不写入，返回 `duplicate` |
+| `memory_get(id, include_history?)` | read | 正文、来源、版本号；v0.3 加 `relations:[{"type","direction":"outgoing|incoming","other_id","other_content","other_status","effective?","note?"}]`（只含调用者能读的另一端）；`memory.stale`、`memory.superseded_by`；`include_history` 返回版本历史（新的在前）。调用会记一次注入命中（见"统计"） |
+| `memory_add(content, kind, mode?, project?, scope?, repo?, cwd?, branch?, session_id?, reason?, supersedes?)` | write | → `{"status":"created|pending_review|duplicate","memory","project":{"id","name","reason"},"review_id?","message"}`。同一 project 内已有正文相同（忽略大小写和空白）的 active/pending 记忆时不写入，返回 `duplicate`。`supersedes`（v0.3）规则同 REST：仍受审核策略约束，取代 `trust=human` 的记忆一律 `pending_review` |
 | `memory_update(id, reason, content?, kind?, mode?, scope?, expected_version?)` | update | `reason` 必填。`trust=human` 的记忆进入审核：`status=pending_review`，记忆不变 |
 | `memory_archive(id, reason)` | update | `reason` 必填；`trust=human` 的记忆进入审核 |
 | `memory_search(...)` | read | 检索 agent 负责 |
@@ -180,6 +185,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 - 默认只返回 `status=active` 的记忆；结果在返回前回到 SQLite 复核状态和权限，被过滤掉的记忆不占 `limit`。
 - `mode=hybrid`：向量检索 + FTS5（AND 语义），RRF 融合（`[search]` 配置 `rrf_k`=60、`vector_weight`=1.0、`fts_weight`=0.5）；FTS 无结果时等于纯向量排序。`mode=keyword`：没有配置 embedding，或者查询 embedding 失败/超时（此时带 `notice`）。关键词模式下 AND 结果不足时补充部分词命中的结果，signals 带 `"fts_partial":true`。
 - signals：`fts_rank`、`vector_rank` 从 1 开始，没有命中该路时省略；`vector_score` 是余弦相似度。
+- v0.3：被取代的记忆（`memory.superseded_by` 非空）仍可检索到，但分数乘以 0.5 后重新排序，signals 带 `"superseded":true`；它们不会被自动注入。
 - 每次检索会更新返回记忆的 `use_count` 和 `last_used_at`。
 - MCP 工具 `memory_search(query, projects?, kinds?, limit?)`：`projects` 可以是 id 或名称，输出 `{"mode","results":[{"memory","project_name","score","signals"}],"notice?"}`。
 
@@ -233,7 +239,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（�
 
 用户看自己名下所有 agent 的会话，agent 只看自己的。`?agent_id=&limit=&cursor=`，按 `last_seen_at` 倒序，keyset 分页 → `{"items":[SessionView],"next_cursor?"}`。
 
-**SessionView**：`{"id","agent_id","agent_name","harness","external_id","repo","branch","cwd","project_id?","personal_project_id?","meta","started_at","last_seen_at","ended_at?","last_event_offset","extracted_seq","last_extracted_at?","events":{"count","max_seq","tokens","unextracted_count","unextracted_tokens","unextracted_user_messages"},"injections":N}`。`project_id` 接收仓库知识，`personal_project_id` 接收用户偏好（可能是同一个）。
+**SessionView**：`{"id","agent_id","agent_name","harness","external_id","repo","branch","cwd","project_id?","personal_project_id?","meta","started_at","last_seen_at","ended_at?","last_event_offset","extracted_seq","last_extracted_at?","events":{"count","max_seq","tokens","unextracted_count","unextracted_tokens","unextracted_user_messages"},"injections":N,"last_extraction?":{"id","status":"ok|failed|skipped","proposed","error?","created_at"}}`（`last_extraction` 为 v0.3，最近一次提炼运行，含失败）。`project_id` 接收仓库知识，`personal_project_id` 接收用户偏好（可能是同一个）。
 
 ### `GET /v1/sessions/{id}`
 
@@ -243,9 +249,16 @@ SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在�
 
 ### `GET /v1/injections`
 
-`?session_id=&limit=`（默认 100，最大 500），新的在前 → `{"items":[Injection]}`。不带 `session_id` 时返回调用者可见的全部 agent 的注入。
+`?session_id=&memory_id=&limit=`（默认 100，最大 500），新的在前 → `{"items":[Injection]}`。不带 `session_id` 时返回调用者可见的全部 agent 的注入。v0.3 `memory_id`：只返回包含这条记忆的注入（记忆详情页的"注入历史"）；需要该记忆的 read（否则 404），范围仍是调用者自己的 agent 的会话（别人会话的 query 是别人的 prompt，不暴露；全局次数看 `/v1/stats/injections`）。`GET /v1/sessions/{id}` 的 `injection_log` 也是同样的 Injection 形状。
 
 **Injection**：`{"id","session_id","agent_id","event":"session-start|prompt","query","memory_ids":[…],"tokens","created_at","details":{"budget","tokens","chars","mode?","skipped?","pinned_over_budget?","items":[{"id","project_id","mode","tokens","score","reason","signals":{…}}]}}`。`signals` 是排名依据：会话开始为 `bound_project`、`scope_repo`、`source_repo`、`context_rank`、`use_count`、`human`、`score`；prompt 为 `rank`、`vector_score`、`fts_rank`。只有真正注入了内容才写日志；每条注入的记忆 `use_count` +1、更新 `last_used_at`。
+
+v0.3 补充：
+
+- `details.dropped`：没放进去的候选（最多 20 条）`[{"id","mode","tokens","score","reason":"budget|limit|char_cap"}]`——`budget` 超出 token 预算（含 pinned 超预算），`limit` 超过 `auto_inject_limit`，`char_cap` 超过 `[inject] max_chars`。
+- `details.min_score`：prompt 注入当时的向量相似度阈值（`[inject] min_score`），会话开始的注入没有。
+- `memories`：`{"<memory id>":{"kind","mode","status","project_id","content"（当前正文，截断到 200 字符）,"hit?":{"at","via":"transcript|mcp"}}}`，读取时从记忆表取（不在注入日志里存正文，硬删除后就没有了）；调用者不可读的记忆不出现。`hit` 的定义见"统计"。
+- 新增的记忆在被取代（`superseded_by` 非空）后不再注入。
 
 ### 记忆的秘钥标记
 
@@ -291,7 +304,7 @@ SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/users` | `?ids=a,b`（解析用户名用）。实例管理员：全部用户、全部字段；普通用户：自己和同团队的成员，且不含 `email`、`has_password`（他人）。`{"items":[User]}` |
+| GET | `/v1/users` | `?ids=a,b`（解析用户名用）、`?q=`（v0.3，用户名或显示名包含该文本，不区分大小写；管理员还匹配 email，用于选择器）。实例管理员：全部用户、全部字段；普通用户：自己和同团队的成员，且不含 `email`、`has_password`（他人）。`{"items":[User]}` |
 | POST | `/v1/users` | 仅管理员。`{"username","display_name?","email?","is_admin?":false,"password?"}` → 201 User，同时创建默认个人 project |
 | GET | `/v1/users/{id}` | 可见范围同列表 |
 | PATCH | `/v1/users/{id}` | `{"display_name?","email?","is_admin?","disabled?"}` → User。本人只能改自己的 `display_name`、`email`；其余需管理员。管理员不能禁用或降级自己；最后一个启用的管理员不能被禁用或降级（409）。`disabled=true` 立即注销该用户全部 Web 会话，其 agent 的 key 全部失效 |
@@ -304,7 +317,7 @@ CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [
 `GET /v1/audit`，仅限用户（agent 403）。
 
 - 过滤：`actor_type=user|agent|system`、`actor_id`、`project_id`、`action`（可多值；以 `.` 或 `*` 结尾表示前缀，如 `action=memory.`）、`target_type`、`target_id`、`since`、`until`（RFC 3339 或 `YYYY-MM-DD`；`since` 含、`until` 不含）、`limit`（默认 50，最大 200）、`cursor`。
-- 响应 `{"items":[AuditEntry],"next_cursor?"}`，新的在前。**AuditEntry**：`{"id","actor":{"type","id"},"actor_name?","action","target_type","target_id","project_id?","meta":{...},"created_at"}`。
+- 响应 `{"items":[AuditEntry],"next_cursor?"}`，新的在前。**AuditEntry**：`{"id","actor":{"type","id"},"actor_name?","action","target_type","target_id","target_name?","project_id?","meta":{...},"created_at"}`。`target_name`（v0.3）：project / team / agent 名、用户名、API Key 名（无名时为前缀）；记忆为正文前 80 个字符，且只在调用者有该记忆所在 project 的 read 时给出（管理员看不到非成员团队的记忆正文）；目标已删除时省略。
 - 可见范围：
   - 实例管理员：全部（含全局条目：用户管理、provider 设置、登录失败）。
   - 普通用户：自己个人 project 的条目；自己是 owner/admin 的团队 project 的条目；自己管理的团队的条目（`target_type=team`）；以及不属于任何 project、由自己或自己名下 agent 执行的条目（如登录、agent/key/grant 变更）。指定不可见的 `project_id` 返回 404。
@@ -313,6 +326,7 @@ CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [
 
   | 类别 | 动作 |
   |---|---|
+  | 记忆（v0.3） | `memory.relate`、`memory.unrelate`（meta：`from_id`、`to_id`、`type`、`note?`；跨 project 时两边各一条）、`memory.decay`（衰减任务把记忆降为 manual，actor 为 system） |
   | 记忆 | `memory.create`、`memory.update`、`memory.archive`、`memory.unarchive`、`memory.restore`、`memory.delete`（软删除）、`memory.purge`（硬删除）、`memory.confirm`、`memory.promote` |
   | 审核 | `review.create`（agent 的修改进入审核）、`review.approved`、`review.rejected` |
   | Project | `project.create`、`project.update`、`project.archive`、`project.unarchive`、`project.settings`、`project.bind`、`project.unbind` |
@@ -339,6 +353,93 @@ CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [
 
 CLI：`quipu import <file|-> [--format] [--project] [--project-by] [--dry-run] [--json] [-v]`、`quipu export [--project ...] [--format quipu-jsonl|markdown] [--status ...] [--out 文件或目录]`，直接读写本机数据库，以 `--user`（默认管理员）的身份执行。
 
-## 后续版本（占位，届时补充）
+## 记忆关系（v0.3，issue #25）
 
-- 统计（`/v1/stats/*`）：v0.3。
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/memories/{id}/relations` | 需 read。`{"items":[RelationView]}`，旧的在前；另一端调用者不可读（或对 agent 已删除）的关系不出现 |
+| POST | `/v1/memories/{id}/relations` | `{"to_id","type":"supersedes|related|contradicts","note?"}` → 201 RelationView。需要本记忆所在 project 的 update；`supersedes` 还要 `to_id` 所在 project 的 update，其余类型要 read。重复 409；`to` 已经取代本记忆时再反向取代 409；自己指向自己、未知类型 400；**agent 直接取代 `trust=human` 的记忆 403**（改用 `memory_add` 的 `supersedes`，会进审核） |
+| DELETE | `/v1/memories/{id}/relations` | `{"to_id","type"}`（本记忆发出的关系）或 `{"from_id","type"}`（指向本记忆的关系），也可用同名查询参数 → 204。用户需要任一端的 update；agent 只能删自己建的、且要源端的 update。不存在 404 |
+
+- **RelationView**：`{"from_id","to_id","type","direction":"outgoing|incoming","other":{"id","project_id","kind","mode","status","trust","content"（截断到 200 字符）},"effective":bool,"created_by":Actor,"created_by_name?","note?","created_at"}`。`effective` 只对 `supersedes` 有意义：取代者是 `active` 或 `archived` 时为 true。
+- 语义：`supersedes`（from 取代 to）——to 不再被自动注入（会话开始和 prompt 都排除），检索时降权并标注 `superseded`，Memory 带 `superseded_by`；取代者还在审核中（pending）或已删除时不生效，取代者被恢复则重新生效。`related`、`contradicts` 只是链接，不影响注入和检索（`contradicts` 留给人判断）。关系随任一端的硬删除一起删除。不做图查询。
+- 提炼：LLM 标了 `conflicts_with` 的新记忆强制进审核，并在审核项里提议 `supersedes`（只取同一 project 内的 active 记忆）；只是相似度触发的"疑似冲突"提议 `related`。批准时记录，`"supersede":false` 改记为 related。
+
+## 记忆衰减（v0.3，issue #24）
+
+- Project 设置 `decay`（`off|flag|demote`，默认 `flag`）、`decay_days`（默认 90）。
+- **stale**（派生，不改记忆）：`status=active`、`mode=auto`，且最近活动时间早于 `decay_days` 天前。最近活动 = `last_used_at`（被注入或被检索返回）与 `updated_at`（任何修改，含恢复、改 mode）中较晚的一个。只看 `last_used_at` 的话，降级后被恢复的记忆第二天又会被降级，所以把修改也算作活动。`pinned`、`manual` 不衰减；`decay=off` 时没有 stale。
+- `flag`：只标记。Memory 带 `stale:true`，列表可用 `?stale=true` 筛选，统计里有计数；注入照常。
+- `demote`：后台任务每天（服务启动 2 分钟后第一次）把 stale 且 `trust≠human` 的记忆改为 `mode=manual`：执行者 system，版本 `op=update`、reason `decay: not used for N days (project decay=demote)`，审计 `memory.decay`，每个 project 每次最多 500 条。可恢复：恢复上一个版本或把 mode 改回 auto（修改会刷新 `updated_at`，之后重新计时）。`trust=human` 的记忆只标记不降级（人确认过的不自动动）。
+
+## 统计（v0.3，issue #21）
+
+三个接口均为 **仅用户**（agent 403），`GET`，参数：
+
+- `project_id`：逗号分隔或重复；省略为调用者可读的全部 project（含已归档）；有不可读的 404。
+- `days`：窗口天数，1–365，默认 30。窗口是 UTC 日历日：从 `days-1` 天前的 00:00 到现在，时间序列每天一项（含 0）。
+- `top`（只用于 injections）：1–50，默认 10。
+
+所有响应都带窗口回显 `{"days","since","until","project_ids":[...]}`。数据只来自可见 project：记忆计数按 project 过滤；注入按"注入项所属 project"过滤；提炼按会话绑定的 project（`sessions.project_id` 或 `personal_project_id`）过滤。
+
+### `GET /v1/stats/overview`
+
+```
+{days, since, until, project_ids,
+ "memories": {"total": 非删除的记忆数, "by_status": {"active","pending","archived","deleted"}},
+ "active": {"total", "by_kind": {fact,…}, "by_mode": {pinned,auto,manual}, "by_trust": {human,agent}},
+ "stale": {"total", "human": 其中 trust=human（只标记）, "demotable": decay=demote 的 project 中将被降级的},
+ "pending_reviews": 调用者能审核的 project 中待审核数,
+ "trend": [{"day":"YYYY-MM-DD","created","modified","archived","deleted"}],
+ "writers": [{"type":"agent|user|system","agent_id?","agent_name?","harness?","count"}],   窗口内新建记忆数，按数量倒序
+ "projects": [{"id","name","kind","archived","memories","active","pending","stale","pending_reviews","decay","decay_days"}]}
+```
+
+- `trend` 按版本操作计：`created`=create，`modified`=update/restore/approve/confirm，`archived`=archive，`deleted`=delete（软删除）。来自 `memory_activity_days` 汇总表（随版本写入由触发器累加），记忆被硬删除后历史计数保留。
+- `writers` 按记忆的来源 agent（`source.agent_id`）归属；人写的记为 `user`，导入等系统写入为 `system`。
+
+### `GET /v1/stats/injections`
+
+```
+{days, since, until, project_ids,
+ "injections","items","tokens","avg_tokens","avg_budget_utilization",
+ "hit_items","hit_rate","injections_with_hit","injection_hit_rate",
+ "by_event": {"session-start": {同上字段}, "prompt": {同上字段}},
+ "hits_via": {"transcript": n, "mcp": n},
+ "series": [{"day","injections","items","hits","tokens"}],
+ "top": [{"memory":{"id","project_id","kind","mode","status","trust","content"},"injections","hits","tokens","last_injected_at"}],
+ "never_injected_auto": n, "active_auto": n, "hit_window_minutes": 120}
+```
+
+指标定义：
+
+| 字段 | 定义 |
+|---|---|
+| `injections` | 窗口内至少注入了一条可见 project 记忆的注入次数（一次注入跨多个 project 只算一次） |
+| `items` | 注入的（注入, 记忆）对数，只计可见 project 的记忆 |
+| `tokens` | 这些记忆条目自身的 token 估算之和（不含注入块的头尾） |
+| `avg_tokens` | 每次注入整体的 token 数（含头尾，即 `injection_log.tokens`）的平均 |
+| `avg_budget_utilization` | 每次注入 `tokens / budget` 的平均（0–1；budget 为 0 的不计） |
+| **命中（hit）** | 一条注入的记忆被"再次使用"的近似：① 同一会话中、注入之后上报的 **assistant 消息或工具调用/结果** 里出现了该记忆的 id（如模型引用 `[m:…]`、调用 `memory_get`/`memory_update` 时带 id，或工具结果返回了它；transcript 上报前已剥掉注入块本身，用户消息不算），记 `via=transcript`；② 同一个 agent 在注入后 **2 小时内** 通过 MCP `memory_get`、`memory_update`、`memory_archive` 访问了这条记忆，记 `via=mcp`。每个（注入, 记忆）最多一次命中，取最先发生的。没有上报 transcript 的 harness 只能靠 ②；刚发生的注入可能稍后才变成命中 |
+| `hit_rate` | `hit_items / items` |
+| `injection_hit_rate` | 至少一条命中的注入 / `injections` |
+| `top` | 窗口内注入次数最多的记忆（记忆已硬删除的略去），`content` 截断到 200 字符 |
+| `never_injected_auto` | 可见 project 中 active、`mode=auto` 且**从未**被注入过的记忆数（不受窗口限制；清理候选），`active_auto` 为同范围的总数 |
+
+### `GET /v1/stats/usage`
+
+```
+{days, since, until, project_ids,
+ "extraction": {"runs","ok","failed","skipped","llm_calls","input_tokens","output_tokens","duration_ms","avg_duration_ms","proposed"},
+ "outcomes": {"created","pending_review","duplicate","update_proposed","archive_proposed","skipped"},   策略引擎对 LLM 提议的处理结果计数
+ "extraction_by_model": [{"provider","model", 同 extraction 字段}],
+ "extraction_series": [{"day","runs","failed","input_tokens","output_tokens","duration_ms"}],
+ "providers?": {"scope":"instance",
+   "llm": [{"kind":"llm","provider","model","purpose","calls","errors","items","input_tokens","output_tokens","duration_ms"}],
+   "embedding": [{"kind":"embedding","provider","model","purpose","calls","errors","items","input_tokens","output_tokens":0,"duration_ms"}],
+   "series": [{"day","llm_calls","llm_input_tokens","llm_output_tokens","embedding_calls","embedding_items","embedding_est_tokens"}]}}
+```
+
+- `extraction*` 来自 `extraction_runs`（token 为提供方报告的值，含思考 token）；`avg_duration_ms` 只算 ok 和 failed 的运行。`provider` 从运行记录的模型名 `provider/model` 拆出。
+- `providers` 是**整个实例**的 provider 调用计数（provider 调用不归属到 project），只对实例管理员、且没有 `project_id` 过滤时返回。由进程内计数器每 30 秒（及退出时）写入 `provider_usage` 表，按天、kind、provider、model、purpose 汇总。`purpose`：`extract`（提炼）、`query`（检索和注入的查询向量）、`index`（记忆向量化、重建）、`test`（连通性测试）、`other`。embedding 的 `items` 是文本条数，`input_tokens` 是按 `internal/tokens` 的**估算**；LLM 的 token 是提供方报告的值。
+- 性能：十万条记忆、二十五万个版本、两万次注入（六万条注入项）、五千次提炼的数据集上，三个接口在 de（AMD EPYC）上最慢一次分别约 140 ms / 150 ms / 30 ms（`days=365`；`days=30` 约 60 / 90 / 15 ms），基准见 `internal/service/stats_bench_test.go`（`go test ./internal/service -run '^$' -bench Stats -benchtime 10x`，超过 200 ms 即失败，同时检查查询计划用到了索引）。

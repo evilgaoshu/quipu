@@ -19,7 +19,8 @@ import (
 //
 // Number ranges are allocated per work stream so that parallel branches never
 // collide (see CLAUDE.md): 0001–0009 core, 0010–0019 retrieval, 0020–0029 API,
-// 0030–0039 hooks/extraction, 0040–0049 teams, 0050–0059 web.
+// 0030–0039 hooks/extraction, 0040–0049 teams, 0050–0059 web, 0060–0069 v0.3
+// (stats, decay, relations).
 //
 // Because branches merge in any order, a pending migration with a lower number
 // than an already-applied one is still applied. Migrations in different ranges

@@ -1,0 +1,35 @@
+# Optional: store vectors in Qdrant instead of SQLite (index.backend =
+# "qdrant"). Use it as an override of docker-compose.yml:
+#
+#   cd deploy
+#   docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d --build
+#
+# SQLite stays the source of truth: if the Qdrant volume is lost, Quipu
+# notices the missing vectors at start-up and re-embeds them. Qdrant is only
+# reachable on the compose network (no published port) and requires an API
+# key: set QUIPU_QDRANT_API_KEY in deploy/.env (for example the output of
+# `openssl rand -hex 32`); it is given to both services.
+
+services:
+  quipu:
+    environment:
+      QUIPU_INDEX_BACKEND: qdrant
+      QUIPU_QDRANT_URL: http://qdrant:6333
+      QUIPU_QDRANT_API_KEY: ${QUIPU_QDRANT_API_KEY:?set QUIPU_QDRANT_API_KEY in deploy/.env}
+    depends_on:
+      qdrant:
+        condition: service_started
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QUIPU_QDRANT_API_KEY:?set QUIPU_QDRANT_API_KEY in deploy/.env}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  qdrant-data:

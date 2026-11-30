@@ -23,8 +23,8 @@ This guide covers the container image, Docker Compose, Caddy and nginx.
 - All state is in `/data` (a Docker volume): the SQLite database (WAL mode),
   `config.toml` and, if you do not set `QUIPU_SECRET_KEY`, the generated
   `secret.key` that encrypts provider API keys saved from the Web UI.
-- Vectors are stored in SQLite as well. The optional Qdrant backend is not
-  implemented yet, so the Compose file has no Qdrant service.
+- Vectors are stored in SQLite as well, unless you choose the optional
+  Qdrant backend (see [Qdrant](#qdrant-optional) below).
 - Quipu runs a single process; do not start two containers on the same
   volume.
 
@@ -97,6 +97,50 @@ docker compose exec quipu quipu user add alice --password-stdin < alice-password
 docker compose exec quipu quipu team create backend --user alice
 docker compose exec quipu quipu agent create ci-codex --user alice
 ```
+
+## Qdrant (optional)
+
+The built-in vector index (float32 vectors in SQLite, brute-force search in
+process) is sized for about 100 000 memories. For more, or to keep vectors
+out of the database file, store them in [Qdrant](https://qdrant.tech):
+
+```bash
+cd deploy
+docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d --build
+```
+
+`docker-compose.qdrant.yml` adds a `qdrant` service (no published port,
+data in the `qdrant-data` volume) and sets `QUIPU_INDEX_BACKEND=qdrant`,
+`QUIPU_QDRANT_URL=http://qdrant:6333`. It requires `QUIPU_QDRANT_API_KEY`
+in `deploy/.env` (e.g. `openssl rand -hex 32`), which is passed to both
+services.
+Without Compose, set the same keys in `config.toml`:
+
+```toml
+[index]
+backend = "qdrant"
+qdrant_url = "http://127.0.0.1:6333"
+# qdrant_api_key = ""              # or QUIPU_QDRANT_API_KEY
+# qdrant_collection_prefix = "quipu"
+```
+
+How it behaves:
+
+- SQLite remains the source of truth: memories, permissions and the list of
+  embedding spaces stay in the database, and every search result is still
+  re-checked there. Qdrant only holds the vectors, one collection per
+  embedding model, named `quipu__<provider>_<model>__<dim>` (for example
+  `quipu__gemini_gemini_embedding_2__768`).
+- Switching an existing instance from `sqlite` to `qdrant` uploads the
+  vectors already in the database on the next start; nothing is re-embedded.
+  Switching back re-embeds in the background.
+- If the Qdrant data is lost, Quipu finds the missing vectors at start-up
+  and re-embeds them; `quipu reindex` (or **Rebuild index** in the Web UI)
+  does the same on demand. Changing the embedding model creates a new
+  collection; `quipu reindex --prune` deletes the collections of retired
+  models.
+- Keyword search keeps working if Qdrant is unreachable; semantic search
+  returns a notice until it is back.
 
 ## Reverse proxy and TLS
 
