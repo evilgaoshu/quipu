@@ -129,7 +129,28 @@ fieldset.field .check { display: flex; }
 .memories-table .cell-source { min-width: 150px; max-width: 240px; }
 .memories-table .cell-source .mono { overflow-wrap: anywhere; }
 .inline-badge { margin-left: 6px; }
-.source { display: grid; gap: 1px; }
+.source { display: grid; gap: 2px; }
+.prov-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+.prov-chip {
+  display: inline-flex; align-items: center; padding: 0 6px; border-radius: 4px;
+  font-size: .72rem; line-height: 1.5; white-space: nowrap;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
+}
+.prov-chip-harness {
+  color: var(--brown);
+  background: color-mix(in srgb, var(--brown) var(--tint), var(--surface));
+  border-color: color-mix(in srgb, var(--brown) 28%, transparent);
+}
+.prov-chip-session {
+  color: var(--indigo); text-decoration: none; font-weight: 550;
+  background: color-mix(in srgb, var(--indigo) var(--tint), var(--surface));
+  border-color: color-mix(in srgb, var(--indigo) 28%, transparent);
+}
+.prov-chip-session:hover { text-decoration: underline; }
+.commit-sha {
+  font-family: var(--mono); font-size: .82em; padding: 1px 5px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+}
 .signals { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .signal { font: .74rem var(--mono); padding: 0 6px; border-radius: 4px; background: var(--surface-2); color: var(--muted); }
 .list-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
@@ -214,6 +235,9 @@ fieldset.field .check { display: flex; }
 .meta-row { display: contents; }
 .meta-block dd { grid-column: 1 / -1; }
 .excerpt { margin: 4px 0 10px; padding: 8px 12px; border-left: 3px solid var(--line-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.excerpt-redacted { margin: -4px 0 0; }
+.excerpt-note { margin: 4px 0 0; padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); font-style: italic; }
+.source-session-val { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
 .timeline::before { content: ""; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px; background: var(--line); }

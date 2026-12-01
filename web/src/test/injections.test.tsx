@@ -84,6 +84,8 @@ describe('injection log', () => {
     const { user } = renderApp('/injections')
     await user.click(await screen.findByRole('link', { name: /Session of claude-code@laptop/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Session of claude-code@laptop' })).toBeInTheDocument()
+    const facts = screen.getByRole('region', { name: 'Session' })
+    expect(within(facts).getByText('a1b2c3d')).toHaveAttribute('title', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')
     const section = screen.getByRole('region', { name: 'Injections' })
     const entries = within(section).getAllByRole('heading', { level: 3 })
     expect(entries.map((h) => h.textContent)).toEqual([

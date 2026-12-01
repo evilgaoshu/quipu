@@ -41,9 +41,20 @@ test('walks every page in mock mode', async ({ page }) => {
   await page.getByRole('button', { name: 'Clear search' }).click()
 
   await page.getByRole('link', { name: /Heavy work/ }).click()
+  const source = page.getByRole('region', { name: 'Source' })
+  await expect(source.getByText('a1b2c3d')).toBeVisible()
+  await expect(source.getByText(/\[REDACTED:openai_key\]/)).toBeVisible()
+  await expect(source.getByRole('link', { name: 'Open session' })).toBeVisible()
   const history = page.getByRole('region', { name: 'Version history' })
   await expect(history.getByText('v2 → v3')).toBeVisible()
   await shot(page, '04-memory-detail')
+
+  // Clicking the provenance session link opens the session detail page with commit.
+  await source.getByRole('link', { name: 'Open session' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Session of claude-code@laptop' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Session' }).getByText('a1b2c3d')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('region', { name: 'Version history' })).toBeVisible()
 
   // Simulate a concurrent edit through the mock DB, then save.
   await page.evaluate(() => {
@@ -185,14 +196,26 @@ test('v0.2 pages in mock mode', async ({ page }) => {
   await imp.getByRole('button', { name: 'Import 2 memories' }).click()
   await expect(page.getByText('2 memories imported')).toBeVisible()
 
-  // Promote a personal memory into the team project.
-  await page.getByRole('link', { name: 'Memories' }).click()
+  // Promote a personal memory into the team project (and verify expired excerpt notice first).
+  await page.getByRole('link', { name: 'Memories', exact: true }).click()
   await page.getByRole('link', { name: /SQLite \(modernc/ }).click()
+  await expect(page.getByRole('region', { name: 'Source' }).getByText('Original excerpt expired under the session retention policy.')).toBeVisible()
   await page.getByRole('button', { name: 'Promote to a team' }).click()
   await shot(page, '27-promote')
   await page.getByRole('dialog').getByRole('button', { name: 'Promote' }).click()
   await expect(page.getByText('Promoted to platform-handbook')).toBeVisible()
   await expect(page.getByRole('link', { name: 'memory in quipu' })).toBeVisible()
+
+  // Verify restricted provenance on another teammate's memory in platform-handbook.
+  await page.getByRole('link', { name: 'Memories', exact: true }).click()
+  await page.getByLabel('Project').selectOption({ label: 'platform-handbook' })
+  await page.getByRole('link', { name: /Every public endpoint/ }).click()
+  const restrictedSource = page.getByRole('region', { name: 'Source' })
+  await expect(restrictedSource.getByText('claude-code@alice')).toBeVisible()
+  await expect(restrictedSource.getByText('7c6b5a4')).toBeVisible()
+  await expect(restrictedSource.getByText('restricted')).toBeVisible()
+  await expect(restrictedSource.getByText('Original excerpt is hidden because you do not have access to the source session.')).toBeVisible()
+  await expect(restrictedSource.getByRole('link', { name: 'Open session' })).toHaveCount(0)
 
   // Public invitation page after signing out (a reload resets mock data, so
   // use the seeded invitation).

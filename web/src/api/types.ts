@@ -240,12 +240,32 @@ export interface Scope {
   tags?: string[]
 }
 
+export type ExcerptStatus = 'available' | 'expired' | 'restricted'
+
 export interface Source {
   agent_id?: string
+  /** Backend-resolved display name of the writing agent. */
+  agent_name?: string
   session_id?: string
+  /** True when the caller can open /v1/sessions/{session_id}. */
+  session_accessible?: boolean
   harness?: string
   repo?: string
   branch?: string
+  /** Git commit SHA at capture/write time (lowercase hex). */
+  commit?: string
+  cwd?: string
+  /** Redacted verbatim excerpt (omitted when absent, expired, or caller lacks session access). */
+  excerpt?: string
+  /** Lifecycle/visibility state of the verbatim excerpt (omitted when none was ever recorded). */
+  excerpt_status?: ExcerptStatus
+}
+
+export interface SourceInput {
+  harness?: string
+  repo?: string
+  branch?: string
+  commit?: string
   cwd?: string
   excerpt?: string
 }
@@ -358,6 +378,7 @@ export interface CreateMemoryRequest {
   kind: MemoryKind
   mode: MemoryMode
   scope?: Scope
+  source?: SourceInput
   reason?: string
   /** v0.3: ids of memories the new one replaces. */
   supersedes?: string[]
@@ -841,6 +862,8 @@ export interface SessionView {
   external_id: string
   repo: string
   branch: string
+  /** Git commit SHA captured during the session (lowercase hex). */
+  commit?: string
   cwd: string
   /** Receives repository knowledge. */
   project_id?: string

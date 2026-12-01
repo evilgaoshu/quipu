@@ -204,7 +204,7 @@ test('injection log, teams, invitations, users, import/export and audit against 
   await page.getByLabel('Action').fill('team.')
   await page.getByRole('button', { name: 'Apply' }).click()
   const audit = page.getByRole('table', { name: 'Audit log' })
-  await expect(audit.getByText('team.create')).toBeVisible()
+  await expect(audit.getByText('team.create').first()).toBeVisible()
   await expect(audit.getByText('team.invite.create')).toBeVisible()
   await expect(audit.getByText('memory.promote')).toBeHidden()
   await shot(page, '08-audit')

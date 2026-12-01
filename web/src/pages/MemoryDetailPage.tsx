@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { memories } from '../api/endpoints'
 import { qk, useAgents, useMe, useMemory, useVersions } from '../api/queries'
-import type { Memory, MemoryVersion, MemoryWriteResult, ProjectWithPerms, PromotionRef, UpdateMemoryRequest } from '../api/types'
+import type { Agent, Memory, MemoryVersion, MemoryWriteResult, ProjectWithPerms, PromotionRef, UpdateMemoryRequest } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { DiffView } from '../components/DiffView'
 import { InjectionHistory, RelationsPanel } from '../components/MemoryExtras'
@@ -13,7 +13,7 @@ import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { actorDisplay, agentName, cleanScope, errorMessage, fieldError, isFieldError, summary } from '../lib/util'
+import { actorDisplay, agentName, cleanScope, errorMessage, fieldError, isFieldError, shortCommit, shortId, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 function sameList(a: string[] | undefined, b: string[] | undefined) {
@@ -182,16 +182,6 @@ function MemoryDetail({ memory }: { memory: Memory }) {
   const promoteTargets = projects.filter((p) => p.kind === 'team' && !p.archived_at && p.perms.includes('write') && p.id !== memory.project_id)
   const [promoting, setPromoting] = useState(false)
 
-  const source = memory.source ?? {}
-  const sourceRows: [MessageKey, string | undefined][] = [
-    ['memory.sourceAgent', agentName(agents.data, source.agent_id) ?? source.agent_id],
-    ['memory.sourceHarness', source.harness],
-    ['memory.sourceRepo', source.repo],
-    ['memory.sourceBranch', source.branch],
-    ['memory.sourceCwd', source.cwd],
-    ['memory.sourceSession', source.session_id],
-  ]
-  const hasSource = sourceRows.some(([, v]) => v) || Boolean(source.excerpt)
   const archived = memory.status === 'archived' || memory.status === 'deleted'
   const pendingReview = memory.status === 'pending'
 
@@ -402,31 +392,7 @@ function MemoryDetail({ memory }: { memory: Memory }) {
             </dl>
           </section>
 
-          <section className="card" aria-labelledby="mem-source">
-            <h2 id="mem-source">{t('memory.source')}</h2>
-            {hasSource ? (
-              <dl className="meta">
-                {sourceRows
-                  .filter(([, v]) => v)
-                  .map(([k, v]) => (
-                    <div key={k} className="meta-row">
-                      <dt>{t(k)}</dt>
-                      <dd className="mono small">{v}</dd>
-                    </div>
-                  ))}
-                {source.excerpt ? (
-                  <div className="meta-row meta-block">
-                    <dt>{t('memory.sourceExcerpt')}</dt>
-                    <dd>
-                      <blockquote className="excerpt">{source.excerpt}</blockquote>
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-            ) : (
-              <p className="muted small">{t('memory.noSource')}</p>
-            )}
-          </section>
+          <SourceCard memory={memory} agents={agents.data} />
         </aside>
       </div>
 
@@ -485,6 +451,122 @@ function MemoryDetail({ memory }: { memory: Memory }) {
         </label>
       </ConfirmDialog>
     </>
+  )
+}
+
+// ---- provenance / source ---------------------------------------------------
+
+function SourceCard({ memory, agents }: { memory: Memory; agents: Agent[] | undefined }) {
+  const { t } = useI18n()
+  const source = memory.source ?? {}
+  const ownAgent = source.agent_id ? agents?.find((a) => a.id === source.agent_id) : undefined
+  const resolvedAgent = source.agent_name || agentName(agents, source.agent_id) || source.agent_id
+  const hasExcerptBlock = Boolean(source.excerpt || source.excerpt_status === 'expired' || source.excerpt_status === 'restricted')
+  const hasSource = Boolean(
+    resolvedAgent || source.harness || source.session_id || source.repo || source.branch || source.commit || source.cwd || hasExcerptBlock,
+  )
+
+  return (
+    <section className="card" aria-labelledby="mem-source">
+      <h2 id="mem-source">{t('memory.source')}</h2>
+      {hasSource ? (
+        <dl className="meta">
+          {resolvedAgent ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceAgent')}</dt>
+              <dd>
+                {ownAgent ? (
+                  <Link to={`/agents/${ownAgent.id}`}>{resolvedAgent}</Link>
+                ) : source.agent_name ? (
+                  <span>{source.agent_name}</span>
+                ) : (
+                  <span className="mono small">{resolvedAgent}</span>
+                )}
+              </dd>
+            </div>
+          ) : null}
+          {source.harness ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceHarness')}</dt>
+              <dd>
+                <Badge tone="brown">{source.harness}</Badge>
+              </dd>
+            </div>
+          ) : null}
+          {source.session_id ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceSession')}</dt>
+              <dd className="source-session-val">
+                {source.session_accessible ? (
+                  <>
+                    <Link to={`/injections/${source.session_id}`} title={source.session_id}>
+                      {t('memory.sourceSessionOpen')}
+                    </Link>
+                    <span className="mono small muted" title={source.session_id}>
+                      {shortId(source.session_id)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="mono small muted" title={source.session_id}>
+                      {shortId(source.session_id)}
+                    </span>
+                    <Badge tone="muted">{t('memory.sourceSessionRestricted')}</Badge>
+                  </>
+                )}
+              </dd>
+            </div>
+          ) : null}
+          {source.repo ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceRepo')}</dt>
+              <dd className="mono small">{source.repo}</dd>
+            </div>
+          ) : null}
+          {source.branch ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceBranch')}</dt>
+              <dd className="mono small">{source.branch}</dd>
+            </div>
+          ) : null}
+          {source.commit ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceCommit')}</dt>
+              <dd>
+                <code className="commit-sha" title={source.commit}>
+                  {shortCommit(source.commit)}
+                </code>
+              </dd>
+            </div>
+          ) : null}
+          {source.cwd ? (
+            <div className="meta-row">
+              <dt>{t('memory.sourceCwd')}</dt>
+              <dd className="mono small">{source.cwd}</dd>
+            </div>
+          ) : null}
+          {hasExcerptBlock ? (
+            <div className="meta-row meta-block">
+              <dt>{t('memory.sourceExcerpt')}</dt>
+              <dd>
+                {source.excerpt ? (
+                  <>
+                    <blockquote className="excerpt">{source.excerpt}</blockquote>
+                    {source.excerpt.includes('[REDACTED:') ? <p className="muted small excerpt-redacted">{t('memory.sourceExcerptRedacted')}</p> : null}
+                  </>
+                ) : source.excerpt_status === 'expired' ? (
+                  <p className="excerpt-note muted small">{t('memory.sourceExcerptExpired')}</p>
+                ) : (
+                  <p className="excerpt-note muted small">{t('memory.sourceExcerptRestricted')}</p>
+                )}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : (
+        <p className="muted small">{t('memory.noSource')}</p>
+      )}
+    </section>
   )
 }
 
