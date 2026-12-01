@@ -10,6 +10,17 @@ here under **Deprecated** at least one minor release before removal (see
 could change these interfaces; such changes were called out under **Changed**.
 GitHub Releases also carry a generated list of commits.
 
+Starting with the next release (after 1.0.0), each version entry includes a
+**Contributors** section crediting everyone who contributed to that release —
+including bug reports, issues, documentation, reviews, testing and code (see
+[CONTRIBUTING.md](CONTRIBUTING.md#contributor-recognition)):
+
+```markdown
+### Contributors
+
+Thanks to everyone who contributed to this release: @alice (bug reports, docs), @bob (code, review).
+```
+
 ## [Unreleased]
 
 ### Added

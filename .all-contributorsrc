@@ -1,0 +1,31 @@
+{
+  "projectName": "quipu",
+  "projectOwner": "evilgaoshu",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": [
+    "README.md"
+  ],
+  "imageSize": 100,
+  "commit": false,
+  "commitType": "docs",
+  "commitConvention": "angular",
+  "contributors": [
+    {
+      "login": "evilgaoshu",
+      "name": "evilgaoshu",
+      "avatar_url": "https://avatars.githubusercontent.com/u/44167236?v=4",
+      "profile": "https://github.com/evilgaoshu",
+      "contributions": [
+        "code",
+        "design",
+        "doc",
+        "infra",
+        "maintenance",
+        "test"
+      ]
+    }
+  ],
+  "contributorsPerLine": 7,
+  "skipCi": false
+}
