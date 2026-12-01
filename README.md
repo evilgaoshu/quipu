@@ -1,4 +1,10 @@
-# Quipu
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/public/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="site/public/assets/logo-light.svg">
+    <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
+  </picture>
+</p>
 
 **Transparent, auditable memory for coding agents, for individuals and small teams.**
 
