@@ -116,6 +116,36 @@ func (s *TeamService) requireManage(ctx context.Context, q *store.Q, p *domain.P
 	return t, role, nil
 }
 
+// CheckManage reports whether p may manage members and invitations of teamID.
+// Agents get 403 forbidden, non-members get 404 not_found, non-managers get
+// 403 forbidden. Used by HTTP handlers to run authorization before step-up.
+func (s *TeamService) CheckManage(ctx context.Context, p *domain.Principal, teamID string) error {
+	_, _, err := s.requireManage(ctx, s.st.Q, p, teamID)
+	return err
+}
+
+// CheckMemberRemoval reports whether p is allowed to remove userID from teamID
+// (members may remove themselves; otherwise team owners/admins or instance
+// admins, and only owners may remove owners). Used by HTTP handlers to run
+// authorization before step-up.
+func (s *TeamService) CheckMemberRemoval(ctx context.Context, p *domain.Principal, teamID, userID string) error {
+	_, actor, _, err := s.loadTeam(ctx, s.st.Q, p, teamID)
+	if err != nil {
+		return err
+	}
+	m, err := s.st.Q.GetTeamMember(ctx, teamID, userID)
+	if err != nil {
+		return err
+	}
+	self := p.Type == domain.ActorUser && p.UserID == userID
+	if !self {
+		if err := checkRoleChange(actor, m.Role, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *TeamService) view(ctx context.Context, q *store.Q, p *domain.Principal, t *domain.Team) (*TeamView, error) {
 	role, member, _, err := s.teamRole(ctx, q, p, t.ID)
 	if err != nil {

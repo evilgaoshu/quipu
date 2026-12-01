@@ -164,6 +164,9 @@ func Register(r *api.Router, a *app.App) {
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can reset another user's two-factor authentication")
 		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		if err := a.MFA.Reset(req.Context(), p, req.PathValue("id")); err != nil {
 			return err
 		}
@@ -175,6 +178,9 @@ func Register(r *api.Router, a *app.App) {
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can read the security settings")
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
 		}
 		st, err := a.MFA.Settings(req.Context())
 		if err != nil {
@@ -188,6 +194,9 @@ func Register(r *api.Router, a *app.App) {
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can change the security settings")
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
 		}
 		var in SecurityUpdate
 		if err := api.DecodeJSON(w, req, &in); err != nil {

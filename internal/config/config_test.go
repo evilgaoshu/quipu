@@ -145,16 +145,20 @@ func TestGeminiDefaultDim(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	cases := map[string]map[string]string{
-		"bad provider":  {"QUIPU_LLM_PROVIDER": "anthropic"},
-		"bad level":     {"QUIPU_LOG_LEVEL": "loud"},
-		"bad int":       {"QUIPU_EMBEDDING_DIM": "abc"},
-		"bad duration":  {"QUIPU_CLIENT_TIMEOUT": "soon"},
-		"bad backend":   {"QUIPU_INDEX_BACKEND": "faiss"},
-		"negative dim":  {"QUIPU_EMBEDDING_DIM": "-1"},
-		"bad logformat": {"QUIPU_LOG_FORMAT": "xml"},
-		"bad proxy":     {"QUIPU_TRUSTED_PROXIES": "10.0.0.0/8, proxy.example.com"},
-		"bad ip header": {"QUIPU_CLIENT_IP_HEADER": "X-Client-IP"},
-		"neg timeout":   {"QUIPU_READ_TIMEOUT": "-1s"},
+		"bad provider":       {"QUIPU_LLM_PROVIDER": "anthropic"},
+		"bad level":          {"QUIPU_LOG_LEVEL": "loud"},
+		"bad int":            {"QUIPU_EMBEDDING_DIM": "abc"},
+		"bad duration":       {"QUIPU_CLIENT_TIMEOUT": "soon"},
+		"bad backend":        {"QUIPU_INDEX_BACKEND": "faiss"},
+		"negative dim":       {"QUIPU_EMBEDDING_DIM": "-1"},
+		"bad logformat":      {"QUIPU_LOG_FORMAT": "xml"},
+		"bad proxy":          {"QUIPU_TRUSTED_PROXIES": "10.0.0.0/8, proxy.example.com"},
+		"bad ip header":      {"QUIPU_CLIENT_IP_HEADER": "X-Client-IP"},
+		"neg timeout":        {"QUIPU_READ_TIMEOUT": "-1s"},
+		"zero reauth":        {"QUIPU_REAUTH_WINDOW": "0s"},
+		"subsecond reauth":   {"QUIPU_REAUTH_WINDOW": "500ms"},
+		"short session idle": {"QUIPU_SESSION_IDLE": "30s"},
+		"max_age < idle":     {"QUIPU_SESSION_IDLE": "2h", "QUIPU_SESSION_MAX_AGE": "1h"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,6 +166,34 @@ func TestValidation(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestAuthSessionSettings(t *testing.T) {
+	cfg, err := Load(Options{Home: t.TempDir(), Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.SessionIdle.D() != 7*24*time.Hour || cfg.Auth.SessionMaxAge.D() != 30*24*time.Hour || cfg.Auth.ReauthWindow.D() != 10*time.Minute {
+		t.Fatalf("defaults = %+v", cfg.Auth)
+	}
+	// Short session_max_age remains valid even when reauth_window keeps default 10m.
+	cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{
+		"QUIPU_SESSION_IDLE":    "1m",
+		"QUIPU_SESSION_MAX_AGE": "1m",
+	})})
+	if err != nil {
+		t.Fatalf("short session_max_age with default reauth_window: %v", err)
+	}
+	// Short reauth_window (>= 1s) works for tests and strict deployments.
+	cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{
+		"QUIPU_REAUTH_WINDOW": "2s",
+	})})
+	if err != nil {
+		t.Fatalf("2s reauth_window: %v", err)
+	}
+	if cfg.Auth.ReauthWindow.D() != 2*time.Second {
+		t.Errorf("reauth_window = %v", cfg.Auth.ReauthWindow.D())
 	}
 }
 

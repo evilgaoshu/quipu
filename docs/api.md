@@ -21,6 +21,7 @@
   | `unauthenticated` | 401 | 没有或无效的凭据、会话过期 |
   | `forbidden` | 403 | 可见但无权限（如 agent 调用仅限用户的接口） |
   | `csrf_failed` | 403 | Cookie 认证的写请求缺少或带错 `X-CSRF-Token` |
+  | `reauth_required` | 403 | Web 会话需要完成敏感操作二次验证（`POST /v1/auth/reauth`）；`error.methods` 列出允许的验证方式（`["password"]` 或 `["totp","recovery_code"]`） |
   | `not_found` | 404 | 不存在**或不可见**（不泄露存在性） |
   | `conflict` | 409 | 重名、乐观并发冲突、状态不允许（如审核已处理） |
   | `method_not_allowed` | 405 | 带 `Allow` 头 |
@@ -43,13 +44,19 @@
 | POST | `/v1/auth/login` | 公开。`{"username","password"}` → 200 `{"user":User,"csrf_token":"...","expires_at":"...","required_actions?":["change_password","enroll_2fa"]}`，设置 Cookie。用户名不区分大小写；失败一律 401 `invalid username or password`。按客户端 IP（突发 20 次，约每 6 秒恢复 1 次）和用户名（突发 10 次，约每 30 秒恢复 1 次）限速失败次数，超限 429。**登录 CSRF（#39）**：请求体必须声明 `Content-Type: application/json`（否则 415），浏览器请求必须同源（`Origin` 为本站或 `server.public_url`，`Sec-Fetch-Site` 不是 cross-site/same-site，否则 403 `csrf_failed`）。**两步验证（v1.1）**：开启了 2FA 的用户密码正确时返回 **202** `{"mfa_required":true,"mfa_token":"qm_...","expires_at":"...","methods":["totp","recovery_code"]}`，不设 Cookie |
 | POST | `/v1/auth/login/2fa` | 公开，同源与 Content-Type 规则同上。`{"mfa_token","code"}`，`code` 是当前 6 位 TOTP 码（同一时间步只接受一次，防重放）或未用过的恢复码（用后作废）→ 200，响应与 Cookie 同 `/v1/auth/login`。错码 401 `unauthenticated`；同一 challenge 错 5 次或超过 5 分钟后 401 `mfa_challenge_expired`（重新输密码）；按用户跨 challenge 限速（突发 5 次，每分钟恢复 1 次，Web 登录、OAuth 登录页、关闭/重新生成共用），超限 429 + `Retry-After` |
 | POST | `/v1/auth/logout` | 公开（总能清掉失效的 Cookie）；会话仍有效时需要 `X-CSRF-Token`。删除会话并清 Cookie，204 |
-| GET | `/v1/auth/me` | `{"principal":Principal,"user?":User,"agent?":Agent,"csrf_token?":"...","session_expires_at?":"...","required_actions?":[...]}`；`csrf_token`、`required_actions` 只在 Cookie 认证时返回 |
+| GET | `/v1/auth/me` | `{"principal":Principal,"user?":User,"agent?":Agent,"csrf_token?":"...","session_expires_at?":"...","session_id?":"...","reauth_expires_at?":"...","required_actions?":[...]}`；`csrf_token`、`session_id`、`reauth_expires_at`、`required_actions` 只在 Cookie 认证时返回 |
 | POST | `/v1/auth/password` | 仅用户。`{"old_password","new_password"}` → 204。旧密码错 403；新密码至少 8 个字符、最多 256，不能与旧密码相同、不能是用户名（含倒序）、不能是常见密码（400，`field=new_password`）。清除"首次登录须改密"标记。成功后该用户的**其他**会话全部失效，当前会话保留 |
 | GET | `/v1/auth/2fa` | 仅 Web 会话用户（agent 403）。`{"enabled","enabled_at?","pending?","recovery_codes_remaining","required"}` |
 | POST | `/v1/auth/2fa/setup` | `{"password"}`（错 400 `field=password`）→ `{"secret","otpauth_uri","issuer","account","algorithm":"SHA1","digits":6,"period":30}`，生成新密钥（覆盖未确认的）；已开启 409。密钥用实例主密钥（`secret.key` / `QUIPU_SECRET_KEY`，与 provider key 相同）AES-256-GCM 加密存储 |
 | POST | `/v1/auth/2fa/confirm` | `{"code"}` → `{"recovery_codes":[10 个 xxxx-xxxx-xxxx-xxxx]}`，开启 2FA；恢复码只显示这一次，库里只存 SHA-256。错码 400 `field=code` |
 | POST | `/v1/auth/2fa/disable` | `{"password","code"}`（code 可为 TOTP 或恢复码）→ 204。服务器要求 2FA 时 409 |
 | POST | `/v1/auth/2fa/recovery-codes` | `{"password","code"}` → `{"recovery_codes":[...]}`，旧恢复码作废 |
+| POST | `/v1/auth/reauth` | 仅 Web 会话用户（agent 403）。敏感操作二次验证（step-up），刷新当前会话的 `reauth_at` 窗口（`auth.reauth_window`，默认 10 分钟）。需同源 + `application/json` + `X-CSRF-Token`。开启 2FA 的用户须传 `{"code"}`（TOTP 或恢复码），未开启 2FA 的用户须传 `{"password"}`。凭据错返回 400 + `field`（`code` / `password`）；按 IP 与用户限速（429 + `Retry-After`）。成功返回 200 `{"reauthenticated_at","expires_at","method"}`；写审计 `auth.reauth` / `auth.reauth_failed` |
+| GET | `/v1/auth/sessions` | 仅 Web 会话用户（agent 403）。返回当前用户未过期的 Web 会话列表 `{"items":[WebSession]}`，按 `last_used_at` 倒序；包含 `ip`、`user_agent`、`mfa_used`、`created_at`、`last_used_at`、`expires_at`、`hard_expires_at`、`reauthenticated_at?`、`current`（不含 token/CSRF） |
+| DELETE | `/v1/auth/sessions` | 仅 Web 会话用户（agent 403）。注销当前用户的**其他**所有会话（保留当前会话），返回 200 `{"revoked":N}`；写审计 `auth.session_revoke_others` |
+| DELETE | `/v1/auth/sessions/{id}` | 仅 Web 会话用户（agent 403）。吊销自己的某个会话，204（不存在或属他人 404；吊销当前会话同时清 Cookie）；写审计 `auth.session_revoke` |
+
+**敏感操作二次验证（step-up，#63）**：对 Web 会话，调用以下敏感接口要求在最近 `auth.reauth_window`（默认 10 分钟）内完成过登录或 `POST /v1/auth/reauth`，否则先做权限检查、通过后再返回 403 `reauth_required`（含 `error.methods`）：provider 设置（`GET`/`PUT /v1/settings/providers`、`POST /v1/settings/providers/test`）、安全设置（`GET`/`PUT /v1/settings/security`）、用户与角色管理（`POST /v1/users`、`PATCH /v1/users/{id}`、`POST /v1/users/{id}/password`、`POST`/`PATCH`/`DELETE /v1/teams/{id}/members*`）、他人 2FA 与会话管理（`DELETE /v1/users/{id}/2fa`、`GET`/`DELETE /v1/users/{id}/sessions*`）、导出（`GET /v1/export`）、签发 agent API key（`POST /v1/agents/{id}/keys`）、OAuth 授权管理（`GET`/`DELETE /v1/agents/{id}/oauth-grants*`）、团队邀请变更（`POST`/`DELETE /v1/teams/{id}/invites*`）。**Agent（API key 与 OAuth access token）不是用户，不适用 step-up**（且这些接口本身已拒绝 agent，返回 403 `forbidden`）。
 
 **须先完成的操作（required actions）**：会话的用户需要改密（管理员/`quipu init` 设置的初始密码，`must_change_password`）或服务器要求 2FA 而用户未开启时，该 Cookie 会话只能访问 `GET /v1/auth/me`、`POST /v1/auth/password`、`/v1/auth/2fa`、`/v1/auth/2fa/setup`、`/v1/auth/2fa/confirm` 和登出，其他请求 403 `password_change_required` / `mfa_enrollment_required`。API key 与 OAuth access token（agent）不受 2FA 影响；`quipu login` 走 OAuth 登录页，因此同样需要第二因素，未完成上述操作的用户在登录页会被引导去 Web UI。所有 2FA 事件写审计日志：`auth.2fa_setup`、`auth.2fa_enable`、`auth.2fa_disable`、`auth.2fa_recovery_codes`、`auth.2fa_challenge`、`auth.2fa_failed`、`auth.2fa_recovery_code_used`、`user.2fa_reset`、`settings.security`；登录成功的 `auth.login` 带 `mfa`（`totp` / `recovery_code`）。
 
@@ -340,7 +347,10 @@ v0.3 补充：
 | GET | `/v1/users/{id}` | 可见范围同列表 |
 | PATCH | `/v1/users/{id}` | `{"display_name?","email?","is_admin?","disabled?"}` → User。本人只能改自己的 `display_name`、`email`；其余需管理员。管理员不能禁用或降级自己；最后一个启用的管理员不能被禁用或降级（409）。`disabled=true` 立即注销该用户全部 Web 会话，其 agent 的 key 全部失效 |
 | POST | `/v1/users/{id}/password` | 仅管理员。`{"password","must_change_password?":true}` → 204，并注销该用户全部会话；默认对方下次登录须修改（对自己无效）。修改自己的密码用 `/v1/auth/password` |
-| DELETE | `/v1/users/{id}/2fa` | 仅管理员，且只能对**别人**（自己的用 `/v1/auth/2fa/disable`，否则 409）。移除对方的 TOTP 与恢复码（设备丢失），幂等，204；不注销会话。写审计 `user.2fa_reset` |
+| DELETE | `/v1/users/{id}/2fa` | 仅管理员（需 step-up），且只能对**别人**（自己的用 `/v1/auth/2fa/disable`，否则 409）。移除对方的 TOTP 与恢复码（设备丢失），并吊销对方全部 Web 会话，幂等，204。写审计 `user.2fa_reset`（含 `sessions_revoked`） |
+| GET | `/v1/users/{id}/sessions` | 仅管理员（需 step-up）。列出指定用户未过期的 Web 会话 `{"items":[WebSession]}` |
+| DELETE | `/v1/users/{id}/sessions` | 仅管理员（需 step-up）。吊销指定用户全部 Web 会话（若目标是自己则保留当前会话），200 `{"revoked":N}`；写审计 `user.session_revoke_all` |
+| DELETE | `/v1/users/{id}/sessions/{session_id}` | 仅管理员（需 step-up）。吊销指定用户的某个 Web 会话，204（不存在或属他人 404）；写审计 `user.session_revoke` |
 | GET | `/v1/settings/security` | 仅管理员。`{"require_2fa":false}` |
 | PUT | `/v1/settings/security` | 仅管理员。`{"require_2fa":true}`：所有用户登录后必须先开启 2FA。管理员自己未开启时 409 |
 

@@ -197,11 +197,17 @@ func TestForcedPasswordChangeAndRequired2FA(t *testing.T) {
 	c.Do("POST", "/v1/auth/2fa/disable", map[string]string{"password": "bobs-own-secret", "code": totp.Code(sec, clk.next())}).
 		WantError(409, api.CodeConflict)
 
-	// Lost device: another admin resets it; bob must enrol again.
+	// Lost device: another admin resets it; bob's existing sessions are revoked and bob must enrol again at next sign-in.
 	c.Do("DELETE", "/v1/users/"+e.Alice.UserID+"/2fa", nil).WantError(403, api.CodeForbidden)
 	alice.Do("DELETE", "/v1/users/"+e.Alice.UserID+"/2fa", nil).WantError(409, api.CodeConflict)
 	alice.Do("DELETE", "/v1/users/"+bob.ID+"/2fa", nil).Want(204)
-	c.Do("GET", "/v1/projects", nil).WantError(403, authapi.CodeMFAEnrollmentRequired)
+	c.Do("GET", "/v1/projects", nil).WantError(401, api.CodeUnauthenticated)
+	bFresh := e.Anon()
+	bFresh.Do("POST", "/v1/auth/login", map[string]string{"username": "bob", "password": "bobs-own-secret"}).Want(200).JSON(&lr)
+	if len(lr.RequiredActions) != 1 || lr.RequiredActions[0] != "enroll_2fa" {
+		t.Errorf("after 2fa reset login required_actions = %v", lr.RequiredActions)
+	}
+	bFresh.Do("GET", "/v1/projects", nil).WantError(403, authapi.CodeMFAEnrollmentRequired)
 	var list struct{ Items []domain.User }
 	alice.Do("GET", "/v1/users", nil).Want(200).JSON(&list)
 	for _, u := range list.Items {

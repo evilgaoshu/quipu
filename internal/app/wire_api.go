@@ -16,6 +16,7 @@ const sessionSweepInterval = time.Hour
 // expired-session sweeper. Called by New.
 func (a *App) initAPI(ctx context.Context) error {
 	a.Sessions.Configure(a.Config.Auth.SessionIdle.D(), a.Config.Auth.SessionMaxAge.D())
+	a.Sessions.ConfigureReauth(a.Config.Auth.ReauthWindow.D())
 	a.AddBackground("web-session-sweeper", func(ctx context.Context) error {
 		t := time.NewTicker(sessionSweepInterval)
 		defer t.Stop()

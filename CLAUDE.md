@@ -79,7 +79,7 @@ web/  site/  evals/  docs/  integrations/
 | 0050–0059 | Web UI（登录会话等） |
 | 0060–0069 | v0.3 后端：统计、记忆衰减、记忆关系（0060 memory_relations、0061 stats） |
 | 0070–0079 | v1.0 MCP OAuth 授权服务器与多机登录（0070 oauth：clients、grants、codes、tokens；`internal/oauth`） |
-| 0080–0089 | v1.1 管理后台安全：两步验证、强制改密、会话管理（#61–#63；0080 user_security：users.must_change_password、user_totp、user_recovery_codes、instance_settings） |
+| 0080–0089 | v1.1 管理后台安全：两步验证、强制改密、会话管理（#61–#63；0080 user_security：users.must_change_password、user_totp、user_recovery_codes、instance_settings；0081 web_session_security：web_session_security） |
 | 0090–0099 | v1.1 Qdrant 一等支持（#59） |
 | 0100+ | 之后按需分配，先在此表登记 |
 

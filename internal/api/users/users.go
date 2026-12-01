@@ -49,11 +49,18 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/users", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if !p.IsUser() || !p.IsAdmin {
+			return domain.Forbiddenf("only an administrator can create users")
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var in service.AdminCreateUserInput
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
 		}
-		u, err := a.Users.CreateWithProject(req.Context(), principal(req), in)
+		u, err := a.Users.CreateWithProject(req.Context(), p, in)
 		if err != nil {
 			return err
 		}
@@ -71,11 +78,26 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("PATCH /v1/users/{id}", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if !p.IsUser() {
+			return domain.Forbiddenf("this operation requires a user, not an agent")
+		}
+		id := req.PathValue("id")
+		self := p.UserID == id
+		if !p.IsAdmin && !self {
+			return domain.NotFoundf("user not found")
+		}
 		var in service.UpdateUserInput
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
 		}
-		u, err := a.Users.Update(req.Context(), principal(req), req.PathValue("id"), in)
+		if !p.IsAdmin && (in.IsAdmin != nil || in.Disabled != nil) {
+			return domain.Forbiddenf("only an administrator can change admin rights or disable users")
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
+		u, err := a.Users.Update(req.Context(), p, id, in)
 		if err != nil {
 			return err
 		}
@@ -87,6 +109,9 @@ func Register(r *api.Router, a *app.App) {
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can set another user's password; use POST /v1/auth/password for your own")
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
 		}
 		var in PasswordRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {

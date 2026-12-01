@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
 )
@@ -378,5 +379,90 @@ func TestMemoryListFilterAndVersions(t *testing.T) {
 	if err := st.InsertVersion(ctx, &domain.MemoryVersion{ID: domain.NewID(), MemoryID: a.ID, Version: 1,
 		Op: domain.OpUpdate, Snapshot: *a, Actor: domain.Actor{Type: domain.ActorUser}, CreatedAt: a.CreatedAt}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate version number: %v", err)
+	}
+}
+
+func TestMigration0081DependsOnlyOnCore(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "core_only.db"), Options{SkipMigrate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Build a filesystem containing ONLY core migrations (0001-0009) and 0081
+	// (deliberately excluding 0020_web_sessions.sql) to verify the 0001-0009
+	// dependency constraint.
+	all, err := LoadMigrations(migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subset := fstest.MapFS{}
+	var found0081 bool
+	for _, m := range all {
+		if (m.Version >= "0001" && m.Version <= "0009") || m.Version == "0081" {
+			subset["migrations/"+m.File] = &fstest.MapFile{Data: []byte(m.SQL)}
+			if m.Version == "0081" {
+				found0081 = true
+			}
+		}
+	}
+	if !found0081 {
+		t.Fatal("migration 0081 not found")
+	}
+	if _, err := st.migrateFS(ctx, subset); err != nil {
+		t.Fatalf("0081 failed without non-core migrations: %v", err)
+	}
+	var n int
+	if err := st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = 'web_session_security'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("web_session_security missing: n=%d err=%v", n, err)
+	}
+}
+
+func TestWebSessionPurgeAndOrphanCleanup(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	u, _ := seedUserProject(t, st)
+	now := domain.Now()
+	reauth := now
+
+	mk := func(id, tok string, created, seen, exp int) {
+		t.Helper()
+		c := now.Add(time.Duration(created) * time.Minute)
+		s := now.Add(time.Duration(seen) * time.Minute)
+		e := now.Add(time.Duration(exp) * time.Minute)
+		err := st.InTx(ctx, func(q *Q) error {
+			return q.CreateWebSession(ctx, &WebSession{
+				ID: id, UserID: u.ID, TokenHash: strings.Repeat(tok, 64), CSRFToken: strings.Repeat("c", 32),
+				UserAgent: "ua", IP: "127.0.0.1", CreatedAt: c, LastSeenAt: s, ExpiresAt: e,
+				MFAUsed: true, ReauthenticatedAt: &reauth,
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("s-active", "1", -5, -1, 60)
+	mk("s-expired-exp", "2", -10, -2, -1)
+	mk("s-expired-idle", "3", -100, -50, 60) // idle cutoff -30m
+	mk("s-expired-max", "4", -200, -1, 60)   // maxAge cutoff -120m
+	// Insert an orphaned web_session_security row with no matching web_sessions row.
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO web_session_security (session_id, user_id, mfa_used) VALUES ('s-orphan', ?, 0)`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	n, err := st.DeleteExpiredWebSessions(ctx, now, now.Add(-30*time.Minute), now.Add(-120*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("purged = %d, want 3", n)
+	}
+	list, err := st.ListWebSessionsByUser(ctx, u.ID)
+	if err != nil || len(list) != 1 || list[0].ID != "s-active" {
+		t.Fatalf("remaining = %+v err=%v", list, err)
+	}
+	var secCount int
+	if err := st.DB().QueryRowContext(ctx, `SELECT count(*) FROM web_session_security`).Scan(&secCount); err != nil || secCount != 1 {
+		t.Fatalf("web_session_security count = %d, want 1 (orphan should be purged)", secCount)
 	}
 }

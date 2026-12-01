@@ -12,6 +12,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/service"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -29,6 +30,33 @@ type requestInfo struct {
 	id        string
 	logger    *slog.Logger
 	principal *domain.Principal
+	session   *service.WebSession
+}
+
+// ensureRequestInfo returns a context guaranteed to carry a mutable
+// *requestInfo slot so authenticators can attach session state even outside
+// RequestLogger.
+func ensureRequestInfo(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, keyRequestInfo, &requestInfo{})
+}
+
+// AttachSession records the authenticated Web session on the request's
+// mutable requestInfo slot.
+func AttachSession(ctx context.Context, sess *service.WebSession) {
+	if ri, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok {
+		ri.session = sess
+	}
+}
+
+// SessionFrom returns the authenticated Web session attached to ctx, or nil.
+func SessionFrom(ctx context.Context) *service.WebSession {
+	if ri, ok := ctx.Value(keyRequestInfo).(*requestInfo); ok {
+		return ri.session
+	}
+	return nil
 }
 
 // WithPrincipal returns ctx carrying the authenticated principal.

@@ -55,6 +55,7 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 # session_idle = "168h"        # sliding idle timeout [QUIPU_SESSION_IDLE]
 # session_max_age = "720h"     # absolute lifetime [QUIPU_SESSION_MAX_AGE]
 # cookie_secure = false        # force Secure cookies (automatic over HTTPS) [QUIPU_COOKIE_SECURE]
+# reauth_window = "10m"        # how long a sign-in or re-authentication unlocks sensitive actions [QUIPU_REAUTH_WINDOW]
 
 # Session capture from harness hooks and automatic extraction.
 [capture]

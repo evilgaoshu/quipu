@@ -80,6 +80,7 @@ func SessionAuthenticator(r *http.Request, a *app.App) (*domain.Principal, error
 	if len(sess.RequiredActions) > 0 && !allowedWhileRestricted(r) {
 		return nil, RequiredActionError(sess.RequiredActions[0])
 	}
+	api.AttachSession(r.Context(), sess)
 	return p, nil
 }
 
@@ -159,6 +160,11 @@ type MeResponse struct {
 	// CSRFToken is present only for cookie (Web session) authentication.
 	CSRFToken string     `json:"csrf_token,omitempty"`
 	ExpiresAt *time.Time `json:"session_expires_at,omitempty"`
+	// SessionID identifies the current Web session (cookie auth only).
+	SessionID string `json:"session_id,omitempty"`
+	// ReauthExpiresAt is when the current step-up re-authentication window
+	// ends, omitted once expired or for non-session authentication.
+	ReauthExpiresAt *time.Time `json:"reauth_expires_at,omitempty"`
 	// RequiredActions is set for a session that must change its password or
 	// enrol in two-factor authentication first.
 	RequiredActions []string `json:"required_actions,omitempty"`
@@ -251,6 +257,8 @@ func Register(r *api.Router, a *app.App) {
 			resp.User = u
 			if sess := currentSession(req, a); sess != nil {
 				resp.CSRFToken, resp.ExpiresAt = sess.CSRFToken, &sess.ExpiresAt
+				resp.SessionID = sess.ID
+				resp.ReauthExpiresAt = a.Sessions.ReauthExpiresAt(sess)
 				resp.RequiredActions = sess.RequiredActions
 			}
 		}
@@ -274,10 +282,18 @@ func Register(r *api.Router, a *app.App) {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+
+	registerSessions(r, a)
 }
 
-// currentSession returns the request's Web session, if it has a valid cookie.
+// currentSession returns the request's Web session, preferring the one
+// already attached by SessionAuthenticator.
 func currentSession(req *http.Request, a *app.App) *service.WebSession {
+	if sess := api.SessionFrom(req.Context()); sess != nil {
+		if p := api.PrincipalFrom(req.Context()); p == nil || sess.UserID == p.UserID {
+			return sess
+		}
+	}
 	c, err := req.Cookie(CookieName)
 	if err != nil || c.Value == "" {
 		return nil
@@ -287,6 +303,12 @@ func currentSession(req *http.Request, a *app.App) *service.WebSession {
 		return nil
 	}
 	return sess
+}
+
+func clearSessionCookie(w http.ResponseWriter, req *http.Request, a *app.App) {
+	expired := sessionCookie(req, a, "", time.Time{})
+	expired.MaxAge = -1
+	http.SetCookie(w, expired)
 }
 
 // SetSessionCookie sets the session cookie after a sign-in made outside

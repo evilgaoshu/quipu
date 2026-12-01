@@ -386,11 +386,11 @@ func (s *MFAService) RegenerateRecoveryCodes(ctx context.Context, p *domain.Prin
 	return codes, nil
 }
 
-// Reset removes a user's two-factor authentication (lost device). Allowed
-// for another administrator and for the local CLI (system principal); users
-// turn off their own with Disable. If the instance requires two-factor
-// authentication the user enrols again at their next sign-in. The user's
-// Web sessions are kept.
+// Reset removes a user's two-factor authentication (lost device) and
+// revokes all of the user's Web sessions. Allowed for another administrator
+// and for the local CLI (system principal); users turn off their own with
+// Disable. If the instance requires two-factor authentication the user
+// enrols again at their next sign-in.
 func (s *MFAService) Reset(ctx context.Context, p *domain.Principal, userID string) error {
 	if err := requireAdmin(p); err != nil {
 		return err
@@ -407,7 +407,13 @@ func (s *MFAService) Reset(ctx context.Context, p *domain.Principal, userID stri
 		if err != nil {
 			return err
 		}
-		return s.audit(ctx, q, p, "user.2fa_reset", "user", u.ID, "", map[string]any{"username": u.Username, "was_enabled": had})
+		revoked, err := q.DeleteUserWebSessions(ctx, u.ID, "")
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, q, p, "user.2fa_reset", "user", u.ID, "", map[string]any{
+			"username": u.Username, "was_enabled": had, "sessions_revoked": revoked,
+		})
 	})
 }
 

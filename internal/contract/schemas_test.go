@@ -45,7 +45,7 @@ var schemaTypes = map[string]any{
 	"Principal":      domain.Principal{},
 	"Actor":          domain.Actor{},
 
-	// two-factor authentication, security settings
+	// two-factor authentication, security settings, Web sessions & step-up
 	"LoginChallenge":         auth.LoginChallenge{},
 	"LoginSecondFactor":      mfa.LoginRequest{},
 	"TwoFactorStatus":        service.MFAStatus{},
@@ -56,6 +56,10 @@ var schemaTypes = map[string]any{
 	"RecoveryCodes":          mfa.RecoveryCodesResponse{},
 	"SecuritySettings":       service.SecuritySettings{},
 	"SecuritySettingsUpdate": mfa.SecurityUpdate{},
+	"WebSession":             service.WebSession{},
+	"RevokeSessionsResponse": auth.RevokeSessionsResponse{},
+	"ReauthRequest":          auth.ReauthRequest{},
+	"ReauthResponse":         service.ReauthResult{},
 
 	// projects
 	"Project":                 domain.Project{},
