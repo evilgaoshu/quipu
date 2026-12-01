@@ -59,6 +59,7 @@ type Config struct {
 	Capture   CaptureConfig   `toml:"capture"`
 	Inject    InjectConfig    `toml:"inject"`
 	OAuth     OAuthConfig     `toml:"oauth"`
+	Backup    BackupConfig    `toml:"backup"`
 }
 
 // ServerConfig configures `quipu serve`.
@@ -185,6 +186,7 @@ func Default(home string) *Config {
 		Capture:   defaultCapture(),
 		Inject:    defaultInject(),
 		OAuth:     defaultOAuth(),
+		Backup:    defaultBackup(),
 	}
 }
 
@@ -265,6 +267,19 @@ func (c *Config) DBPath() string {
 	return filepath.Join(c.Home, c.Database.Path)
 }
 
+// BackupDir returns the absolute directory for scheduled snapshots and
+// default `quipu backup` output.
+func (c *Config) BackupDir() string {
+	dir := c.Backup.Dir
+	if dir == "" {
+		dir = "backups"
+	}
+	if filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(c.Home, dir)
+}
+
 // ConfigPath returns the path config.toml would live at in Home.
 func (c *Config) ConfigPath() string {
 	if c.File != "" {
@@ -296,6 +311,7 @@ func (c *Config) normalize() {
 	if c.Embedding.Provider == ProviderGemini && c.Embedding.Dim == 0 {
 		c.Embedding.Dim = 768
 	}
+	c.Backup.normalize()
 }
 
 // Validate checks the configuration for errors.
@@ -352,6 +368,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := c.OAuth.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Backup.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {

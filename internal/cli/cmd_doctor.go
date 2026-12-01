@@ -94,6 +94,7 @@ func runDoctor(ctx context.Context, g *globalFlags, d *doctor) {
 	}
 
 	checkDatabase(ctx, cfg, d)
+	checkBackup(ctx, cfg, d)
 	checkRetrieval(ctx, cfg, d)
 	checkHooks(ctx, cfg, d)
 	checkServer(ctx, cfg, d)

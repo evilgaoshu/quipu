@@ -206,3 +206,102 @@ func TestTemplateParsesAndIsPrivate(t *testing.T) {
 		t.Errorf("warnings: %v", cfg.Warnings)
 	}
 }
+
+func TestBackupConfig(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Backup.Enabled() {
+		t.Errorf("backup should be disabled by default, got schedule=%q", cfg.Backup.Schedule)
+	}
+	if cfg.BackupDir() != filepath.Join(home, "backups") {
+		t.Errorf("backup dir = %q", cfg.BackupDir())
+	}
+	if cfg.Backup.Keep != 7 || !cfg.Backup.Compress {
+		t.Errorf("backup defaults = %+v", cfg.Backup)
+	}
+
+	tomlData := `
+[backup]
+schedule = "DAILY"
+dir = "snaps"
+keep = 14
+compress = false
+`
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "daily" || cfg.BackupDir() != filepath.Join(home, "snaps") || cfg.Backup.Keep != 14 || cfg.Backup.Compress {
+		t.Errorf("backup from file = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
+	}
+
+	// Env overrides TOML.
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
+		"QUIPU_BACKUP_SCHEDULE": "04:30",
+		"QUIPU_BACKUP_DIR":      "/var/backups/quipu",
+		"QUIPU_BACKUP_KEEP":     "3",
+		"QUIPU_BACKUP_COMPRESS": "true",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "04:30" || cfg.BackupDir() != "/var/backups/quipu" || cfg.Backup.Keep != 3 || !cfg.Backup.Compress {
+		t.Errorf("backup from env = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
+	}
+
+	// Disabled schedules.
+	for _, s := range []string{"off", "NONE", ""} {
+		cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{"QUIPU_BACKUP_SCHEDULE": s})})
+		if err != nil {
+			t.Fatalf("schedule %q: %v", s, err)
+		}
+		if cfg.Backup.Enabled() {
+			t.Errorf("schedule %q should be disabled", s)
+		}
+	}
+
+	// Invalid backup configs.
+	for name, env := range map[string]map[string]string{
+		"bad schedule":  {"QUIPU_BACKUP_SCHEDULE": "weekly"},
+		"bad clock":     {"QUIPU_BACKUP_SCHEDULE": "25:00"},
+		"short dur":     {"QUIPU_BACKUP_SCHEDULE": "30s"},
+		"negative keep": {"QUIPU_BACKUP_KEEP": "-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(Options{Home: t.TempDir(), Getenv: envMap(env)}); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+func TestNextBackupTime(t *testing.T) {
+	base := time.Date(2026, 12, 1, 2, 15, 0, 0, time.UTC)
+
+	next, err := NextBackupTime("daily", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("daily before 03:00 = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("daily", time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC))
+	if err != nil || !next.Equal(time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("daily at 03:00 = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("hourly", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("hourly = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("01:45", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 2, 1, 45, 0, 0, time.UTC)) {
+		t.Errorf("clock past = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("6h", base)
+	if err != nil || !next.Equal(base.Add(6*time.Hour)) {
+		t.Errorf("duration = %v, %v", next, err)
+	}
+}
