@@ -1,15 +1,17 @@
-// Renders the bitmap fallbacks (Open Graph image, PNG favicons) from the SVG
-// sources. Run on the build host:
+// Renders the bitmap fallbacks (Open Graph image, GitHub social preview, PNG
+// favicons) from the SVG sources. Run on the build host:
 //   cd site/tools && npm install && node render-png.mjs
-// Outputs are committed to site/public/assets/.
-import { readFileSync, writeFileSync } from "node:fs";
+// Outputs are committed to site/public/assets/ and .github/social-preview.png.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, "..", "..");
 const assets = join(here, "..", "public", "assets");
+const githubDir = join(repoRoot, ".github");
 
 function render(svgPath, outPath, width, background) {
   const svg = readFileSync(svgPath, "utf8");
@@ -18,11 +20,13 @@ function render(svgPath, outPath, width, background) {
     background,
     font: { loadSystemFonts: true, defaultFontFamily: "DejaVu Sans" },
   });
+  mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, r.render().asPng());
   console.log("wrote", outPath);
 }
 
 render(join(here, "og.svg"), join(assets, "og.png"), 1200);
+render(join(here, "social-preview.svg"), join(githubDir, "social-preview.png"), 1280);
 // PNG favicons use the light palette (drop the dark-scheme media query).
 const light = readFileSync(join(assets, "favicon.svg"), "utf8").replace(/@media[\s\S]*?\}\}/, "");
 const tmpIcon = join(tmpdir(), "quipu-favicon-light.svg");

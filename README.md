@@ -1,4 +1,10 @@
-# Quipu
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/public/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="site/public/assets/logo-light.svg">
+    <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
+  </picture>
+</p>
 
 **Transparent, auditable memory for coding agents, for individuals and small teams.**
 
@@ -188,7 +194,29 @@ Details (Chinese): [docs/roadmap.md](docs/roadmap.md) and the [design document](
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for building, testing and the commit conventions, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (it is written for both humans and coding agents).
+Bug reports, issues, harness notes, documentation improvements, reviews and pull requests are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, build, test, and get recognized, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (it is written for both humans and coding agents).
+
+## Contributors
+
+Thanks to everyone who helps improve Quipu — whether by reporting bugs, opening issues, testing harnesses, improving documentation, reviewing changes, or writing code. See [CONTRIBUTING.md](CONTRIBUTING.md#contributor-recognition) for details.
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/evilgaoshu"><img src="https://avatars.githubusercontent.com/u/44167236?v=4&s=100" width="100px;" alt="evilgaoshu"/><br /><sub><b>evilgaoshu</b></sub></a><br /><a href="https://github.com/evilgaoshu/quipu/commits?author=evilgaoshu" title="Code">💻</a> <a href="#design-evilgaoshu" title="Design">🎨</a> <a href="https://github.com/evilgaoshu/quipu/commits?author=evilgaoshu" title="Documentation">📖</a> <a href="#infra-evilgaoshu" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#maintenance-evilgaoshu" title="Maintenance">🚧</a> <a href="https://github.com/evilgaoshu/quipu/commits?author=evilgaoshu" title="Tests">⚠️</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
+This project follows the [all-contributors](https://github.com/all-contributors/all-contributors) specification. Contributions of any kind are welcome!
 
 ## License
 
