@@ -41,6 +41,9 @@ type ProjectSettingsView struct {
 	// manual daily, except human-confirmed ones).
 	Decay     domain.DecayMode `json:"decay"`
 	DecayDays int              `json:"decay_days"`
+	// PoisonDefense is review | warn | off: how rule-based poisoning
+	// detections on agent writes and extraction are handled (default review).
+	PoisonDefense domain.PoisonDefenseMode `json:"poison_defense"`
 }
 
 // ProjectSettingsInput is the body of PUT /v1/projects/{id}/settings. It
@@ -55,6 +58,7 @@ type ProjectSettingsInput struct {
 	InjectTrust        *string `json:"inject_trust,omitempty"`
 	Decay              *string `json:"decay,omitempty"`
 	DecayDays          *int    `json:"decay_days,omitempty"`
+	PoisonDefense      *string `json:"poison_defense,omitempty"`
 }
 
 // SettingsView converts a resolved policy to its REST shape.
@@ -68,6 +72,7 @@ func SettingsView(pol domain.Policy) ProjectSettingsView {
 		InjectTrust:        InjectTrustAny,
 		Decay:              pol.Decay,
 		DecayDays:          pol.DecayDays,
+		PoisonDefense:      pol.PoisonDefense,
 	}
 	switch {
 	case !pol.AutoCapture:
@@ -139,6 +144,13 @@ func (in ProjectSettingsInput) toDomain() (domain.ProjectSettings, error) {
 	}
 	if s.DecayDays, err = positive("decay_days", in.DecayDays); err != nil {
 		return s, err
+	}
+	if in.PoisonDefense != nil {
+		pd := domain.PoisonDefenseMode(*in.PoisonDefense)
+		if !pd.Valid() {
+			return s, domain.InvalidFieldf("poison_defense", "poison_defense %q: want review|warn|off", *in.PoisonDefense)
+		}
+		s.PoisonDefense = pd
 	}
 	return s, s.Validate()
 }

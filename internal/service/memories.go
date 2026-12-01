@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/poison"
 	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
@@ -102,6 +103,10 @@ type MutationResult struct {
 	// (internal/secrets); the memory was stored with "[REDACTED:<type>]"
 	// markers instead of the values.
 	Redacted []string `json:"redacted,omitempty"`
+	// PoisonFlags lists the poisoning detector rules triggered by the write
+	// (internal/poison). Under poison_defense=review the write was routed to
+	// the review queue; under warn it was only flagged and audited.
+	PoisonFlags []string `json:"poison_flags,omitempty"`
 }
 
 // Queued reports whether the change went to the review queue.
@@ -150,14 +155,33 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	}
 	policy := proj.Settings.Policy(proj.Kind)
 	status := domain.StatusActive
+	scope := in.Scope.Normalize()
 	rels, touchesHuman, err := s.checkWriteRelations(ctx, p, in.Supersedes, in.Related)
 	if err != nil {
 		return nil, err
 	}
+	var (
+		poisonFindings []poison.Finding
+		poisonRules    []string
+		poisonCats     []string
+		poisonReview   bool
+	)
+	if (p.IsAgent() || in.AutoCaptured) && policy.PoisonDefense != domain.PoisonDefenseOff {
+		poisonFindings = scanMemoryTexts(content, src, scope)
+		if len(poisonFindings) > 0 {
+			poisonRules = poison.Rules(poisonFindings)
+			poisonCats = poison.CategoryStrings(poisonFindings)
+			poisonReview = policy.PoisonDefense == domain.PoisonDefenseReview
+		}
+	}
 	needsReview := in.ForceReview || (in.AutoCaptured && policy.AutoCaptureReview) || (p.IsAgent() && policy.AgentWriteReview) ||
-		(p.IsAgent() && touchesHuman)
+		(p.IsAgent() && touchesHuman) || poisonReview
 	if needsReview {
 		status = domain.StatusPending
+	}
+	reason := in.Reason
+	if len(poisonFindings) > 0 && needsReview {
+		reason = appendReasonNote(reason, poison.Summary(poisonFindings))
 	}
 	m := &domain.Memory{
 		ID:          domain.NewID(),
@@ -168,7 +192,7 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		Mode:        in.Mode,
 		Status:      status,
 		Trust:       trust,
-		Scope:       in.Scope.Normalize(),
+		Scope:       scope,
 		Source:      src,
 		CreatedBy:   p.Actor(),
 		Version:     1,
@@ -177,18 +201,26 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		UpdatedAt:   now,
 		Redactions:  secrets.Markers(content, src.Excerpt),
 	}
-	res := &MutationResult{Memory: m, Redacted: redacted}
+	res := &MutationResult{Memory: m, Redacted: redacted, PoisonFlags: poisonRules}
 	err = s.st.InTx(ctx, func(q *store.Q) error {
 		if err := q.InsertMemory(ctx, m); err != nil {
 			return err
 		}
-		if err := s.insertVersion(ctx, q, m, domain.OpCreate, p, in.Reason); err != nil {
+		if err := s.insertVersion(ctx, q, m, domain.OpCreate, p, reason); err != nil {
 			return err
 		}
 		meta := map[string]any{"version": m.Version, "content_hash": m.ContentHash, "content_len": len([]rune(m.Content)),
 			"kind": m.Kind, "mode": m.Mode, "status": m.Status, "trust": m.Trust}
 		if needsReview {
-			rv, err := s.queueReview(ctx, q, p, m, "add", rels.proposal(), in.Reason, src.SessionID)
+			prop := rels.proposal()
+			if len(poisonRules) > 0 {
+				if prop == nil {
+					prop = map[string]any{}
+				}
+				prop["poison_flags"] = poisonRules
+				prop["poison_categories"] = poisonCats
+			}
+			rv, err := s.queueReview(ctx, q, p, m, "add", prop, reason, src.SessionID)
 			if err != nil {
 				return err
 			}
@@ -206,10 +238,15 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 		if len(redacted) > 0 {
 			meta["redactions"] = redacted
 		}
+		if len(poisonRules) > 0 {
+			meta["poison_flags"] = poisonRules
+			meta["poison_categories"] = poisonCats
+			meta["poison_action"] = string(policy.PoisonDefense)
+		}
 		if src.SessionID != "" {
 			meta["session_id"] = src.SessionID
 		}
-		if r := auditReason(in.Reason); r != "" {
+		if r := auditReason(reason); r != "" {
 			meta["reason"] = r
 		}
 		if err := s.audit(ctx, q, p, "memory.create", "memory", m.ID, m.ProjectID, meta); err != nil {
@@ -249,17 +286,22 @@ func (s *MemoryService) requireOnMemory(ctx context.Context, p *domain.Principal
 }
 
 func (s *MemoryService) requireOnMemoryQ(ctx context.Context, q *store.Q, p *domain.Principal, m *domain.Memory, perm domain.Perm) error {
+	_, err := s.requireProjectOnMemoryQ(ctx, q, p, m, perm)
+	return err
+}
+
+func (s *MemoryService) requireProjectOnMemoryQ(ctx context.Context, q *store.Q, p *domain.Principal, m *domain.Memory, perm domain.Perm) (*domain.Project, error) {
 	proj, err := q.GetProject(ctx, m.ProjectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.az.Require(ctx, p, proj, perm); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return domain.NotFoundf("memory not found")
+			return nil, domain.NotFoundf("memory not found")
 		}
-		return err
+		return nil, err
 	}
-	return nil
+	return proj, nil
 }
 
 // ListMemoriesInput filters List. ProjectIDs empty means every project the
@@ -489,6 +531,7 @@ func (s *MemoryService) Update(ctx context.Context, p *domain.Principal, id stri
 		expectedVersion: in.ExpectedVersion,
 		reason:          in.Reason,
 		proposed:        proposed,
+		scanTexts:       updateScanTexts(in.Content, in.Scope),
 		apply: func(m *domain.Memory) error {
 			if m.Status == domain.StatusDeleted {
 				return domain.Conflictf("memory is deleted; restore it first")
@@ -654,6 +697,7 @@ type mutation struct {
 	expectedVersion int
 	reason          string
 	proposed        map[string]any
+	scanTexts       []string
 	apply           func(*domain.Memory) error
 	// action is the audit action; default "memory.<op>".
 	action string
@@ -688,7 +732,8 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 	if p.IsAgent() && m.Status == domain.StatusDeleted && mu.op != domain.OpRestore {
 		return nil, domain.NotFoundf("memory not found")
 	}
-	if err := s.requireOnMemoryQ(ctx, q, p, m, mu.perm); err != nil {
+	proj, err := s.requireProjectOnMemoryQ(ctx, q, p, m, mu.perm)
+	if err != nil {
 		return nil, err
 	}
 	if mu.expectedVersion > 0 && m.Version != mu.expectedVersion {
@@ -698,14 +743,46 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 	if action == "" {
 		action = "memory." + string(mu.op)
 	}
-	// Agents cannot silently overwrite human-confirmed memories.
-	if p.IsAgent() && m.Trust == domain.TrustHuman {
-		rv, err := s.queueReview(ctx, q, p, m, mu.reviewOp, mu.proposed, mu.reason, "")
+	policy := proj.Settings.Policy(proj.Kind)
+	var (
+		poisonFindings []poison.Finding
+		poisonRules    []string
+		poisonCats     []string
+		poisonReview   bool
+	)
+	if p.IsAgent() && len(mu.scanTexts) > 0 && policy.PoisonDefense != domain.PoisonDefenseOff {
+		poisonFindings = poison.ScanAll(mu.scanTexts...)
+		if len(poisonFindings) > 0 {
+			poisonRules = poison.Rules(poisonFindings)
+			poisonCats = poison.CategoryStrings(poisonFindings)
+			poisonReview = policy.PoisonDefense == domain.PoisonDefenseReview
+			res.PoisonFlags = poisonRules
+		}
+	}
+	// Agents cannot silently overwrite human-confirmed memories, and
+	// suspected poisoning edits are queued under poison_defense=review.
+	if p.IsAgent() && (m.Trust == domain.TrustHuman || poisonReview) {
+		prop := make(map[string]any, len(mu.proposed)+2)
+		for k, v := range mu.proposed {
+			prop[k] = v
+		}
+		reviewReason := mu.reason
+		if len(poisonRules) > 0 {
+			prop["poison_flags"] = poisonRules
+			prop["poison_categories"] = poisonCats
+			reviewReason = appendReasonNote(reviewReason, poison.Summary(poisonFindings))
+		}
+		rv, err := s.queueReview(ctx, q, p, m, mu.reviewOp, prop, reviewReason, "")
 		if err != nil {
 			return nil, err
 		}
 		meta := map[string]any{"memory_id": m.ID, "action": mu.reviewOp, "base_version": m.Version, "fields": sortedKeys(mu.proposed)}
-		if r := auditReason(mu.reason); r != "" {
+		if len(poisonRules) > 0 {
+			meta["poison_flags"] = poisonRules
+			meta["poison_categories"] = poisonCats
+			meta["poison_action"] = string(policy.PoisonDefense)
+		}
+		if r := auditReason(reviewReason); r != "" {
 			meta["reason"] = r
 		}
 		if err := s.audit(ctx, q, p, "review.create", "review", rv.ID, m.ProjectID, meta); err != nil {
@@ -732,6 +809,11 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 	}
 	meta := memoryDiff(&prev, m)
 	meta["version"] = m.Version
+	if len(poisonRules) > 0 {
+		meta["poison_flags"] = poisonRules
+		meta["poison_categories"] = poisonCats
+		meta["poison_action"] = string(policy.PoisonDefense)
+	}
 	if r := auditReason(mu.reason); r != "" {
 		meta["reason"] = r
 	}
@@ -786,4 +868,43 @@ func (s *MemoryService) queueReview(ctx context.Context, q *store.Q, p *domain.P
 		return nil, err
 	}
 	return rv, nil
+}
+
+// scanMemoryTexts scans every persisted/injected text field of a memory so
+// payloads cannot be smuggled through source or scope metadata.
+func scanMemoryTexts(content string, src domain.Source, scope domain.Scope) []poison.Finding {
+	texts := make([]string, 0, 6+len(scope.Repos)+len(scope.Paths)+len(scope.Tags))
+	texts = append(texts, content, src.Excerpt, src.Repo, src.Branch, src.Cwd, src.Harness)
+	texts = append(texts, scope.Repos...)
+	texts = append(texts, scope.Paths...)
+	texts = append(texts, scope.Tags...)
+	return poison.ScanAll(texts...)
+}
+
+func updateScanTexts(content *string, scope *domain.Scope) []string {
+	var texts []string
+	if content != nil {
+		texts = append(texts, *content)
+	}
+	if scope != nil {
+		texts = append(texts, scope.Repos...)
+		texts = append(texts, scope.Paths...)
+		texts = append(texts, scope.Tags...)
+	}
+	return texts
+}
+
+func appendReasonNote(reason, note string) string {
+	reason = strings.TrimSpace(reason)
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return reason
+	}
+	if reason == "" {
+		return note
+	}
+	if strings.Contains(reason, note) {
+		return reason
+	}
+	return domain.TruncateRunes(reason+" ["+note+"]", 1000)
 }

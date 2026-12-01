@@ -50,6 +50,31 @@ type ProjectSettings struct {
 	// period after which a mode=auto memory is stale (default 90).
 	Decay     DecayMode `json:"decay,omitempty"`
 	DecayDays int       `json:"decay_days,omitempty"`
+	// PoisonDefense controls write-side poisoning detection on agent writes
+	// and automatic extraction: review (default) | warn | off.
+	PoisonDefense PoisonDefenseMode `json:"poison_defense,omitempty"`
+}
+
+// PoisonDefenseMode controls how write-side poisoning detections are handled
+// on agent writes and automatic extraction.
+type PoisonDefenseMode string
+
+// Poison defense modes.
+const (
+	// PoisonDefenseReview flags suspected poisoning writes and routes them to
+	// the human review queue (never silently dropped). Default for both
+	// personal and team projects.
+	PoisonDefenseReview PoisonDefenseMode = "review"
+	// PoisonDefenseWarn records poisoning flags in audit logs and write
+	// responses without forcing review.
+	PoisonDefenseWarn PoisonDefenseMode = "warn"
+	// PoisonDefenseOff disables write-side poisoning detection for the project.
+	PoisonDefenseOff PoisonDefenseMode = "off"
+)
+
+// Valid reports whether m is a known poison defense mode.
+func (m PoisonDefenseMode) Valid() bool {
+	return m == PoisonDefenseReview || m == PoisonDefenseWarn || m == PoisonDefenseOff
 }
 
 // DecayMode is what happens to mode=auto memories that have not been used
@@ -84,6 +109,8 @@ type Policy struct {
 	// Decay and DecayDays: see ProjectSettings.
 	Decay     DecayMode `json:"decay"`
 	DecayDays int       `json:"decay_days"`
+	// PoisonDefense: see ProjectSettings.
+	PoisonDefense PoisonDefenseMode `json:"poison_defense"`
 }
 
 // Limits for project settings.
@@ -112,6 +139,7 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 		AutoInjectLimit:    DefaultAutoInject,
 		Decay:              DecayFlag,
 		DecayDays:          DefaultDecayDays,
+		PoisonDefense:      PoisonDefenseReview,
 	}
 	if kind == ProjectTeam {
 		p.InjectMinTrust = TrustHuman
@@ -142,6 +170,9 @@ func (s ProjectSettings) Policy(kind ProjectKind) Policy {
 	}
 	if s.DecayDays > 0 {
 		p.DecayDays = s.DecayDays
+	}
+	if s.PoisonDefense != "" {
+		p.PoisonDefense = s.PoisonDefense
 	}
 	return p
 }
@@ -213,6 +244,9 @@ func (s ProjectSettings) Validate() error {
 	}
 	if s.DecayDays < 0 || s.DecayDays > MaxDecayDays {
 		return InvalidFieldf("decay_days", "decay_days must be between 1 and %d", MaxDecayDays)
+	}
+	if s.PoisonDefense != "" && !s.PoisonDefense.Valid() {
+		return InvalidFieldf("poison_defense", "poison_defense %q: want review|warn|off", s.PoisonDefense)
 	}
 	return nil
 }

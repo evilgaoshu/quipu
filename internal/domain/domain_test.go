@@ -84,16 +84,19 @@ func TestNormalizeContent(t *testing.T) {
 func TestPolicyDefaults(t *testing.T) {
 	personal := ProjectSettings{}.Policy(ProjectPersonal)
 	team := ProjectSettings{}.Policy(ProjectTeam)
-	if personal.AutoCaptureReview || personal.InjectMinTrust != TrustAgent {
+	if personal.AutoCaptureReview || personal.InjectMinTrust != TrustAgent || personal.PoisonDefense != PoisonDefenseReview {
 		t.Errorf("personal defaults: %+v", personal)
 	}
-	if !team.AutoCaptureReview || team.InjectMinTrust != TrustHuman {
+	if !team.AutoCaptureReview || team.InjectMinTrust != TrustHuman || team.PoisonDefense != PoisonDefenseReview {
 		t.Errorf("team defaults: %+v", team)
 	}
 	off := false
-	over := ProjectSettings{AutoCaptureReview: &off, InjectMinTrust: TrustAgent, PromptBudget: 100}.Policy(ProjectTeam)
-	if over.AutoCaptureReview || over.InjectMinTrust != TrustAgent || over.PromptBudget != 100 {
+	over := ProjectSettings{AutoCaptureReview: &off, InjectMinTrust: TrustAgent, PromptBudget: 100, PoisonDefense: PoisonDefenseWarn}.Policy(ProjectTeam)
+	if over.AutoCaptureReview || over.InjectMinTrust != TrustAgent || over.PromptBudget != 100 || over.PoisonDefense != PoisonDefenseWarn {
 		t.Errorf("overrides: %+v", over)
+	}
+	if err := (ProjectSettings{PoisonDefense: "invalid"}).Validate(); err == nil {
+		t.Error("expected validation error for invalid poison_defense")
 	}
 }
 

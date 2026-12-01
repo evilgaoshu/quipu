@@ -112,8 +112,9 @@ type Outcome struct {
 	Content   string `json:"content,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	// Note explains a skip, a duplicate or a forced review.
-	Note       string   `json:"note,omitempty"`
-	Redactions []string `json:"redactions,omitempty"`
+	Note        string   `json:"note,omitempty"`
+	Redactions  []string `json:"redactions,omitempty"`
+	PoisonFlags []string `json:"poison_flags,omitempty"`
 }
 
 // Extract processes a session's pending events now and returns the run

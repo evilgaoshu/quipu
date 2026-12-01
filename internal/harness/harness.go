@@ -330,8 +330,8 @@ func InjectOutput(h Name, event, text string) []byte {
 // ---- injected-context hygiene ----
 
 var (
-	ownBlock      = regexp.MustCompile(`(?s)<quipu-memories\b.*?</quipu-memories>`)
-	escapedBlock  = regexp.MustCompile(`(?s)&lt;quipu-memories\b.*?&lt;/quipu-memories&gt;`)
+	ownBlock      = regexp.MustCompile(`(?is)<quipu-memories\b.*?</quipu-memories\s*>`)
+	escapedBlock  = regexp.MustCompile(`(?is)&lt;quipu-memories\b.*?&lt;/quipu-memories\s*&gt;`)
 	systemReminds = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
 )
 

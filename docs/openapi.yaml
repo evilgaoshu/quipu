@@ -2693,6 +2693,7 @@ components:
         auto_inject_limit: {type: integer}
         decay: {$ref: "#/components/schemas/DecayMode"}
         decay_days: {type: integer}
+        poison_defense: {$ref: "#/components/schemas/PoisonDefenseMode"}
     ProjectAccess:
       type: object
       required: [project, perms, can_manage]
@@ -2750,6 +2751,8 @@ components:
         decay:
           $ref: "#/components/schemas/DecayMode"
         decay_days: {type: integer, minimum: 1, maximum: 3650, description: Days without use or change after which an `auto` memory is stale (default 90).}
+        poison_defense:
+          $ref: "#/components/schemas/PoisonDefenseMode"
     DecayMode:
       type: string
       enum: ["off", flag, demote]
@@ -2759,6 +2762,16 @@ components:
         `stale`; `demote` also switches the stale ones that are not
         `trust=human` to `mode=manual` once a day (a `system` version and a
         `memory.decay` audit entry; undo by restoring or changing the mode).
+    PoisonDefenseMode:
+      type: string
+      enum: [review, warn, "off"]
+      description: |
+        Write-side rule-based poisoning defense for agent writes and automatic
+        extraction (personal and team default: `review`). `review` flags
+        suspected prompt-injection or poisoning writes and routes them to the
+        human review queue (never silently dropped); `warn` records the flags
+        in audit logs and write metadata without forcing review; `off` disables
+        write-side detection for the project. Human direct writes are unaffected.
     ProjectSettingsUpdate:
       type: object
       description: Any subset of ProjectSettings; omitted fields revert to the default.
@@ -2771,6 +2784,7 @@ components:
         inject_trust: {type: string, enum: [any, human]}
         decay: {$ref: "#/components/schemas/DecayMode"}
         decay_days: {type: integer, minimum: 1, maximum: 3650}
+        poison_defense: {$ref: "#/components/schemas/PoisonDefenseMode"}
 
     # ---- memories
     Scope:
@@ -3399,6 +3413,7 @@ components:
         reason: {type: string}
         note: {type: string, description: "Why it was skipped, a duplicate or forced into review."}
         redactions: {type: array, items: {type: string}}
+        poison_flags: {type: array, items: {type: string}, description: "Rule IDs triggered by write-side poisoning detection."}
 
     # ---- teams and users
     Team:

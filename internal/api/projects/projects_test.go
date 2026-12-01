@@ -73,31 +73,32 @@ func TestSettings(t *testing.T) {
 	var s service.ProjectSettingsView
 	c.Do("GET", path, nil).Want(200).JSON(&s)
 	want := service.ProjectSettingsView{InjectBudgetTokens: 1500, PromptBudgetTokens: 800, AutoInjectLimit: 8,
-		Extraction: "on", AgentWriteReview: false, InjectTrust: "any", Decay: "flag", DecayDays: 90}
+		Extraction: "on", AgentWriteReview: false, InjectTrust: "any", Decay: "flag", DecayDays: 90, PoisonDefense: domain.PoisonDefenseReview}
 	if s != want {
 		t.Errorf("defaults = %+v", s)
 	}
 	c.Do("PUT", path, map[string]any{"inject_budget_tokens": 2000, "auto_inject_limit": 3, "extraction": "review",
-		"agent_write_review": true, "inject_trust": "human", "decay": "demote", "decay_days": 30}).Want(200).JSON(&s)
+		"agent_write_review": true, "inject_trust": "human", "decay": "demote", "decay_days": 30, "poison_defense": "warn"}).Want(200).JSON(&s)
 	want = service.ProjectSettingsView{InjectBudgetTokens: 2000, PromptBudgetTokens: 800, AutoInjectLimit: 3,
-		Extraction: "review", AgentWriteReview: true, InjectTrust: "human", Decay: "demote", DecayDays: 30}
+		Extraction: "review", AgentWriteReview: true, InjectTrust: "human", Decay: "demote", DecayDays: 30, PoisonDefense: domain.PoisonDefenseWarn}
 	if s != want {
 		t.Errorf("after put = %+v", s)
 	}
 	// Stored as domain overrides, readable through the policy.
 	pol, _, err := e.App.Projects.Policy(e.Ctx, e.Alice, e.Project.ID)
 	e.Must(err)
-	if !pol.AutoCapture || !pol.AutoCaptureReview || !pol.AgentWriteReview || pol.InjectMinTrust != domain.TrustHuman || pol.SessionStartBudget != 2000 {
+	if !pol.AutoCapture || !pol.AutoCaptureReview || !pol.AgentWriteReview || pol.InjectMinTrust != domain.TrustHuman || pol.SessionStartBudget != 2000 || pol.PoisonDefense != domain.PoisonDefenseWarn {
 		t.Errorf("policy = %+v", pol)
 	}
 	// PUT replaces: omitted fields revert to defaults.
 	c.Do("PUT", path, map[string]any{"extraction": "off"}).Want(200).JSON(&s)
-	if s.Extraction != "off" || s.InjectBudgetTokens != 1500 || s.AgentWriteReview {
+	if s.Extraction != "off" || s.InjectBudgetTokens != 1500 || s.AgentWriteReview || s.PoisonDefense != domain.PoisonDefenseReview {
 		t.Errorf("replace = %+v", s)
 	}
 	for _, bad := range []map[string]any{
 		{"extraction": "sometimes"}, {"inject_trust": "agents"}, {"auto_inject_limit": 0},
 		{"auto_inject_limit": 1000}, {"inject_budget_tokens": -1}, {"decay": "sometimes"}, {"decay_days": 0}, {"decay_days": 99999},
+		{"poison_defense": "block"},
 	} {
 		c.Do("PUT", path, bad).WantError(400, api.CodeInvalidArgument)
 	}
