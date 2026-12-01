@@ -106,7 +106,7 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 
 	ti := capture.TouchInput{Harness: h, ExternalID: in.SessionID, Cwd: in.Cwd, Model: in.Model}
 	if in.Quipu != nil {
-		ti.Repo, ti.Branch, ti.Root = in.Quipu.Repo, in.Quipu.Branch, in.Quipu.Root
+		ti.Repo, ti.Branch, ti.Commit, ti.Root = in.Quipu.Repo, in.Quipu.Branch, in.Quipu.Commit, in.Quipu.Root
 	}
 	if ti.Repo == "" && in.Cwd != "" && fromLoopback(req) {
 		// A local server can read the repository itself (http hooks carry
@@ -115,6 +115,9 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 			ti.Repo, ti.Root = gi.Remote, gi.Root
 			if ti.Branch == "" {
 				ti.Branch = gi.Branch
+			}
+			if ti.Commit == "" {
+				ti.Commit = gi.Commit
 			}
 		}
 	}

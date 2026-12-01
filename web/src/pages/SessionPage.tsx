@@ -7,7 +7,7 @@ import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Se
 import { useI18n } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
 import { budgetSegments, explainItem, extraSignals } from '../lib/injection'
-import { summary } from '../lib/util'
+import { shortCommit, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 import { extractionState, RepoBranch } from './InjectionsPage'
 
@@ -96,6 +96,11 @@ function SessionView({ s }: { s: SessionDetail }) {
           <Badge tone="brown">{s.harness}</Badge>
           {s.ended_at ? <Badge tone="muted">{t('sessions.ended')}</Badge> : <Badge tone="green">{t('sessions.open')}</Badge>}
           <RepoBranch repo={s.repo} branch={s.branch} />
+          {s.commit ? (
+            <code className="commit-sha" title={s.commit}>
+              {shortCommit(s.commit)}
+            </code>
+          ) : null}
         </div>
       </PageHeader>
 
@@ -135,6 +140,16 @@ function SessionView({ s }: { s: SessionDetail }) {
               <dd className="mono small">{s.repo || '—'}</dd>
               <dt>{t('memory.sourceBranch')}</dt>
               <dd className="mono small">{s.branch || '—'}</dd>
+              {s.commit ? (
+                <>
+                  <dt>{t('memory.sourceCommit')}</dt>
+                  <dd>
+                    <code className="commit-sha" title={s.commit}>
+                      {shortCommit(s.commit)}
+                    </code>
+                  </dd>
+                </>
+              ) : null}
               <dt>{t('memory.sourceCwd')}</dt>
               <dd className="mono small">{s.cwd || '—'}</dd>
               <dt>{t('session.project')}</dt>

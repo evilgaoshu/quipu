@@ -310,9 +310,19 @@ export function createHandlers(ctx: Ctx) {
       if (!content) return invalid('content must not be empty', 'content')
       if (Array.from(content).length > 4000) return invalid(`content is ${Array.from(content).length} characters; the limit is 4000`, 'content')
       const now = nowISO()
+      const src = b.source
+        ? {
+            ...(b.source.harness ? { harness: b.source.harness } : {}),
+            ...(b.source.repo ? { repo: b.source.repo } : {}),
+            ...(b.source.branch ? { branch: b.source.branch } : {}),
+            ...(b.source.commit ? { commit: b.source.commit.toLowerCase() } : {}),
+            ...(b.source.cwd ? { cwd: b.source.cwd } : {}),
+            ...(b.source.excerpt ? { excerpt: b.source.excerpt, excerpt_status: 'available' as const } : {}),
+          }
+        : {}
       const m: Memory = {
         id: nextId(db), project_id: pid, content, content_hash: hash(content), kind: b.kind, mode: b.mode ?? 'auto', status: 'active', trust: 'human',
-        scope: b.scope ?? {}, source: {}, created_by: me(), version: 1, use_count: 0, created_at: now, updated_at: now,
+        scope: b.scope ?? {}, source: src, created_by: me(), version: 1, use_count: 0, created_at: now, updated_at: now,
       }
       db.memories.push(m)
       pushVersion(m, 'create', b.reason ?? '')

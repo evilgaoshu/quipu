@@ -107,7 +107,7 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 |---|---|---|
 | GET | `/v1/memories` | 跨 project 列表：`?project_id=a,b`（省略为主体可读的全部 project；有不可读的返回 404），其余过滤和分页与下一行相同 |
 | GET | `/v1/projects/{id}/memories` | 需 read。过滤：`kind`、`mode`、`trust`、`status`（默认 `active`；`all` 为全部；agent 永远看不到 `deleted`）、`q`（关键词，走 FTS5，词之间 AND，结果仍按更新时间排序；相关性检索用 `/v1/search`）；多值用逗号或重复参数（`?kind=fact,note`）。按 `updated_at` 倒序，keyset 分页 → `{"items":[Memory],"next_cursor?"}` |
-| POST | `/v1/projects/{id}/memories` | 需 write。`{"content","kind","mode?":"auto","scope?":{"repos","paths","tags"},"source?":{"harness","repo","branch","cwd","excerpt"},"expires_at?","reason?"}` → 201 Memory；需要审核时 202。用户写入 `trust=human`，agent 写入 `trust=agent` 且 `source.agent_id` 为调用者 |
+| POST | `/v1/projects/{id}/memories` | 需 write。`{"content","kind","mode?":"auto","scope?":{"repos","paths","tags"},"source?":{"harness","repo","branch","commit","cwd","excerpt"},"expires_at?","reason?"}` → 201 Memory；需要审核时 202。用户写入 `trust=human`，agent 写入 `trust=agent` 且 `source.agent_id` 为调用者（未填 `source.harness` 时回落到 agent 自身的 `harness`） |
 | GET | `/v1/memories/{id}` | 需 read。Memory |
 | PATCH | `/v1/memories/{id}` | 需 update。`{"content?","kind?","mode?","scope?","reason?","expected_version?"}` → 200 Memory（版本 +1）；agent 改 `trust=human` 的记忆返回 202。用户修改会把 `trust` 置为 `human` |
 | POST | `/v1/memories/{id}/archive` | 需 update。`{"reason?"}`（可无请求体）→ 200 Memory / 202；已归档 409 |
@@ -126,6 +126,7 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 - v0.3 列表参数：`stale=true|false`（只要 / 排除 stale 的记忆，见"记忆衰减"）；`ids=a,b`（批量按 id 取，最多 200 个，省略 `status` 时返回任何状态，agent 仍看不到 `deleted`；不可读或不存在的 id 直接略过）。
 - v0.3 `POST /v1/projects/{id}/memories` 可带 `"supersedes":["<memory id>",…]`（最多 10 个）：新记忆取代这些记忆，需要被取代记忆所在 project 的 update。新记忆直接生效时立即记录关系；需要审核时（含 agent 取代 `trust=human` 的记忆——这种情况**一律**进审核）关系放在审核项的 `proposed.supersedes` 里，批准时才记录。
 - v0.3 Memory 派生字段：`stale`（bool，见"记忆衰减"）、`superseded_by`（string 数组：取代它的记忆 id 列表，可能多个；只算 `active`/`archived` 的取代者）。两者不写入版本快照。
+- v1.1 记忆来源（#47）：`source` 新增 `commit?`（写入/提炼时的 git commit SHA，4–64 位十六进制小写）及派生字段 `agent_name?`、`session_accessible?`（`true` 表示调用者有权访问 `GET /v1/sessions/{session_id}`）、`excerpt_status?`（`available|expired|restricted`，仅当记录过原文片段时出现）。来源元数据跟随记忆 read 权限；关联了会话（`source.session_id` 非空）的原文片段 `source.excerpt` 已做秘钥脱敏，并额外受两个约束：① **会话保留期**（`[capture] retain_days` 到期或 `retain="none"` 时原文清除、只留引用，`excerpt_status="expired"`；`memory_versions.snapshot` 也不复制会话原文）；② **会话读权限**（仅会话所属 agent 本身、其属主用户或系统可读；无权调用者不返回 `excerpt`，返回 `excerpt_status="restricted"`，并重算 `redactions`）。
 
 ### 提升（个人记忆 → 团队记忆）
 
@@ -199,8 +200,8 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 | 工具 | 权限 | 说明 |
 |---|---|---|
 | `project_list(repo?, cwd?)` | — | 可访问的 project、有效权限、绑定；给了 `repo`/`cwd` 时额外返回 `default_write_project`（`memory_add` 不指定 project 时会写入哪里）或 `default_write_error` |
-| `memory_get(id, include_history?)` | read | 正文、来源、版本号；v0.3 加 `relations:[{"type","direction":"outgoing|incoming","other_id","other_content","other_status","effective?","note?"}]`（只含调用者能读的另一端）；`memory.stale`、`memory.superseded_by`；`include_history` 返回版本历史（新的在前）。调用会记一次注入命中（见"统计"） |
-| `memory_add(content, kind, mode?, project?, scope?, repo?, cwd?, branch?, session_id?, reason?, supersedes?)` | write | → `{"status":"created|pending_review|duplicate","memory","project":{"id","name","reason"},"review_id?","message"}`。同一 project 内已有正文相同（忽略大小写和空白）的 active/pending 记忆时不写入，返回 `duplicate`。`supersedes`（v0.3）规则同 REST：仍受审核策略约束，取代 `trust=human` 的记忆一律 `pending_review` |
+| `memory_get(id, include_history?)` | read | 正文、来源（含 `agent_name`、`commit`、`session_accessible`、`excerpt_status`，会话原文受保留期与会话读权限约束）、版本号；v0.3 加 `relations:[{"type","direction":"outgoing|incoming","other_id","other_content","other_status","effective?","note?"}]`（只含调用者能读的另一端）；`memory.stale`、`memory.superseded_by`；`include_history` 返回版本历史（新的在前）。调用会记一次注入命中（见"统计"） |
+| `memory_add(content, kind, mode?, project?, scope?, repo?, cwd?, branch?, commit?, session_id?, reason?, supersedes?)` | write | → `{"status":"created|pending_review|duplicate","memory","project":{"id","name","reason"},"review_id?","message"}`。同一 project 内已有正文相同（忽略大小写和空白）的 active/pending 记忆时不写入，返回 `duplicate`。`supersedes`（v0.3）规则同 REST：仍受审核策略约束，取代 `trust=human` 的记忆一律 `pending_review` |
 | `memory_update(id, reason, content?, kind?, mode?, scope?, expected_version?)` | update | `reason` 必填。`trust=human` 的记忆进入审核：`status=pending_review`，记忆不变 |
 | `memory_archive(id, reason)` | update | `reason` 必填；`trust=human` 的记忆进入审核 |
 | `memory_search(...)` | read | 检索 agent 负责 |
@@ -251,7 +252,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 `harness` = `claude-code` | `codex` | `gemini-cli`。**只接受 Agent API Key**（用户主体 403）。请求体就是 harness 原样的 hook 输入 JSON（`session_id`、`transcript_path`、`cwd`、`hook_event_name`、`prompt`、`last_assistant_message` / `prompt_response`、`source`、`reason`、Codex 的 `turn_id`、`model` …，未知字段忽略），上限 4 MiB。所以 Claude Code 的 `type: http` hook 可以直接 POST 到这里。`quipu hook` 客户端会再附加一个 `quipu` 字段：
 
 ```json
-"quipu": {"client": "quipu-hook/0.1.0", "repo": "github.com/org/repo", "branch": "main", "root": "/abs/repo",
+"quipu": {"client": "quipu-hook/0.1.0", "repo": "github.com/org/repo", "branch": "main", "commit": "daed53e…", "root": "/abs/repo",
           "transcript": true, "offset_from": 1200, "offset_to": 5310,
           "messages": [{"role": "user|assistant|tool", "content": "…（已在本地脱敏）", "at": "…"}],
           "redactions": ["aws_access_key"]}
@@ -280,7 +281,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 
 用户看自己名下所有 agent 的会话，agent 只看自己的。`?agent_id=&limit=&cursor=`，按 `last_seen_at` 倒序，keyset 分页 → `{"items":[SessionView],"next_cursor?"}`。
 
-**SessionView**：`{"id","agent_id","agent_name","harness","external_id","repo","branch","cwd","project_id?","personal_project_id?","meta","started_at","last_seen_at","ended_at?","last_event_offset","extracted_seq","last_extracted_at?","events":{"count","max_seq","tokens","unextracted_count","unextracted_tokens","unextracted_user_messages"},"injections":N,"last_extraction?":{"id","status":"ok|failed|skipped","proposed","error?","created_at"}}`（`last_extraction` 为 v0.3，最近一次提炼运行，含失败）。`project_id` 接收仓库知识，`personal_project_id` 接收用户偏好（可能是同一个）。
+**SessionView**：`{"id","agent_id","agent_name","harness","external_id","repo","branch","commit?","cwd","project_id?","personal_project_id?","meta","started_at","last_seen_at","ended_at?","last_event_offset","extracted_seq","last_extracted_at?","events":{"count","max_seq","tokens","unextracted_count","unextracted_tokens","unextracted_user_messages"},"injections":N,"last_extraction?":{"id","status":"ok|failed|skipped","proposed","error?","created_at"}}`（`last_extraction` 为 v0.3，最近一次提炼运行，含失败）。`project_id` 接收仓库知识，`personal_project_id` 接收用户偏好（可能是同一个）。
 
 ### `GET /v1/sessions/{id}`
 

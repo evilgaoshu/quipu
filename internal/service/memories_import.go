@@ -655,11 +655,19 @@ func (im *importer) sanitizeSource(ctx context.Context, src *domain.Source) erro
 	}
 	if src.SessionID != "" {
 		var n int
-		if err := im.q.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE id = ?`, src.SessionID).Scan(&n); err != nil {
+		if err := im.q.QueryRow(ctx, `SELECT count(*) FROM sessions s JOIN agents a ON a.id = s.agent_id
+			WHERE s.id = ? AND a.user_id = ?`, src.SessionID, im.p.UserID).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
 			src.SessionID = ""
+		}
+	}
+	if src.Commit != "" {
+		if c, err := domain.NormalizeCommit(src.Commit); err == nil {
+			src.Commit = c
+		} else {
+			src.Commit = ""
 		}
 	}
 	return nil
@@ -763,10 +771,20 @@ func (s *MemoryService) Export(ctx context.Context, p *domain.Principal, in Expo
 			if err != nil {
 				return nil, err
 			}
+			if err := s.DecorateProvenance(ctx, p, rows...); err != nil {
+				return nil, err
+			}
 			for _, m := range rows {
 				em := ExportMemory{Memory: m}
 				if in.Versions {
 					if em.Versions, err = s.st.ListVersions(ctx, m.ID); err != nil {
+						return nil, err
+					}
+					snaps := make([]*domain.Memory, len(em.Versions))
+					for i := range em.Versions {
+						snaps[i] = &em.Versions[i].Snapshot
+					}
+					if err := s.DecorateProvenance(ctx, p, snaps...); err != nil {
 						return nil, err
 					}
 				}

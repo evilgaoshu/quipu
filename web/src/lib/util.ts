@@ -56,6 +56,18 @@ export function agentName(agents: Agent[] | undefined, id: string | undefined): 
   return agents?.find((a) => a.id === id)?.name
 }
 
+/** Short 7-character display form of a git commit SHA. */
+export function shortCommit(sha: string | undefined): string {
+  if (!sha) return ''
+  return sha.length > 7 ? sha.slice(0, 7) : sha
+}
+
+/** Short display form of a long ULID or session identifier. */
+export function shortId(s: string | undefined): string {
+  if (!s) return ''
+  return s.length > 12 ? `${s.slice(0, 8)}…` : s
+}
+
 export const SOFT_LIMIT = 1000
 export const HARD_LIMIT = 4000
 

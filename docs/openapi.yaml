@@ -2799,12 +2799,16 @@ components:
       description: Provenance.
       properties:
         agent_id: {type: string}
+        agent_name: {type: string, description: "Display name of the writing agent (derived; empty when deleted)."}
         session_id: {type: string}
+        session_accessible: {type: boolean, description: "Derived: true when the caller has permission to read the source session (GET /v1/sessions/{session_id})."}
         harness: {type: string}
         repo: {type: string}
         branch: {type: string}
+        commit: {type: string, description: "Git commit SHA at capture or write time."}
         cwd: {type: string}
-        excerpt: {type: string, description: Evidence from the session (redacted).}
+        excerpt: {type: string, description: "Redacted verbatim snippet from the source session (omitted when expired or when the caller lacks session read permission)."}
+        excerpt_status: {type: string, enum: [available, expired, restricted], description: "Derived availability of excerpt when one was recorded."}
     PromotionRef:
       type: object
       required: [memory_id, project_id, at, actor]
@@ -2865,6 +2869,7 @@ components:
         harness: {type: string}
         repo: {type: string}
         branch: {type: string}
+        commit: {type: string, description: "Git commit SHA (4-64 hexadecimal characters)."}
         cwd: {type: string}
         excerpt: {type: string}
     MemoryCreate:
@@ -3202,6 +3207,7 @@ components:
         client: {type: string}
         repo: {type: string}
         branch: {type: string}
+        commit: {type: string}
         root: {type: string}
         transcript: {type: boolean}
         offset_from: {type: integer}
@@ -3247,6 +3253,7 @@ components:
         external_id: {type: string, description: The harness's session id.}
         repo: {type: string}
         branch: {type: string}
+        commit: {type: string, description: "Git commit SHA reported by hooks."}
         cwd: {type: string}
         project_id: {type: string, description: Receives repository knowledge.}
         personal_project_id: {type: string, description: Receives the user's preferences.}
@@ -3293,6 +3300,7 @@ components:
         external_id: {type: string}
         repo: {type: string}
         branch: {type: string}
+        commit: {type: string, description: "Git commit SHA reported by hooks."}
         cwd: {type: string}
         project_id: {type: string}
         personal_project_id: {type: string}

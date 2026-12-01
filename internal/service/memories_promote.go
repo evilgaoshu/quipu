@@ -178,5 +178,8 @@ func (s *MemoryService) Promote(ctx context.Context, p *domain.Principal, id str
 	if res.Source, err = s.st.GetMemory(ctx, srcID); err != nil {
 		return nil, err
 	}
+	if err := s.DecorateProvenance(ctx, p, res.Memory, res.Source); err != nil {
+		return nil, err
+	}
 	return res, nil
 }

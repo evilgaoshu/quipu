@@ -126,15 +126,36 @@ func (s Scope) Normalize() Scope {
 	}
 }
 
+// ExcerptStatus describes why Source.Excerpt is present or absent for the caller.
+type ExcerptStatus string
+
+// Excerpt statuses.
+const (
+	ExcerptAvailable  ExcerptStatus = "available"
+	ExcerptExpired    ExcerptStatus = "expired"
+	ExcerptRestricted ExcerptStatus = "restricted"
+)
+
 // Source is a memory's provenance.
 type Source struct {
 	AgentID   string `json:"agent_id,omitempty"`
+	AgentName string `json:"agent_name,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
-	Excerpt   string `json:"excerpt,omitempty"`
+	// SessionAccessible reports whether the caller has permission to read
+	// the source session (GET /v1/sessions/{session_id}). Derived at read time.
+	SessionAccessible bool   `json:"session_accessible,omitempty"`
+	Harness           string `json:"harness,omitempty"`
+	Repo              string `json:"repo,omitempty"`
+	Branch            string `json:"branch,omitempty"`
+	Commit            string `json:"commit,omitempty"`
+	Cwd               string `json:"cwd,omitempty"`
+	Excerpt           string `json:"excerpt,omitempty"`
+	// ExcerptStatus explains the state of Excerpt when an excerpt was
+	// recorded ("available", "expired", or "restricted"). Derived at read time.
+	ExcerptStatus ExcerptStatus `json:"excerpt_status,omitempty"`
+	// ExcerptExpiresAt is when a session-backed excerpt expires under the
+	// capture retention policy. Internal storage metadata.
+	ExcerptExpiresAt *time.Time `json:"-"`
 }
 
 // Memory is a single short, self-contained statement.
@@ -176,10 +197,13 @@ type Memory struct {
 }
 
 // ClearDerived resets the fields computed at read time that do not belong
-// in version snapshots (stale, superseded_by).
+// in version snapshots (stale, superseded_by, derived source display fields).
 func (m *Memory) ClearDerived() {
 	m.Stale = false
 	m.SupersededBy = nil
+	m.Source.AgentName = ""
+	m.Source.SessionAccessible = false
+	m.Source.ExcerptStatus = ""
 }
 
 // RelationType is the type of a memory relation (design §4.4).
@@ -303,6 +327,25 @@ func ContentHash(content string) string {
 	norm := strings.ToLower(strings.Join(strings.Fields(content), " "))
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:])
+}
+
+// NormalizeCommit trims, lowercases and validates a git commit SHA (4-64
+// hexadecimal characters). An empty string is allowed and returned as "".
+func NormalizeCommit(s string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return "", nil
+	}
+	if len(s) < 4 || len(s) > 64 {
+		return "", InvalidFieldf("source.commit", "commit must be 4 to 64 hexadecimal characters")
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", InvalidFieldf("source.commit", "commit must be hexadecimal")
+		}
+	}
+	return s, nil
 }
 
 // TruncateRunes shortens s to at most n characters.

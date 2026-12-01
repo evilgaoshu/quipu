@@ -15,9 +15,10 @@ const (
 // CaptureConfig controls session capture and automatic extraction
 // (internal/capture, internal/extract).
 type CaptureConfig struct {
-	// Retain is "days" (keep raw session fragments for RetainDays) or
-	// "none" (delete them right after extraction; only the extracted
-	// memories and their redacted evidence remain).
+	// Retain is "days" (keep raw session fragments and session excerpts for
+	// RetainDays) or "none" (delete raw fragments right after extraction and
+	// do not keep verbatim session excerpts, leaving only the provenance
+	// reference).
 	Retain string `toml:"retain" env:"QUIPU_CAPTURE_RETAIN"`
 	// RetainDays is how long raw (redacted) session fragments are kept.
 	RetainDays int `toml:"retain_days" env:"QUIPU_CAPTURE_RETAIN_DAYS"`

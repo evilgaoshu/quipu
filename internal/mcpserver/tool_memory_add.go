@@ -23,6 +23,7 @@ type MemoryAddInput struct {
 	Repo       string      `json:"repo,omitempty" jsonschema:"git remote of the current repository (e.g. the output of: git remote get-url origin); used to choose the project and recorded as provenance"`
 	Cwd        string      `json:"cwd,omitempty" jsonschema:"absolute path of the current working directory; used to choose the project"`
 	Branch     string      `json:"branch,omitempty" jsonschema:"current git branch, recorded as provenance"`
+	Commit     string      `json:"commit,omitempty" jsonschema:"current git commit SHA, recorded as provenance"`
 	SessionID  string      `json:"session_id,omitempty" jsonschema:"the harness session id, if known; links the memory to the session reported by Quipu hooks"`
 	Reason     string      `json:"reason,omitempty" jsonschema:"why this is worth remembering (shown in the version history)"`
 	Supersedes []string    `json:"supersedes,omitempty" jsonschema:"ids of existing memories this one replaces (they stop being injected once this memory is active); replacing a human-confirmed memory always goes to review"`
@@ -48,7 +49,7 @@ If an identical memory already exists, nothing is written and status is "duplica
 		if !kind.Valid() {
 			return MemoryWriteOutput{}, domain.Invalidf("kind %q: want fact, preference, decision, procedure or note", in.Kind)
 		}
-		wc, src := workContext(ctx, a, p, WorkArgs{Repo: in.Repo, Cwd: in.Cwd, Branch: in.Branch, SessionID: in.SessionID})
+		wc, src := workContext(ctx, a, p, WorkArgs{Repo: in.Repo, Cwd: in.Cwd, Branch: in.Branch, Commit: in.Commit, SessionID: in.SessionID})
 		ref := &projectRef{}
 		if strings.TrimSpace(in.Project) != "" {
 			pa, err := a.Projects.Find(ctx, p, strings.TrimSpace(in.Project))

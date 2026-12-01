@@ -17,9 +17,25 @@ describe('memory list', () => {
     expect(within(first).getByText('Fact')).toBeInTheDocument()
     expect(await within(first).findByText('claude-code@laptop')).toBeInTheDocument()
     expect(within(first).getByText('github.com/evilgaoshu/quipu @ main')).toBeInTheDocument()
+    expect(within(first).getByText('claude-code')).toBeInTheDocument()
+    expect(within(first).getByText('a1b2c3d')).toHaveAttribute('title', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')
+    expect(within(first).getByRole('link', { name: 'Session' })).toHaveAttribute('href', `/injections/${testDB.sessions[0]!.id}`)
     expect(within(first).getByText('41')).toBeInTheDocument()
     // Archived and pending memories are not in the default (active) view.
     expect(screen.queryByText(/0\.0\.0\.0:8080/)).toBeNull()
+  })
+
+  it('shows non-linked provenance indicators for another user’s session in a team project', async () => {
+    const handbook = testDB.projects.find((p) => p.name === 'platform-handbook')!
+    const { user } = renderApp('/memories')
+    await screen.findByRole('table', { name: 'Memories in quipu' })
+    await user.selectOptions(screen.getByLabelText('Project'), handbook.id)
+    const table = await screen.findByRole('table', { name: 'Memories in platform-handbook' })
+    const row = within(table).getByRole('link', { name: /Every public endpoint/ }).closest('tr')!
+    expect(within(row).getByText('claude-code@alice')).toBeInTheDocument()
+    expect(within(row).getByText('7c6b5a4')).toHaveAttribute('title', '7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3')
+    expect(within(row).getByText('Session')).toBeInTheDocument()
+    expect(within(row).queryByRole('link', { name: 'Session' })).toBeNull()
   })
 
   it('filters by kind, trust and status through the URL', async () => {

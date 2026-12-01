@@ -146,18 +146,22 @@ interface SeedMemory {
   agent?: number
   repo?: string
   branch?: string
+  commit?: string
   uses: number
   ago: number
   history: { content: string; by: 'user' | number; op?: VersionOp; reason?: string; ago: number; kind?: MemoryKind; mode?: MemoryMode }[]
   excerpt?: string
+  excerptStatus?: 'available' | 'expired' | 'restricted'
 }
 
 const REPO = 'github.com/evilgaoshu/quipu'
 
 const SEED: SeedMemory[] = [
   {
-    project: 0, kind: 'fact', mode: 'pinned', trust: 'human', agent: 0, repo: REPO, branch: 'main', uses: 41, ago: 60 * 3,
-    excerpt: 'user: never run the build on this laptop, everything heavy goes to the build box',
+    project: 0, kind: 'fact', mode: 'pinned', trust: 'human', agent: 0, repo: REPO, branch: 'main',
+    commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', uses: 41, ago: 60 * 3,
+    excerpt: 'user: never run the build on this laptop, everything heavy goes to the build box (token [REDACTED:openai_key])',
+    excerptStatus: 'available',
     history: [
       { content: 'Builds and tests run on the remote build machine, not locally.', by: 0, ago: 60 * 24 * 9 },
       { content: 'Heavy work (builds, tests, npm install) runs on the remote build machine; the laptop only edits code and runs git.', by: 'user', reason: 'Be explicit about which tasks', ago: 60 * 24 * 4 },
@@ -165,14 +169,16 @@ const SEED: SeedMemory[] = [
     ],
   },
   {
-    project: 0, kind: 'decision', mode: 'auto', trust: 'human', agent: 1, repo: REPO, branch: 'main', uses: 17, ago: 60 * 26,
+    project: 0, kind: 'decision', mode: 'auto', trust: 'human', agent: 1, repo: REPO, branch: 'main',
+    commit: '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432', excerptStatus: 'expired', uses: 17, ago: 60 * 26,
     history: [
       { content: 'SQLite (modernc.org/sqlite, pure Go) is the primary store so the binary builds with CGO_ENABLED=0. Qdrant stays optional behind internal/index.', by: 1, ago: 60 * 24 * 6 },
       { content: 'SQLite (modernc.org/sqlite, pure Go) is the primary store so the binary builds with CGO_ENABLED=0. Qdrant stays optional behind internal/index.', by: 'user', op: 'approve', reason: 'confirmed', ago: 60 * 26 },
     ],
   },
   {
-    project: 0, kind: 'preference', mode: 'auto', trust: 'agent', agent: 1, repo: REPO, branch: 'feat/web-ui', uses: 9, ago: 60 * 5,
+    project: 0, kind: 'preference', mode: 'auto', trust: 'agent', agent: 1, repo: REPO, branch: 'feat/web-ui',
+    commit: 'deadbeef1234567890abcdef1234567890abcdef', uses: 9, ago: 60 * 5,
     history: [
       { content: 'Commit messages follow Conventional Commits.', by: 1, ago: 60 * 24 * 2 },
       { content: 'Commit messages follow Conventional Commits and end with a Co-Authored-By trailer.', by: 1, reason: 'User corrected the trailer rule', ago: 60 * 5 },
@@ -351,7 +357,17 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
       id, project_id: projectIds[s.project]!, content: last.content, content_hash: hash(last.content),
       kind: s.kind, mode: s.mode, status: s.status ?? 'active', trust: s.trust, scope: {},
       source: s.agent !== undefined
-        ? { agent_id: agentIds[s.agent], harness: db.agents[s.agent]!.harness, repo: s.repo, branch: s.branch, session_id: 'sess_' + id.slice(-6).toLowerCase(), cwd: '~/src/quipu', ...(s.excerpt ? { excerpt: s.excerpt } : {}) }
+        ? {
+            agent_id: agentIds[s.agent],
+            agent_name: db.agents[s.agent]!.name,
+            harness: db.agents[s.agent]!.harness,
+            repo: s.repo,
+            branch: s.branch,
+            ...(s.commit ? { commit: s.commit } : {}),
+            cwd: '~/src/quipu',
+            ...(s.excerpt ? { excerpt: s.excerpt } : {}),
+            ...(s.excerptStatus ? { excerpt_status: s.excerptStatus } : {}),
+          }
         : {},
       created_by: actorOf(first.by), version: s.history.length, use_count: s.uses,
       ...(s.uses ? { last_used_at: isoAgo(db, Math.max(5, s.ago / 3)) } : {}),
@@ -512,7 +528,18 @@ function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agen
   db.versions.push({ id: nextId(db), memory_id: copy.id, version: 1, op: 'create', snapshot: { ...copy }, actor: { type: 'user', id: userId }, reason: `promoted from m:${src.id}`, created_at: copy.created_at })
   const teamMem: Memory = {
     id: nextId(db), project_id: handbook.id, content: 'Every public endpoint needs an entry in docs/api.md before it is merged.', content_hash: hash('x'),
-    kind: 'decision', mode: 'pinned', status: 'active', trust: 'human', scope: {}, source: {}, created_by: { type: 'user', id: alice.id },
+    kind: 'decision', mode: 'pinned', status: 'active', trust: 'human', scope: {},
+    source: {
+      agent_id: '01JQ8ZALICEAGENT0000000001',
+      agent_name: 'claude-code@alice',
+      harness: 'claude-code',
+      session_id: '01JQ8ZALICESESS00000000001',
+      repo: 'github.com/evilgaoshu/quipu',
+      branch: 'feat/api-docs',
+      commit: '7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3',
+      excerpt_status: 'restricted',
+    },
+    created_by: { type: 'user', id: alice.id },
     version: 1, use_count: 5, created_at: isoAgo(db, 60 * 24 * 10), updated_at: isoAgo(db, 60 * 24 * 10),
   }
   db.memories.push(teamMem)
@@ -533,14 +560,23 @@ function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agen
     return v
   }
   const s1 = session(a0, 'claude-code', {
-    branch: 'feat/web-ui', started: 180, seen: 20, extracted_seq: 36, last_extracted_at: isoAgo(db, 70), last_event_offset: 48211,
+    branch: 'feat/web-ui', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', started: 180, seen: 20, extracted_seq: 36, last_extracted_at: isoAgo(db, 70), last_event_offset: 48211,
     events: { count: 42, max_seq: 42, tokens: 18240, unextracted_count: 6, unextracted_tokens: 2310, unextracted_user_messages: 2 },
   })
   const s2 = session(a1, 'codex', {
-    started: 60 * 26, seen: 60 * 24, ended_at: isoAgo(db, 60 * 24), extracted_seq: 18, last_extracted_at: isoAgo(db, 60 * 24 - 5), cwd: '/root/work/quipu',
+    commit: '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432', started: 60 * 26, seen: 60 * 24, ended_at: isoAgo(db, 60 * 24), extracted_seq: 18, last_extracted_at: isoAgo(db, 60 * 24 - 5), cwd: '/root/work/quipu',
     events: { count: 18, max_seq: 18, tokens: 9120, unextracted_count: 0, unextracted_tokens: 0, unextracted_user_messages: 0 },
   })
   session(a2, 'gemini-cli', { repo: '', branch: '', cwd: '/home/dev', project_id: ids.p1, personal_project_id: ids.p1, started: 60 * 50, seen: 60 * 49, ended_at: isoAgo(db, 60 * 49) })
+
+  // Wire seeded agent memories to real seeded sessions so provenance links work end-to-end.
+  const sessionByAgent: Record<string, string> = { [a0]: s1.id, [a1]: s2.id }
+  for (const mem of db.memories) {
+    if (mem.source.agent_id && !mem.source.session_id && sessionByAgent[mem.source.agent_id]) {
+      mem.source.session_id = sessionByAgent[mem.source.agent_id]
+      mem.source.session_accessible = true
+    }
+  }
 
   const item = (mi: number, tokens: number, score: number, reason: string, signals: Record<string, unknown>) => ({
     id: m(mi).id, project_id: m(mi).project_id, mode: m(mi).mode, tokens, score, reason, signals,

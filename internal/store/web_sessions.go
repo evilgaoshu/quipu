@@ -158,6 +158,7 @@ type HarnessSessionContext struct {
 	Harness string
 	Repo    string
 	Branch  string
+	Commit  string
 	Cwd     string
 }
 
@@ -165,9 +166,9 @@ type HarnessSessionContext struct {
 // the harness's own session id. ok is false if none is recorded.
 func (q *Q) LookupHarnessSession(ctx context.Context, agentID, externalID string) (*HarnessSessionContext, bool, error) {
 	var h HarnessSessionContext
-	err := q.db.QueryRowContext(ctx, `SELECT id, harness, repo, branch, cwd FROM sessions
+	err := q.db.QueryRowContext(ctx, `SELECT id, harness, repo, branch, commit_sha, cwd FROM sessions
 		WHERE agent_id = ? AND external_id = ? ORDER BY last_seen_at DESC LIMIT 1`, agentID, externalID).
-		Scan(&h.ID, &h.Harness, &h.Repo, &h.Branch, &h.Cwd)
+		Scan(&h.ID, &h.Harness, &h.Repo, &h.Branch, &h.Commit, &h.Cwd)
 	if err == sql.ErrNoRows {
 		return nil, false, nil
 	}

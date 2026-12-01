@@ -151,4 +151,60 @@ describe('memory detail', () => {
     renderApp('/memories/01NOPE')
     expect(await screen.findByText('This memory does not exist or was deleted.')).toBeInTheDocument()
   })
+
+  it('displays full provenance with session link, commit and redacted excerpt', async () => {
+    const m = testDB.memories[0]!
+    const { user } = renderApp(`/memories/${m.id}`)
+    const src = await screen.findByRole('region', { name: 'Source' })
+    expect(await within(src).findByRole('link', { name: 'claude-code@laptop' })).toHaveAttribute('href', `/agents/${testDB.agents[0]!.id}`)
+    expect(within(src).getByText('claude-code')).toBeInTheDocument()
+    expect(within(src).getByText('github.com/evilgaoshu/quipu')).toBeInTheDocument()
+    expect(within(src).getByText('main')).toBeInTheDocument()
+    expect(within(src).getByText('a1b2c3d')).toHaveAttribute('title', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')
+    expect(within(src).getByText(/\[REDACTED:openai_key\]/)).toBeInTheDocument()
+    expect(within(src).getByText('Sensitive values were redacted.')).toBeInTheDocument()
+    const sessionLink = within(src).getByRole('link', { name: 'Open session' })
+    expect(sessionLink).toHaveAttribute('href', `/injections/${testDB.sessions[0]!.id}`)
+    await user.click(sessionLink)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Session of claude-code@laptop' })).toBeInTheDocument()
+  })
+
+  it('explains when a verbatim excerpt expired under session retention', async () => {
+    const m = testDB.memories[1]!
+    renderApp(`/memories/${m.id}`)
+    const src = await screen.findByRole('region', { name: 'Source' })
+    expect(within(src).getByRole('link', { name: 'Open session' })).toHaveAttribute('href', `/injections/${testDB.sessions[1]!.id}`)
+    expect(within(src).getByText('9f8e7d6')).toHaveAttribute('title', '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432')
+    expect(within(src).getByText('Original excerpt expired under the session retention policy.')).toBeInTheDocument()
+    expect(src.querySelector('blockquote')).toBeNull()
+  })
+
+  it('hides session link and excerpt when the caller lacks session permission', async () => {
+    const m = testDB.memories.find((x) => x.source.excerpt_status === 'restricted')!
+    renderApp(`/memories/${m.id}`)
+    const src = await screen.findByRole('region', { name: 'Source' })
+    expect(within(src).getByText('claude-code@alice')).toBeInTheDocument()
+    // Another user's agent and session must not be dead links.
+    expect(within(src).queryByRole('link', { name: 'claude-code@alice' })).toBeNull()
+    expect(within(src).queryByRole('link', { name: 'Open session' })).toBeNull()
+    expect(within(src).getByText('restricted')).toBeInTheDocument()
+    expect(within(src).getByText('7c6b5a4')).toHaveAttribute('title', '7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3')
+    expect(within(src).getByText('Original excerpt is hidden because you do not have access to the source session.')).toBeInTheDocument()
+  })
+
+  it('shows empty provenance state when no source is recorded', async () => {
+    const m = testDB.memories[3]!
+    renderApp(`/memories/${m.id}`)
+    const src = await screen.findByRole('region', { name: 'Source' })
+    expect(within(src).getByText('No source recorded.')).toBeInTheDocument()
+  })
+
+  it('renders provenance states in Chinese', async () => {
+    const m = testDB.memories[1]!
+    renderApp(`/memories/${m.id}`, { lang: 'zh' })
+    const src = await screen.findByRole('region', { name: '来源' })
+    expect(within(src).getByRole('link', { name: '查看会话' })).toHaveAttribute('href', `/injections/${testDB.sessions[1]!.id}`)
+    expect(within(src).getByText('Commit')).toBeInTheDocument()
+    expect(within(src).getByText('原文摘录已按会话保留策略过期清理。')).toBeInTheDocument()
+  })
 })

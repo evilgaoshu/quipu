@@ -219,8 +219,12 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			return run, err
 		}
 		run.Proposed += len(props)
+		chunkAt := x.now()
+		if len(chunk) > 0 && !chunk[0].CreatedAt.IsZero() {
+			chunkAt = chunk[0].CreatedAt
+		}
 		for _, pr := range props {
-			outcomes = append(outcomes, x.apply(ctx, p, sess, targets, pr))
+			outcomes = append(outcomes, x.apply(ctx, p, sess, targets, pr, chunkAt))
 		}
 	}
 	return finish(RunOK, "", last)

@@ -238,6 +238,8 @@ type ClientInfo struct {
 	Repo string `json:"repo,omitempty"`
 	// Branch is the current git branch.
 	Branch string `json:"branch,omitempty"`
+	// Commit is the current git HEAD commit SHA.
+	Commit string `json:"commit,omitempty"`
 	// Root is the repository root directory.
 	Root string `json:"root,omitempty"`
 	// Messages are new transcript messages since OffsetFrom, already

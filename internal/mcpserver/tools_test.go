@@ -85,9 +85,12 @@ type writeOut struct {
 		Trust     string `json:"trust"`
 		Version   int    `json:"version"`
 		Source    struct {
-			SessionID string `json:"session_id"`
-			Repo      string `json:"repo"`
-			Branch    string `json:"branch"`
+			AgentName         string `json:"agent_name"`
+			SessionID         string `json:"session_id"`
+			SessionAccessible bool   `json:"session_accessible"`
+			Repo              string `json:"repo"`
+			Branch            string `json:"branch"`
+			Commit            string `json:"commit"`
 		} `json:"source"`
 	} `json:"memory"`
 	Project struct {
@@ -263,15 +266,22 @@ func TestMemoryAddProjectResolution(t *testing.T) {
 		t.Errorf("project_list with repo = %+v", pl)
 	}
 
-	// The harness session id in _meta (Codex style) resolves repo and session.
+	// The harness session id in _meta (Codex style) resolves repo, branch, commit and session.
 	now := store.FormatTime(domain.Now())
-	_, err = e.App.Store.DB().Exec(`INSERT INTO sessions (id, agent_id, harness, external_id, repo, branch, cwd, started_at, last_seen_at)
-		VALUES ('S1', ?, 'codex', 'codex-session-1', 'github.com/org/app', 'feature', '/src/app', ?, ?)`, agentID, now, now)
+	_, err = e.App.Store.DB().Exec(`INSERT INTO sessions (id, agent_id, harness, external_id, repo, branch, commit_sha, cwd, started_at, last_seen_at)
+		VALUES ('S1', ?, 'codex', 'codex-session-1', 'github.com/org/app', 'feature', '0123456789abcdef0123456789abcdef01234567', '/src/app', ?, ?)`, agentID, now, now)
 	e.Must(err)
 	meta := map[string]any{"x-codex-turn-metadata": map[string]any{"session_id": "codex-session-1", "turn_id": "t1"}}
 	s.call("memory_add", map[string]any{"content": "Session-linked memory", "kind": "note"}, meta, fresh())
-	if out.Project.ID != repo.ID || out.Memory.Source.SessionID != "S1" || out.Memory.Source.Branch != "feature" {
+	if out.Project.ID != repo.ID || out.Memory.Source.SessionID != "S1" || out.Memory.Source.Branch != "feature" ||
+		out.Memory.Source.Commit != "0123456789abcdef0123456789abcdef01234567" || !out.Memory.Source.SessionAccessible ||
+		out.Memory.Source.AgentName == "" {
 		t.Errorf("via _meta = %+v", out)
+	}
+	// Explicit commit argument wins over session commit.
+	s.call("memory_add", map[string]any{"content": "Explicit commit memory", "kind": "note", "commit": "deadbeef1234"}, meta, fresh())
+	if out.Memory.Source.Commit != "deadbeef1234" {
+		t.Errorf("explicit commit = %+v", out.Memory.Source)
 	}
 	// Another agent's session id is not visible.
 	_, otherKey := e.Agent(e.Alice, "other", domain.PermWrite, e.Project, repo)

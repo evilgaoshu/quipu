@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/search"
 	"github.com/evilgaoshu/quipu/internal/secrets"
@@ -36,7 +37,7 @@ const (
 // proposes; this decides what is stored, where, and whether a person must
 // review it first.
 func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.HarnessSession,
-	targets map[string]*target, pr Proposal) Outcome {
+	targets map[string]*target, pr Proposal, chunkAt time.Time) Outcome {
 	op := strings.ToLower(strings.TrimSpace(pr.Op))
 	if op == "" {
 		op = "add"
@@ -161,10 +162,30 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	if len(notes) > 0 {
 		reason = strings.TrimSpace(reason + " [" + strings.Join(notes, "; ") + "]")
 	}
+	var excerptExp *time.Time
+	if evidence != "" {
+		switch {
+		case x.cfg.Retain == config.RetainNone:
+			// Raw fragments are dropped right after extraction; keep only the
+			// session reference, never an un-expired verbatim copy.
+			evidence = ""
+			now := x.now()
+			excerptExp = &now
+		case x.cfg.RetainDays > 0:
+			base := chunkAt
+			if base.IsZero() {
+				base = x.now()
+			}
+			exp := base.AddDate(0, 0, x.cfg.RetainDays)
+			excerptExp = &exp
+		}
+	}
 	in := service.CreateMemoryInput{
 		ProjectID: t.project.ID, Content: content, Kind: kind, Mode: mode, Scope: scope,
-		Source: domain.Source{SessionID: sess.ID, Harness: sess.Harness, Repo: sess.Repo, Branch: sess.Branch,
-			Cwd: sess.Cwd, Excerpt: evidence},
+		Source: domain.Source{
+			SessionID: sess.ID, Harness: sess.Harness, Repo: sess.Repo, Branch: sess.Branch,
+			Commit: sess.Commit, Cwd: sess.Cwd, Excerpt: evidence, ExcerptExpiresAt: excerptExp,
+		},
 		AutoCaptured: true, ForceReview: forceReview, Reason: domain.TruncateRunes("auto-extracted: "+reason, 1000),
 		Supersedes: supersedes, Related: related,
 	}

@@ -25,6 +25,10 @@ type HooksDeps struct {
 // capture sweeper (idle sessions, retention). Called by New after
 // initRetrieval.
 func (a *App) initHooks(ctx context.Context) error {
+	a.Memories.ConfigureRetention(a.Config.Capture)
+	if a.Search != nil {
+		a.Search.SetMemoryDecorator(a.Memories.DecorateProvenance)
+	}
 	cs := capture.New(a.Store, a.Authz, a.Projects, a.Jobs, a.Config.Capture, a.Logger)
 	inj := inject.New(a.Store, a.Authz, a.Search, a.Config.Inject, a.Logger)
 	x := extract.New(a.Store, a.Memories, cs, a.Search, func() provider.LLM { return a.LLM() }, a.Config.Capture, a.Logger)

@@ -9,6 +9,10 @@
           "description": "current git branch, recorded as provenance",
           "type": "string"
         },
+        "commit": {
+          "description": "current git commit SHA, recorded as provenance",
+          "type": "string"
+        },
         "content": {
           "description": "one short, self-contained statement that is still useful in future sessions (max 4000 characters, ideally under 1000); for decisions include the reason",
           "type": "string"
@@ -176,10 +180,22 @@
                 "agent_id": {
                   "type": "string"
                 },
+                "agent_name": {
+                  "type": "string"
+                },
                 "branch": {
                   "type": "string"
                 },
+                "commit": {
+                  "description": "git commit SHA at capture or write time",
+                  "type": "string"
+                },
                 "excerpt": {
+                  "description": "redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)",
+                  "type": "string"
+                },
+                "excerpt_status": {
+                  "description": "availability of excerpt when one was recorded: available, expired or restricted",
                   "type": "string"
                 },
                 "harness": {
@@ -187,6 +203,10 @@
                 },
                 "repo": {
                   "type": "string"
+                },
+                "session_accessible": {
+                  "description": "true when the caller has permission to read the source session",
+                  "type": "boolean"
                 },
                 "session_id": {
                   "type": "string"
@@ -404,10 +424,22 @@
                 "agent_id": {
                   "type": "string"
                 },
+                "agent_name": {
+                  "type": "string"
+                },
                 "branch": {
                   "type": "string"
                 },
+                "commit": {
+                  "description": "git commit SHA at capture or write time",
+                  "type": "string"
+                },
                 "excerpt": {
+                  "description": "redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)",
+                  "type": "string"
+                },
+                "excerpt_status": {
+                  "description": "availability of excerpt when one was recorded: available, expired or restricted",
                   "type": "string"
                 },
                 "harness": {
@@ -415,6 +447,10 @@
                 },
                 "repo": {
                   "type": "string"
+                },
+                "session_accessible": {
+                  "description": "true when the caller has permission to read the source session",
+                  "type": "boolean"
                 },
                 "session_id": {
                   "type": "string"
@@ -674,10 +710,22 @@
                 "agent_id": {
                   "type": "string"
                 },
+                "agent_name": {
+                  "type": "string"
+                },
                 "branch": {
                   "type": "string"
                 },
+                "commit": {
+                  "description": "git commit SHA at capture or write time",
+                  "type": "string"
+                },
                 "excerpt": {
+                  "description": "redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)",
+                  "type": "string"
+                },
+                "excerpt_status": {
+                  "description": "availability of excerpt when one was recorded: available, expired or restricted",
                   "type": "string"
                 },
                 "harness": {
@@ -685,6 +733,10 @@
                 },
                 "repo": {
                   "type": "string"
+                },
+                "session_accessible": {
+                  "description": "true when the caller has permission to read the source session",
+                  "type": "boolean"
                 },
                 "session_id": {
                   "type": "string"
@@ -918,10 +970,22 @@
                       "agent_id": {
                         "type": "string"
                       },
+                      "agent_name": {
+                        "type": "string"
+                      },
                       "branch": {
                         "type": "string"
                       },
+                      "commit": {
+                        "description": "git commit SHA at capture or write time",
+                        "type": "string"
+                      },
                       "excerpt": {
+                        "description": "redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)",
+                        "type": "string"
+                      },
+                      "excerpt_status": {
+                        "description": "availability of excerpt when one was recorded: available, expired or restricted",
                         "type": "string"
                       },
                       "harness": {
@@ -929,6 +993,10 @@
                       },
                       "repo": {
                         "type": "string"
+                      },
+                      "session_accessible": {
+                        "description": "true when the caller has permission to read the source session",
+                        "type": "boolean"
                       },
                       "session_id": {
                         "type": "string"
@@ -1187,10 +1255,22 @@
                 "agent_id": {
                   "type": "string"
                 },
+                "agent_name": {
+                  "type": "string"
+                },
                 "branch": {
                   "type": "string"
                 },
+                "commit": {
+                  "description": "git commit SHA at capture or write time",
+                  "type": "string"
+                },
                 "excerpt": {
+                  "description": "redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)",
+                  "type": "string"
+                },
+                "excerpt_status": {
+                  "description": "availability of excerpt when one was recorded: available, expired or restricted",
                   "type": "string"
                 },
                 "harness": {
@@ -1198,6 +1278,10 @@
                 },
                 "repo": {
                   "type": "string"
+                },
+                "session_accessible": {
+                  "description": "true when the caller has permission to read the source session",
+                  "type": "boolean"
                 },
                 "session_id": {
                   "type": "string"

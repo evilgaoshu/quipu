@@ -21,7 +21,7 @@ import {
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
-import { summary } from '../lib/util'
+import { shortCommit, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
 const STATUS_FILTER = [...STATUSES, 'all'] as const
@@ -69,15 +69,42 @@ function SourceCell({ m, agents, meId }: { m: Memory; agents: Agent[] | undefine
   let who: string
   // While the agent list loads, fall back to the harness instead of flashing "unknown".
   const unknown = agents ? t('source.unknownAgent') : (m.source.harness ?? '…')
-  if (m.source.agent_id) who = agent?.name ?? unknown
+  if (m.source.agent_name) who = m.source.agent_name
+  else if (m.source.agent_id) who = agent?.name ?? unknown
   else if (m.created_by.type === 'agent') who = agents?.find((a) => a.id === m.created_by.id)?.name ?? unknown
   else if (m.created_by.type === 'system') who = t('source.system')
   else who = m.created_by.id === meId ? t('actor.you') : t('source.person')
   const where = [m.source.repo, m.source.branch].filter(Boolean).join(' @ ')
+  const hasMeta = Boolean(m.source.harness || m.source.commit || m.source.session_id)
   return (
     <div className="source">
       <span>{who}</span>
       {where ? <span className="mono small muted">{where}</span> : null}
+      {hasMeta ? (
+        <div className="prov-chips">
+          {m.source.harness ? (
+            <span className="prov-chip prov-chip-harness" title={t('memory.sourceHarness')}>
+              {m.source.harness}
+            </span>
+          ) : null}
+          {m.source.commit ? (
+            <code className="prov-chip mono" title={m.source.commit}>
+              {shortCommit(m.source.commit)}
+            </code>
+          ) : null}
+          {m.source.session_id ? (
+            m.source.session_accessible ? (
+              <Link to={`/injections/${m.source.session_id}`} className="prov-chip prov-chip-session" title={t('memory.sourceSessionOpen')}>
+                {t('source.sessionBadge')}
+              </Link>
+            ) : (
+              <span className="prov-chip" title={m.source.session_id}>
+                {t('source.sessionBadge')}
+              </span>
+            )
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
