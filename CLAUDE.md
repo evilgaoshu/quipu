@@ -81,7 +81,11 @@ web/  site/  evals/  docs/  integrations/
 | 0070–0079 | v1.0 MCP OAuth 授权服务器与多机登录（0070 oauth：clients、grants、codes、tokens；`internal/oauth`） |
 | 0080–0089 | v1.1 管理后台安全：两步验证、强制改密、会话管理（#61–#63；0080 user_security：users.must_change_password、user_totp、user_recovery_codes、instance_settings；0081 web_session_security：web_session_security） |
 | 0090–0099 | v1.1 Qdrant 一等支持（#59） |
-| 0100+ | 之后按需分配，先在此表登记 |
+| 0100–0109 | #49 备份与恢复 |
+| 0110–0119 | #47 记忆来源 |
+| 0120–0129 | #48 记忆投毒防护 |
+| 0130–0139 | #58 公开 Demo（演示模式） |
+| 0140+ | 之后按需分配，先在此表登记 |
 
 分支可能以任意顺序合入，编号较小但未执行的迁移也会被执行，所以各区段的迁移只能依赖核心区段（0001–0009），不能依赖其他区段。
 
