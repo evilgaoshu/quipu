@@ -4,7 +4,7 @@
 GO        ?= go
 PKG       := github.com/evilgaoshu/quipu
 # Version without the leading "v" (the same form as GoReleaser's {{.Version}}).
-VERSION   ?= $(shell v=$$(git describe --tags --dirty 2>/dev/null); v=$${v\#v}; echo $${v:-dev})
+VERSION   ?= $(shell git describe --tags --dirty 2>/dev/null | sed 's/^v//' | grep . || echo dev)
 COMMIT    ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 DATE      ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS   := -s -w \

@@ -14,7 +14,7 @@
 - **HTTP**：标准库 `net/http`（Go 1.22+ 路由模式）。REST 在 `/v1`，MCP（Streamable HTTP，`github.com/modelcontextprotocol/go-sdk`）在 `/mcp`，Web UI 静态文件用 `go:embed` 挂在 `/`。
 - **Web UI**：`web/`，React + Vite + TypeScript，构建产物拷到 `internal/webui/dist` 再 embed。
 - **官网**：`site/`，静态站，部署到 de 上的 quipumem.com。
-- Go 版本：`go 1.25`（de 上是 `/usr/local/go/bin/go` 1.25.1）。
+- Go 版本：`go 1.25`（最低语言版本）；构建工具链由 go.mod 的 `toolchain go1.26.11` 指定（Go 1.25 已停止维护，标准库有已知漏洞）。de 上的 `/usr/local/go/bin/go` 会自动下载该工具链，发布时不要用 `GOTOOLCHAIN=local`。升级工具链后跑 `govulncheck ./...`。
 
 ## 目录
 
