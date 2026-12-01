@@ -86,6 +86,22 @@ func TestQueryTermsAndCap(t *testing.T) {
 	if fb := QueryTerms("is it not the"); len(fb) == 0 {
 		t.Error("all-stopword query returned empty")
 	}
+	// All-particle CJK query (> MaxQueryTerms unique bigrams) also applies the cap.
+	particles := []rune{'的', '了', '吗', '呢', '吧', '啊', '呀', '啦'}
+	var particleSeq strings.Builder
+	for _, a := range particles {
+		for _, b := range particles {
+			particleSeq.WriteRune(a)
+			particleSeq.WriteRune(b)
+			particleSeq.WriteByte(' ')
+		}
+	}
+	if len(Terms(particleSeq.String())) <= MaxQueryTerms {
+		t.Fatalf("test setup error: expected > %d particle bigrams", MaxQueryTerms)
+	}
+	if cappedParticles := QueryTerms(particleSeq.String()); len(cappedParticles) != MaxQueryTerms {
+		t.Errorf("all-particle fallback len = %d, want %d", len(cappedParticles), MaxQueryTerms)
+	}
 	// Long prompt (> MaxQueryTerms) is capped while preserving identifiers at the end.
 	var words []string
 	for i := 0; i < 60; i++ {

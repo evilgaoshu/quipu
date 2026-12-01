@@ -203,15 +203,15 @@ func IndexTokens(text string) []string {
 // longer terms.
 func QueryTerms(query string) []string {
 	raw := Terms(stripCJKParticles(query))
-	if len(raw) == 0 {
-		return Terms(query)
-	}
-	out := make([]string, 0, len(raw))
-	for _, t := range raw {
-		if IsStopword(t) {
-			continue
+	var out []string
+	if len(raw) > 0 {
+		out = make([]string, 0, len(raw))
+		for _, t := range raw {
+			if IsStopword(t) {
+				continue
+			}
+			out = append(out, t)
 		}
-		out = append(out, t)
 	}
 	if len(out) == 0 {
 		out = Terms(query)

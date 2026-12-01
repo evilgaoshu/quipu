@@ -88,3 +88,41 @@ func TestBuildSparseEmptyOrPunctuation(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSparseStopwordsAndCompoundPhrases(t *testing.T) {
+	doc := buildDocSparse("Configure client_max_body_size to 20m in nginx for ALM-7714.")
+	q := buildQuerySparse("what is the client_max_body_size for ALM-7714?")
+
+	hasIdx := func(sv sparseVector, tok string) bool {
+		id := sparseTokenID(tok)
+		for _, idx := range sv.Indices {
+			if idx == id {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Compound phrases are hashed identically in both doc and query sparse vectors
+	// and never collide with single tokens because they contain spaces.
+	for _, phrase := range []string{"client max body size", "alm 7714"} {
+		if !hasIdx(doc, phrase) {
+			t.Errorf("doc sparse missing compound phrase %q", phrase)
+		}
+		if !hasIdx(q, phrase) {
+			t.Errorf("query sparse missing compound phrase %q", phrase)
+		}
+	}
+
+	// Stopwords are filtered out of query sparse vectors.
+	for _, stop := range []string{"what", "is", "the", "for"} {
+		if hasIdx(q, stop) {
+			t.Errorf("stopword %q leaked into query sparse vector", stop)
+		}
+	}
+
+	// All-stopword query falls back instead of returning empty.
+	if buildQuerySparse("is it not the").empty() {
+		t.Error("all-stopword query returned empty sparse vector")
+	}
+}

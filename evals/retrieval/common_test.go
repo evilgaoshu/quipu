@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 	"github.com/evilgaoshu/quipu/evals/evalkit"
 	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/jobs"
 	"github.com/evilgaoshu/quipu/internal/search"
 	"github.com/evilgaoshu/quipu/internal/service"
 	"github.com/evilgaoshu/quipu/internal/store"
@@ -127,12 +129,14 @@ type ftsLegStats struct {
 
 // ftsDiagnostics holds per-query FTS hit statistics for:
 //   - ActiveLeg: items returned by internal/search with Signals.FTSRank > 0
-//   - StoreAND: raw FTS5 AND query (v1.0 semantics)
-//   - StoreOR: raw FTS5 OR+BM25 query (all segmented terms OR-ed)
+//   - StoreAND: raw FTS5 AND query (v1.0 semantics, textseg.MatchQuery)
+//   - StoreOR: raw naive FTS5 OR+BM25 query (all textseg.Terms OR-ed)
+//   - StoreFilteredOR: stopword-filtered FTS5 OR+BM25 (textseg.MatchAnyQuery)
 type ftsDiagnostics struct {
-	ActiveLeg ftsLegStats `json:"active_leg"`
-	StoreAND  ftsLegStats `json:"store_and"`
-	StoreOR   ftsLegStats `json:"store_or"`
+	ActiveLeg       ftsLegStats `json:"active_leg"`
+	StoreAND        ftsLegStats `json:"store_and"`
+	StoreOR         ftsLegStats `json:"store_or"`
+	StoreFilteredOR ftsLegStats `json:"store_filtered_or"`
 }
 
 type configResult struct {
@@ -258,12 +262,20 @@ func runEval(t testing.TB, name string, ftsWeight float64, mems []memoryRow, que
 func runEvalWithStrategy(t testing.TB, name string, strat evalStrategy, ftsWeight float64, mems []memoryRow, queries []queryRow, mutate ...func(*config.Config)) configResult {
 	t.Helper()
 	engineFTSWeight := ftsWeight
-	if strat == strategyPureVector || strat == strategyOldHybridAND {
+	ftsMode := ""
+	switch strat {
+	case strategyPureVector:
 		// Suppress FTS influence so Search returns the exact vector ranking from a.Index.
 		engineFTSWeight = 1e-9
+		ftsMode = search.FTSModeAND
+	case strategyOldHybridAND:
+		ftsMode = search.FTSModeAND
 	}
 	env := evalkit.NewEnv(t, append([]func(*config.Config){func(c *config.Config) {
 		c.Search.FTSWeight = engineFTSWeight
+		if ftsMode != "" {
+			c.Search.FTSMode = ftsMode
+		}
 		c.Search.QueryTimeout = config.Duration(30 * time.Second)
 	}}, mutate...)...)
 	defer func() {
@@ -271,102 +283,38 @@ func runEvalWithStrategy(t testing.TB, name string, strat evalStrategy, ftsWeigh
 		env.Close()
 	}()
 	lc := loadCorpus(t, env, name, mems)
-	return evalLoaded(t, env, lc, name, strat, ftsWeight, queries, true)
+	return evalLoadedWithEngine(t, env, env.App.Search, lc, name, strat, queries, true)
 }
 
-// runVectorAndOldHybrid loads the corpus once with suppressed FTS and evaluates
-// both Pure Vector and Old Hybrid (AND) from the exact same vector ranking so
-// offline/Qdrant suites avoid duplicate corpus loading and embedding work.
-func runVectorAndOldHybrid(t testing.TB, label string, ftsWeight float64, mems []memoryRow, queries []queryRow, mutate ...func(*config.Config)) (pureVec, oldHybrid configResult) {
+// newEvalEngine builds a passive *search.Engine sharing an already-populated
+// Env's Store, Authz, Index, and Providers so multiple (FTSMode, FTSWeight)
+// configurations can be evaluated against the exact same indexed corpus.
+func newEvalEngine(t testing.TB, env *evalkit.Env, ftsMode string, ftsWeight float64) *search.Engine {
 	t.Helper()
-	env := evalkit.NewEnv(t, append([]func(*config.Config){func(c *config.Config) {
-		c.Search.FTSWeight = 1e-9
-		c.Search.QueryTimeout = config.Duration(30 * time.Second)
-	}}, mutate...)...)
-	defer func() {
-		cleanupQdrantSpace(env)
-		env.Close()
-	}()
-	lc := loadCorpus(t, env, label, mems)
-
-	ctx, a, user := env.Ctx, env.App, env.User
-	candidates := env.Config.Search.Candidates
-	if candidates <= 0 {
-		candidates = 50
+	sc := env.Config.Search
+	q := jobs.New(env.App.Store, slog.New(slog.DiscardHandler), jobs.Options{})
+	eng, err := search.New(env.Ctx, env.App.Store, env.App.Authz, env.App.Index, q, env.App.Providers, slog.New(slog.DiscardHandler), search.Options{
+		RRFK:         sc.RRFK,
+		VectorWeight: sc.VectorWeight,
+		FTSWeight:    ftsWeight,
+		FTSMode:      ftsMode,
+		Candidates:   sc.Candidates,
+		QueryTimeout: sc.QueryTimeout.D(),
+	})
+	if err != nil {
+		t.Fatalf("newEvalEngine(mode=%q, w=%g): %v", ftsMode, ftsWeight, err)
 	}
-	rrfK := env.Config.Search.RRFK
-	if rrfK <= 0 {
-		rrfK = 60
-	}
-	vecWeight := env.Config.Search.VectorWeight
-	if vecWeight <= 0 {
-		vecWeight = 1
-	}
-
-	perVec := map[string]metrics{}
-	perOld := map[string]metrics{}
-	var latVec, latOld []float64
-	var leaksVec, leaksOld []string
-	var andCounts, zeroCounts []int
-	andRelHits := 0
-
-	for _, q := range queries {
-		statuses := queryStatuses(q)
-		req := search.Request{Query: q.Query, Statuses: statuses, Limit: 50, NoTouch: true}
-
-		qs := time.Now()
-		res, err := a.Search.Search(ctx, user, req)
-		if err != nil {
-			t.Fatalf("%s %s: %v", label, q.ID, err)
-		}
-		vecMS := float64(time.Since(qs).Microseconds()) / 1000
-
-		as := time.Now()
-		andHits, err := rawFTSSearch(ctx, a.Store, env.Project.ID, q.Query, statuses, candidates, "AND")
-		if err != nil {
-			t.Fatalf("%s %s raw AND: %v", label, q.ID, err)
-		}
-		oldMS := vecMS + float64(time.Since(as).Microseconds())/1000
-
-		andEvalIDs := mapIDs(andHits, lc.byStoreID)
-		andCounts = append(andCounts, len(andEvalIDs))
-		zeroCounts = append(zeroCounts, 0)
-		if anyOverlap(andEvalIDs, q.Relevant) {
-			andRelHits++
-		}
-
-		rankedVec := rankVectorOnly(res.Items, lc.byStoreID, rrfK, vecWeight)
-		rankedOld := fuseOldHybridAND(res.Items, andHits, lc.byStoreID, lc.superseded, rrfK, vecWeight, ftsWeight)
-
-		if len(q.Statuses) == 0 {
-			for _, id := range rankedVec {
-				if lc.archivedIDs[id] {
-					leaksVec = append(leaksVec, fmt.Sprintf("%s:%s", q.ID, id))
-				}
-			}
-			for _, id := range rankedOld {
-				if lc.archivedIDs[id] {
-					leaksOld = append(leaksOld, fmt.Sprintf("%s:%s", q.ID, id))
-				}
-			}
-		}
-
-		latVec = append(latVec, vecMS)
-		latOld = append(latOld, oldMS)
-		perVec[q.ID] = score(rankedVec, q.Relevant, q.Avoid)
-		perOld[q.ID] = score(rankedOld, q.Relevant, q.Avoid)
-	}
-
-	andStats := summarizeFTSCounts(andCounts, andRelHits)
-	zeroStats := summarizeFTSCounts(zeroCounts, 0)
-
-	pureVec = buildConfigResult("dense", queries, perVec, latVec, leaksVec, ftsDiagnostics{ActiveLeg: zeroStats, StoreAND: andStats})
-	oldHybrid = buildConfigResult("hybrid-and", queries, perOld, latOld, leaksOld, ftsDiagnostics{ActiveLeg: andStats, StoreAND: andStats})
-	return pureVec, oldHybrid
+	return eng
 }
 
-// evalLoaded runs queries against an already-populated Env.
-func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, strat evalStrategy, ftsWeight float64, queries []queryRow, includeRawFTS bool) configResult {
+// evalLoaded runs queries against an already-populated Env using env.App.Search.
+func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, strat evalStrategy, _ float64, queries []queryRow, includeRawFTS bool) configResult {
+	t.Helper()
+	return evalLoadedWithEngine(t, env, env.App.Search, lc, name, strat, queries, includeRawFTS)
+}
+
+// evalLoadedWithEngine runs queries through eng against an already-populated Env.
+func evalLoadedWithEngine(t testing.TB, env *evalkit.Env, eng *search.Engine, lc loadedCorpus, name string, strat evalStrategy, queries []queryRow, includeRawFTS bool) configResult {
 	t.Helper()
 	ctx, a, user := env.Ctx, env.App, env.User
 	candidates := env.Config.Search.Candidates
@@ -389,33 +337,31 @@ func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, st
 
 	activeCounts := make([]int, 0, len(queries))
 	activeRelHits := 0
-	var andCounts, orCounts []int
-	andRelHits, orRelHits := 0, 0
+	var andCounts, orCounts, filteredORCounts []int
+	andRelHits, orRelHits, filteredORRelHits := 0, 0, 0
 
 	for _, q := range queries {
 		statuses := queryStatuses(q)
 		req := search.Request{Query: q.Query, Statuses: statuses, Limit: 50, NoTouch: true}
 
 		qs := time.Now()
-		res, err := a.Search.Search(ctx, user, req)
+		res, err := eng.Search(ctx, user, req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, q.ID, err)
 		}
 		elapsedMS := float64(time.Since(qs).Microseconds()) / 1000
 
-		var andHits, andEvalIDs []string
-		if includeRawFTS || strat == strategyOldHybridAND {
-			andHits, err = rawFTSSearch(ctx, a.Store, env.Project.ID, q.Query, statuses, candidates, "AND")
+		if includeRawFTS {
+			andHits, err := rawFTSSearch(ctx, a.Store, env.Project.ID, q.Query, statuses, candidates, "AND")
 			if err != nil {
 				t.Fatalf("%s %s raw AND: %v", name, q.ID, err)
 			}
-			andEvalIDs = mapIDs(andHits, lc.byStoreID)
+			andEvalIDs := mapIDs(andHits, lc.byStoreID)
 			andCounts = append(andCounts, len(andEvalIDs))
 			if anyOverlap(andEvalIDs, q.Relevant) {
 				andRelHits++
 			}
-		}
-		if includeRawFTS {
+
 			orHits, err := rawFTSSearch(ctx, a.Store, env.Project.ID, q.Query, statuses, candidates, "OR")
 			if err != nil {
 				t.Fatalf("%s %s raw OR: %v", name, q.ID, err)
@@ -425,6 +371,25 @@ func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, st
 			if anyOverlap(orEvalIDs, q.Relevant) {
 				orRelHits++
 			}
+
+			filteredHits, err := a.Store.KeywordSearch(ctx, q.Query, store.KeywordFilter{
+				ProjectIDs: []string{env.Project.ID},
+				Statuses:   statuses,
+				Limit:      candidates,
+				Any:        true,
+			})
+			if err != nil {
+				t.Fatalf("%s %s filtered OR: %v", name, q.ID, err)
+			}
+			filteredStoreIDs := make([]string, len(filteredHits))
+			for i, h := range filteredHits {
+				filteredStoreIDs[i] = h.MemoryID
+			}
+			filteredEvalIDs := mapIDs(filteredStoreIDs, lc.byStoreID)
+			filteredORCounts = append(filteredORCounts, len(filteredEvalIDs))
+			if anyOverlap(filteredEvalIDs, q.Relevant) {
+				filteredORRelHits++
+			}
 		}
 
 		var ranked []string
@@ -432,8 +397,11 @@ func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, st
 		var activeFTSIDs []string
 
 		switch strat {
-		case strategyEngine:
+		case strategyEngine, strategyOldHybridAND:
 			runMode = res.Mode
+			if strat == strategyOldHybridAND && runMode == search.ModeHybrid {
+				runMode = "hybrid-and"
+			}
 			for _, it := range res.Items {
 				eid := lc.byStoreID[it.Memory.ID]
 				ranked = append(ranked, eid)
@@ -444,10 +412,6 @@ func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, st
 		case strategyPureVector:
 			runMode = "dense"
 			ranked = rankVectorOnly(res.Items, lc.byStoreID, rrfK, vecWeight)
-		case strategyOldHybridAND:
-			runMode = "hybrid-and"
-			ranked = fuseOldHybridAND(res.Items, andHits, lc.byStoreID, lc.superseded, rrfK, vecWeight, ftsWeight)
-			activeFTSIDs = andEvalIDs
 		default:
 			t.Fatalf("unknown eval strategy %q", strat)
 		}
@@ -483,6 +447,9 @@ func evalLoaded(t testing.TB, env *evalkit.Env, lc loadedCorpus, name string, st
 	}
 	if len(orCounts) > 0 {
 		diag.StoreOR = summarizeFTSCounts(orCounts, orRelHits)
+	}
+	if len(filteredORCounts) > 0 {
+		diag.StoreFilteredOR = summarizeFTSCounts(filteredORCounts, filteredORRelHits)
 	}
 	return buildConfigResult(mode, queries, per, lat, archivedLeaks, diag)
 }
@@ -641,73 +608,33 @@ func rankVectorOnly(items []search.Item, byStoreID map[string]string, rrfK int, 
 	return ranked
 }
 
-// fuseOldHybridAND reproduces v1.0 weighted RRF fusion of the vector leg and
-// the raw FTS5 AND leg, including SupersededPenalty.
-func fuseOldHybridAND(items []search.Item, andStoreIDs []string, byStoreID map[string]string, superseded map[string]bool, rrfK int, vecWeight, ftsWeight float64) []string {
-	type fused struct {
-		id         string
-		score      float64
-		vectorRank int
-		ftsRank    int
+// runVectorSuite loads mems into a single Env and evaluates:
+//   - pure-vector (vector-only ranking, FTS suppressed)
+//   - old-hybrid-and (legacy v1.0 FTSMode="and" + unweighted RRF)
+//   - hybrid (default FTSMode="or" + score-aware fusion)
+//
+// An optional inspect callback runs after loadCorpus (e.g. to verify Qdrant
+// sparse capability on the active space).
+func runVectorSuite(t testing.TB, label string, ftsWeight float64, mems []memoryRow, queries []queryRow, inspect func(*evalkit.Env), mutate ...func(*config.Config)) (pureVec, oldHybrid, newHybrid configResult) {
+	t.Helper()
+	env := evalkit.NewEnv(t, append([]func(*config.Config){func(c *config.Config) {
+		c.Search.FTSWeight = ftsWeight
+		c.Search.QueryTimeout = config.Duration(30 * time.Second)
+	}}, mutate...)...)
+	defer func() {
+		cleanupQdrantSpace(env)
+		env.Close()
+	}()
+	lc := loadCorpus(t, env, label, mems)
+	if inspect != nil {
+		inspect(env)
 	}
-	k := float64(rrfK)
-	byID := map[string]*fused{}
-	var order []string
-	get := func(id string) *fused {
-		f := byID[id]
-		if f == nil {
-			f = &fused{id: id}
-			byID[id] = f
-			order = append(order, id)
-		}
-		return f
-	}
-	for _, it := range items {
-		if it.Signals.VectorRank <= 0 {
-			continue
-		}
-		eid := byStoreID[it.Memory.ID]
-		f := get(eid)
-		f.vectorRank = it.Signals.VectorRank
-		f.score += vecWeight / (k + float64(it.Signals.VectorRank))
-	}
-	for i, sid := range andStoreIDs {
-		eid, ok := byStoreID[sid]
-		if !ok {
-			continue
-		}
-		f := get(eid)
-		f.ftsRank = i + 1
-		f.score += ftsWeight / (k + float64(i+1))
-	}
-	out := make([]fused, 0, len(order))
-	for _, id := range order {
-		f := *byID[id]
-		if superseded[id] {
-			f.score *= search.SupersededPenalty
-		}
-		out = append(out, f)
-	}
-	rankOr := func(r int) int {
-		if r == 0 {
-			return 1 << 30
-		}
-		return r
-	}
-	sort.SliceStable(out, func(a, b int) bool {
-		if out[a].score != out[b].score {
-			return out[a].score > out[b].score
-		}
-		if ra, rb := rankOr(out[a].vectorRank), rankOr(out[b].vectorRank); ra != rb {
-			return ra < rb
-		}
-		return rankOr(out[a].ftsRank) < rankOr(out[b].ftsRank)
-	})
-	ranked := make([]string, len(out))
-	for i, f := range out {
-		ranked[i] = f.id
-	}
-	return ranked
+	vecEng := newEvalEngine(t, env, search.FTSModeAND, 1e-9)
+	oldEng := newEvalEngine(t, env, search.FTSModeAND, ftsWeight)
+	pureVec = evalLoadedWithEngine(t, env, vecEng, lc, label+":pure-vector", strategyPureVector, queries, false)
+	oldHybrid = evalLoadedWithEngine(t, env, oldEng, lc, label+":old-hybrid-and", strategyOldHybridAND, queries, false)
+	newHybrid = evalLoadedWithEngine(t, env, env.App.Search, lc, label+":hybrid", strategyEngine, queries, true)
+	return pureVec, oldHybrid, newHybrid
 }
 
 // cleanupQdrantSpace removes any temporary Qdrant collection created during a
@@ -903,7 +830,10 @@ func ftsDiagTable(order []string, results map[string]configResult) string {
 		writeRow(n, "active", r.FTS.ActiveLeg)
 		if !wroteRaw && r.FTS.StoreAND.Queries > 0 && r.FTS.StoreOR.Queries > 0 {
 			writeRow("(raw FTS5)", "AND", r.FTS.StoreAND)
-			writeRow("(raw FTS5)", "OR+BM25", r.FTS.StoreOR)
+			writeRow("(raw FTS5)", "OR-naive", r.FTS.StoreOR)
+			if r.FTS.StoreFilteredOR.Queries > 0 {
+				writeRow("(store FTS5)", "OR-filtered", r.FTS.StoreFilteredOR)
+			}
 			wroteRaw = true
 		}
 	}

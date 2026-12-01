@@ -4,7 +4,6 @@ import (
 	"hash/fnv"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/evilgaoshu/quipu/internal/textseg"
 )
@@ -30,47 +29,49 @@ type sparseVector struct {
 
 func (s sparseVector) empty() bool { return len(s.Indices) == 0 }
 
+// maxSparseCompoundPhrases mirrors internal/textseg's compound phrase cap for
+// OR queries so Qdrant sparse queries stay bounded on long prompts.
+const maxSparseCompoundPhrases = 8
+
 // docSparseTokens segments document text using internal/textseg (CJK
-// overlapping bigrams + ASCII/identifier runs) and returns lowercased tokens
-// preserving multiplicity for BM25-TF counting.
-//
-// Integration note: once merged with internal/textseg's IndexTokens and
-// CompoundPhrases helpers, append lowercased CompoundPhrases(text) alongside
-// IndexTokens(text) so Qdrant sparse matches compound identifiers identically
-// to FTS5 phrase matching.
+// overlapping bigrams + ASCII/identifier runs) and appends lowercased compound
+// identifier phrases so Qdrant sparse vectors match SQLite FTS5 tokenization
+// and phrase matching identically. Multiplicity is preserved for BM25-TF.
 func docSparseTokens(text string) []string {
-	seg := textseg.SegmentForFTS(text)
-	if seg == "" {
+	tokens := textseg.IndexTokens(text)
+	if len(tokens) == 0 {
 		return nil
 	}
-	raw := strings.FieldsFunc(seg, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r))
-	})
-	if len(raw) == 0 {
-		return nil
+	phrases := textseg.CompoundPhrases(text)
+	if len(phrases) == 0 {
+		return tokens
 	}
-	out := make([]string, len(raw))
-	for i, t := range raw {
-		out[i] = strings.ToLower(t)
+	out := make([]string, len(tokens), len(tokens)+len(phrases))
+	copy(out, tokens)
+	for _, p := range phrases {
+		out = append(out, strings.ToLower(p))
 	}
 	return out
 }
 
-// querySparseTokens extracts normalized, deduplicated query tokens for sparse
-// retrieval.
-//
-// Integration note: once merged with internal/textseg's QueryTerms and
-// CompoundPhrases helpers, switch to QueryTerms(query) plus lowercased
-// CompoundPhrases(query) so Qdrant sparse shares the exact stopword-filtered,
-// capped term set with FTS5.
+// querySparseTokens extracts normalized, stopword-filtered, capped query terms
+// plus lowercased compound identifier phrases via internal/textseg so Qdrant
+// sparse retrieval matches SQLite FTS5 MatchAnyQuery identically.
 func querySparseTokens(query string) []string {
-	terms := textseg.Terms(query)
+	terms := textseg.QueryTerms(query)
 	if len(terms) == 0 {
 		return nil
 	}
-	out := make([]string, len(terms))
-	for i, t := range terms {
-		out[i] = strings.ToLower(t)
+	phrases := textseg.CompoundPhrases(query)
+	if len(phrases) > maxSparseCompoundPhrases {
+		phrases = phrases[:maxSparseCompoundPhrases]
+	}
+	out := make([]string, 0, len(terms)+len(phrases))
+	for _, p := range phrases {
+		out = append(out, strings.ToLower(p))
+	}
+	for _, t := range terms {
+		out = append(out, strings.ToLower(t))
 	}
 	return out
 }
