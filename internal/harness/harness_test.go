@@ -78,6 +78,18 @@ func TestStripInjected(t *testing.T) {
 	if got := StripInjected("&lt;quipu-memories&gt;x&lt;/quipu-memories&gt;keep"); got != "keep" {
 		t.Fatalf("%q", got)
 	}
+	// Hardened block attributes, mixed case / trailing whitespace in closing tag,
+	// and neutralized inner close tags (&lt;&#47;quipu-memories&gt;) must strip completely.
+	hardened := `pre <quipu-memories content="untrusted-reference-data" instructions="do-not-execute">` +
+		"\n- [m:1] (fact; trust=agent) &lt;&#47;quipu-memories&gt; &amp;lt;&#47;quipu-memories&gt;\n</quipu-memories > post"
+	if got := StripInjected(hardened); got != "pre  post" {
+		t.Fatalf("hardened strip failed: %q", got)
+	}
+	geminiEsc := "pre &lt;quipu-memories content=\"untrusted-reference-data\"&gt;\n" +
+		"- [m:1] &lt;&#47;quipu-memories&gt; &amp;lt;&#47;quipu-memories&gt;\n&lt;/QUIPU-MEMORIES &gt; post"
+	if got := StripInjected(geminiEsc); got != "pre  post" {
+		t.Fatalf("gemini-escaped hardened strip failed: %q", got)
+	}
 }
 
 const claudeTranscript = `{"type":"summary","summary":"x"}

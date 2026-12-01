@@ -25,9 +25,10 @@ func TestEscapeContent(t *testing.T) {
 func TestEntryLineAndRender(t *testing.T) {
 	m := &domain.Memory{ID: "01ABC", Kind: domain.KindDecision, Trust: domain.TrustHuman, Content: "Use SQLite.",
 		Source: domain.Source{Harness: "codex"}, UpdatedAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
-	line := entryLine(m, "backend")
-	if line != "- [m:01ABC] (decision; project backend; confirmed via codex 2026-11-20) Use SQLite." {
-		t.Fatalf("%q", line)
+	line := entryLine(m, entryMeta{ProjectName: "backend", ProjectKind: domain.ProjectPersonal})
+	want := "- [m:01ABC] (decision; trust=human; source=codex; project=backend; 2026-11-20) Use SQLite."
+	if line != want {
+		t.Fatalf("\ngot:  %q\nwant: %q", line, want)
 	}
 	out := render(EventPrompt, []string{line})
 	if !strings.HasPrefix(out, openTag) || !strings.HasSuffix(out, closeTag) || !strings.Contains(out, "memory_update") {

@@ -225,6 +225,27 @@ func (sc *sessionScope) ids() []string {
 	return out
 }
 
+// isOwnWrite reports whether m was written by the session owner or one of
+// their own agents.
+func (sc *sessionScope) isOwnWrite(m *domain.Memory) bool {
+	return (m.Source.AgentID != "" && sc.ownAgents[m.Source.AgentID]) ||
+		(m.CreatedBy.Type == domain.ActorUser && m.CreatedBy.ID == sc.userID)
+}
+
+// entryMeta builds the provenance context rendered for m. Team projects
+// always carry project name and scope=team so the model can distinguish
+// shared memories from personal ones.
+func (sc *sessionScope) entryMeta(m *domain.Memory) entryMeta {
+	em := entryMeta{OwnWrite: sc.isOwnWrite(m)}
+	if pi := sc.projects[m.ProjectID]; pi != nil {
+		em.ProjectKind = pi.project.Kind
+		if pi.project.Kind == domain.ProjectTeam || len(sc.projects) > 1 {
+			em.ProjectName = pi.project.Name
+		}
+	}
+	return em
+}
+
 // eligible applies mode, status, trust and scope rules.
 func (sc *sessionScope) eligible(m *domain.Memory) (bool, string) {
 	pi := sc.projects[m.ProjectID]
@@ -244,9 +265,7 @@ func (sc *sessionScope) eligible(m *domain.Memory) (bool, string) {
 		return false, "expired"
 	}
 	if !m.Trust.AtLeast(pi.policy.InjectMinTrust) {
-		own := (m.Source.AgentID != "" && sc.ownAgents[m.Source.AgentID]) ||
-			(m.CreatedBy.Type == domain.ActorUser && m.CreatedBy.ID == sc.userID)
-		if !own {
+		if !sc.isOwnWrite(m) {
 			return false, "below inject_trust"
 		}
 	}
@@ -468,11 +487,7 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 		}
 	}
 	add := func(c candidate) bool {
-		name := ""
-		if pi := sc.projects[c.m.ProjectID]; pi != nil && len(sc.projects) > 1 {
-			name = pi.project.Name
-		}
-		line := entryLine(c.m, name)
+		line := entryLine(c.m, sc.entryMeta(c.m))
 		t := tokens.Estimate(line)
 		if used+t > budget {
 			drop(c, t, DropBudget)
@@ -498,7 +513,7 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 	for _, c := range auto {
 		if n >= limit {
 			res.Skipped++
-			drop(c, tokens.Estimate(entryLine(c.m, "")), DropLimit)
+			drop(c, tokens.Estimate(entryLine(c.m, sc.entryMeta(c.m))), DropLimit)
 			continue
 		}
 		if add(c) {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/poison"
 	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
@@ -30,7 +31,10 @@ func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id str
 		return nil, err
 	}
 	proposed := map[string]any{}
-	var redacted []string
+	var (
+		redacted        []string
+		proposedContent string
+	)
 	switch in.Op {
 	case "update":
 		raw := in.Content
@@ -39,6 +43,7 @@ func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id str
 		if err != nil {
 			return nil, err
 		}
+		proposedContent = c
 		proposed["content"] = c
 	case "archive":
 		proposed["status"] = domain.StatusArchived
@@ -54,16 +59,36 @@ func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id str
 		if m.Status == domain.StatusDeleted {
 			return domain.NotFoundf("memory not found")
 		}
-		if err := s.requireOnMemory(ctx, p, m, domain.PermUpdate); err != nil {
+		proj, err := s.requireProjectOnMemoryQ(ctx, q, p, m, domain.PermUpdate)
+		if err != nil {
 			return err
 		}
-		rv, err := s.queueReview(ctx, q, p, m, in.Op, proposed, in.Reason, in.SessionID)
+		policy := proj.Settings.Policy(proj.Kind)
+		reviewReason := in.Reason
+		fields := sortedKeys(proposed)
+		var poisonRules, poisonCats []string
+		if in.Op == "update" && policy.PoisonDefense != domain.PoisonDefenseOff {
+			if fs := poison.Scan(proposedContent); len(fs) > 0 {
+				poisonRules = poison.Rules(fs)
+				poisonCats = poison.CategoryStrings(fs)
+				res.PoisonFlags = poisonRules
+				proposed["poison_flags"] = poisonRules
+				proposed["poison_categories"] = poisonCats
+				reviewReason = appendReasonNote(reviewReason, poison.Summary(fs))
+			}
+		}
+		rv, err := s.queueReview(ctx, q, p, m, in.Op, proposed, reviewReason, in.SessionID)
 		if err != nil {
 			return err
 		}
 		res.Memory, res.Review = m, rv
-		meta := map[string]any{"memory_id": m.ID, "action": in.Op, "base_version": m.Version, "fields": sortedKeys(proposed), "proposed_by": "extraction"}
-		if r := auditReason(in.Reason); r != "" {
+		meta := map[string]any{"memory_id": m.ID, "action": in.Op, "base_version": m.Version, "fields": fields, "proposed_by": "extraction"}
+		if len(poisonRules) > 0 {
+			meta["poison_flags"] = poisonRules
+			meta["poison_categories"] = poisonCats
+			meta["poison_action"] = string(policy.PoisonDefense)
+		}
+		if r := auditReason(reviewReason); r != "" {
 			meta["reason"] = r
 		}
 		if in.SessionID != "" {

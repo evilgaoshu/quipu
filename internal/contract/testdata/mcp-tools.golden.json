@@ -243,6 +243,16 @@
           "description": "human-readable summary of what happened",
           "type": "string"
         },
+        "poison_flags": {
+          "description": "poisoning detection rules triggered by the write",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "project": {
           "additionalProperties": false,
           "description": "the project written to (memory_add)",
@@ -460,6 +470,16 @@
         "message": {
           "description": "human-readable summary of what happened",
           "type": "string"
+        },
+        "poison_flags": {
+          "description": "poisoning detection rules triggered by the write",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "project": {
           "additionalProperties": false,
@@ -1233,6 +1253,16 @@
         "message": {
           "description": "human-readable summary of what happened",
           "type": "string"
+        },
+        "poison_flags": {
+          "description": "poisoning detection rules triggered by the write",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "project": {
           "additionalProperties": false,

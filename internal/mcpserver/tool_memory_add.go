@@ -85,12 +85,16 @@ If an identical memory already exists, nothing is written and status is "duplica
 		if res.Queued() {
 			out.Message = "Memory " + res.Memory.ID + " was saved as pending: project " + ref.Name +
 				" requires a person to approve agent writes (review " + res.Review.ID + ")."
-			if len(in.Supersedes) > 0 {
+			if len(res.PoisonFlags) > 0 {
+				out.Message = "Memory " + res.Memory.ID + " was saved as pending human review (review " + res.Review.ID +
+					") due to suspected poisoning patterns."
+			} else if len(in.Supersedes) > 0 {
 				out.Message = "Memory " + res.Memory.ID + " was saved as pending (review " + res.Review.ID +
 					"); the memories it supersedes stay in use until a person approves it."
 			}
 			out.Redacted = nil
-			out = withRedactionNote(out, res)
+			out.PoisonFlags = nil
+			out = withPoisonNote(withRedactionNote(out, res), res)
 		}
 		out.Project = ref
 		return out, nil

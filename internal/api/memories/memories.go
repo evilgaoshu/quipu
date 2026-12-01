@@ -96,6 +96,9 @@ func writeResult(w http.ResponseWriter, ok int, res *service.MutationResult) {
 		// event visible to clients that only check status codes.
 		w.Header().Set("X-Quipu-Redacted", strings.Join(res.Redacted, ","))
 	}
+	if len(res.PoisonFlags) > 0 {
+		w.Header().Set("X-Quipu-Poison-Flags", strings.Join(res.PoisonFlags, ","))
+	}
 	if res.Queued() {
 		api.WriteJSON(w, http.StatusAccepted, QueuedResponse{Memory: res.Memory, Review: res.Review})
 		return

@@ -179,6 +179,10 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 		return skip(out, errText(err))
 	}
 	out.MemoryID = res.Memory.ID
+	if len(res.PoisonFlags) > 0 {
+		out.PoisonFlags = res.PoisonFlags
+		notes = append(notes, "suspected poisoning ("+strings.Join(res.PoisonFlags, ", ")+")")
+	}
 	out.Note = strings.Join(notes, "; ")
 	if res.Queued() {
 		out.Action, out.ReviewID = ActPendingReview, res.Review.ID
@@ -216,6 +220,10 @@ func (x *Extractor) propose(ctx context.Context, p *domain.Principal, sess *stor
 		return skip(out, errText(err))
 	}
 	out.ReviewID = res.Review.ID
+	if len(res.PoisonFlags) > 0 {
+		out.PoisonFlags = res.PoisonFlags
+		out.Note = "suspected poisoning (" + strings.Join(res.PoisonFlags, ", ") + ")"
+	}
 	if op == "archive" {
 		out.Action = ActArchiveProposed
 	} else {
