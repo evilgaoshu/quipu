@@ -109,6 +109,7 @@ M4 和 M5 可以同时开发。
 - 记忆投毒防护：注入的记忆按不可信数据处理，注入块和系统提示词里写明。
 - `quipu backup` / `restore` 与定期快照。
 - Cursor、Antigravity 实测。
+- 公开 Demo：demo.quipumem.com，预置演示数据、只读或临时沙箱、定期重置，不装软件也能看到 Web 控制台和注入日志。
 - 小事：仓库与官网图标统一（README logo、GitHub social preview）；上架 Claude Code 插件市场；贡献者榜单（提 issue、报 bug 都算，CHANGELOG 署名）。
 - 1.0.0 发布前安全审查遗留项与 GHCR 容器镜像（#35–#41）。
 
