@@ -16,7 +16,7 @@ import (
 
 const memoryCols = `id, project_id, content, content_hash, kind, mode, status, trust, scope,
 	COALESCE(source_agent_id, ''), COALESCE(source_session_id, ''), source_harness, source_repo,
-	source_branch, source_cwd, source_excerpt, created_by_type, created_by_id,
+	source_branch, source_commit, source_cwd, source_excerpt, source_excerpt_expires_at, created_by_type, created_by_id,
 	version, use_count, last_used_at, expires_at, created_at, updated_at, deleted_at`
 
 func scanMemory(sc interface{ Scan(...any) error }) (*domain.Memory, error) {
@@ -25,11 +25,12 @@ func scanMemory(sc interface{ Scan(...any) error }) (*domain.Memory, error) {
 		kind, mode, status, trust, scope string
 		createdByType                    string
 		created, updated                 string
+		excerptExp                       sql.NullString
 		lastUsed, expires, deleted       sql.NullString
 	)
 	if err := sc.Scan(&m.ID, &m.ProjectID, &m.Content, &m.ContentHash, &kind, &mode, &status, &trust, &scope,
 		&m.Source.AgentID, &m.Source.SessionID, &m.Source.Harness, &m.Source.Repo,
-		&m.Source.Branch, &m.Source.Cwd, &m.Source.Excerpt, &createdByType, &m.CreatedBy.ID,
+		&m.Source.Branch, &m.Source.Commit, &m.Source.Cwd, &m.Source.Excerpt, &excerptExp, &createdByType, &m.CreatedBy.ID,
 		&m.Version, &m.UseCount, &lastUsed, &expires, &created, &updated, &deleted); err != nil {
 		return nil, err
 	}
@@ -38,6 +39,7 @@ func scanMemory(sc interface{ Scan(...any) error }) (*domain.Memory, error) {
 	if err := json.Unmarshal([]byte(scope), &m.Scope); err != nil {
 		return nil, err
 	}
+	m.Source.ExcerptExpiresAt = parseNullTS(excerptExp)
 	m.LastUsedAt, m.ExpiresAt, m.DeletedAt = parseNullTS(lastUsed), parseNullTS(expires), parseNullTS(deleted)
 	m.CreatedAt, m.UpdatedAt = parseTS(created), parseTS(updated)
 	m.Redactions = secrets.Markers(m.Content, m.Source.Excerpt)
@@ -52,17 +54,17 @@ func (q *Q) InsertMemory(ctx context.Context, m *domain.Memory) error {
 		return err
 	}
 	_, err = q.db.ExecContext(ctx, `INSERT INTO memories (`+memoryInsertCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.ProjectID, m.Content, textseg.SegmentForFTS(m.Content), m.ContentHash, string(m.Kind), string(m.Mode), string(m.Status), string(m.Trust), scope,
 		nullStr(m.Source.AgentID), nullStr(m.Source.SessionID), m.Source.Harness, m.Source.Repo,
-		m.Source.Branch, m.Source.Cwd, m.Source.Excerpt, string(m.CreatedBy.Type), m.CreatedBy.ID,
+		m.Source.Branch, m.Source.Commit, m.Source.Cwd, m.Source.Excerpt, tsPtr(m.Source.ExcerptExpiresAt), string(m.CreatedBy.Type), m.CreatedBy.ID,
 		m.Version, m.UseCount, tsPtr(m.LastUsedAt), tsPtr(m.ExpiresAt), ts(m.CreatedAt), ts(m.UpdatedAt), tsPtr(m.DeletedAt))
 	return mapErr(err, "memory")
 }
 
 const memoryInsertCols = `id, project_id, content, content_fts, content_hash, kind, mode, status, trust, scope,
 	source_agent_id, source_session_id, source_harness, source_repo,
-	source_branch, source_cwd, source_excerpt, created_by_type, created_by_id,
+	source_branch, source_commit, source_cwd, source_excerpt, source_excerpt_expires_at, created_by_type, created_by_id,
 	version, use_count, last_used_at, expires_at, created_at, updated_at, deleted_at`
 
 // GetMemory returns a memory by id (any status).
@@ -282,6 +284,47 @@ func (q *Q) MarkMemoriesUsed(ctx context.Context, ids []string, at time.Time) er
 func (q *Q) PurgeMemory(ctx context.Context, id string) error {
 	res, err := q.db.ExecContext(ctx, `DELETE FROM memories WHERE id = ?`, id)
 	return mustAffect(res, err, "memory")
+}
+
+// ClearExpiredMemoryExcerpts physically wipes expired session-backed excerpts
+// so only the provenance reference remains past retention. It clears:
+//   - any row whose explicit source_excerpt_expires_at <= now;
+//   - when retainNone is true, any session-backed row still holding an excerpt;
+//   - when cutoff is non-zero, any session-backed row created before cutoff
+//     (covers pre-0110 upgraded rows or shortened retain_days).
+func (q *Q) ClearExpiredMemoryExcerpts(ctx context.Context, now time.Time, retainNone bool, cutoff time.Time) (int64, error) {
+	nowTS := ts(now)
+	var total int64
+	res, err := q.db.ExecContext(ctx, `UPDATE memories SET source_excerpt = ''
+		WHERE source_excerpt <> '' AND source_excerpt_expires_at IS NOT NULL AND source_excerpt_expires_at <= ?`, nowTS)
+	if err != nil {
+		return 0, mapErr(err, "memory")
+	}
+	if n, err := res.RowsAffected(); err == nil {
+		total += n
+	}
+	if retainNone {
+		res, err := q.db.ExecContext(ctx, `UPDATE memories
+			SET source_excerpt = '', source_excerpt_expires_at = COALESCE(source_excerpt_expires_at, ?)
+			WHERE source_excerpt <> '' AND source_session_id IS NOT NULL`, nowTS)
+		if err != nil {
+			return total, mapErr(err, "memory")
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			total += n
+		}
+	} else if !cutoff.IsZero() {
+		res, err := q.db.ExecContext(ctx, `UPDATE memories
+			SET source_excerpt = '', source_excerpt_expires_at = COALESCE(source_excerpt_expires_at, ?)
+			WHERE source_excerpt <> '' AND source_session_id IS NOT NULL AND created_at < ?`, nowTS, ts(cutoff))
+		if err != nil {
+			return total, mapErr(err, "memory")
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			total += n
+		}
+	}
+	return total, nil
 }
 
 // FindMemoryByHash returns non-deleted memories in a project with the same content hash.

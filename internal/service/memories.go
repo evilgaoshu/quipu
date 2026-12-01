@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
@@ -20,7 +21,10 @@ type MemoryService struct {
 	mu    sync.RWMutex
 	hooks []MemoryHook
 	// names resolves actor display names (UserService.ActorNames).
-	names func(ctx context.Context, actors []domain.Actor) (map[domain.Actor]string, error)
+	names      func(ctx context.Context, actors []domain.Actor) (map[domain.Actor]string, error)
+	retain     string
+	retainDays int
+	now        func() time.Time
 }
 
 // MemoryEvent describes a committed-in-transaction change to a memory.
@@ -141,12 +145,34 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	if src.Repo != "" {
 		src.Repo = domain.NormalizeGitRemote(src.Repo)
 	}
+	commit, err := domain.NormalizeCommit(src.Commit)
+	if err != nil {
+		return nil, err
+	}
+	src.Commit = commit
 	trust := domain.TrustHuman
 	if p.IsAgent() {
 		src.AgentID = p.AgentID
+		if src.Harness == "" {
+			if ag, err := s.st.GetAgent(ctx, p.AgentID); err == nil && ag.Harness != "" {
+				src.Harness = ag.Harness
+			}
+		}
 		trust = domain.TrustAgent
 	} else if p.Type == domain.ActorSystem && in.AutoCaptured {
 		trust = domain.TrustAgent
+	}
+	if src.SessionID != "" && src.Excerpt != "" && src.ExcerptExpiresAt == nil {
+		retain, retainDays, rnow := s.retentionConfig()
+		switch {
+		case retain == config.RetainNone:
+			src.Excerpt = ""
+			t := rnow
+			src.ExcerptExpiresAt = &t
+		case retainDays > 0:
+			exp := rnow.AddDate(0, 0, retainDays)
+			src.ExcerptExpiresAt = &exp
+		}
 	}
 	policy := proj.Settings.Policy(proj.Kind)
 	status := domain.StatusActive
@@ -220,6 +246,9 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 	if err != nil {
 		return nil, err
 	}
+	if err := s.DecorateProvenance(ctx, p, res.Memory); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -237,6 +266,9 @@ func (s *MemoryService) Get(ctx context.Context, p *domain.Principal, id string)
 		return nil, domain.NotFoundf("memory not found")
 	}
 	if err := s.requireOnMemory(ctx, p, m, domain.PermRead); err != nil {
+		return nil, err
+	}
+	if err := s.DecorateProvenance(ctx, p, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -295,6 +327,9 @@ func (s *MemoryService) List(ctx context.Context, p *domain.Principal, in ListMe
 	}
 	if out == nil {
 		out = []*domain.Memory{}
+	}
+	if err := s.DecorateProvenance(ctx, p, out...); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -422,6 +457,9 @@ func (s *MemoryService) ListPage(ctx context.Context, p *domain.Principal, in Li
 		rows = rows[:limit]
 	}
 	if rows != nil {
+		if err := s.DecorateProvenance(ctx, p, rows...); err != nil {
+			return nil, err
+		}
 		page.Items = rows
 	}
 	return page, nil
@@ -618,7 +656,18 @@ func (s *MemoryService) Versions(ctx context.Context, p *domain.Principal, id st
 	if _, err := s.Get(ctx, p, id); err != nil {
 		return nil, err
 	}
-	return s.st.ListVersions(ctx, id)
+	vs, err := s.st.ListVersions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	snaps := make([]*domain.Memory, len(vs))
+	for i := range vs {
+		snaps[i] = &vs[i].Snapshot
+	}
+	if err := s.DecorateProvenance(ctx, p, snaps...); err != nil {
+		return nil, err
+	}
+	return vs, nil
 }
 
 // Purge permanently deletes a memory, its versions and reviews. Only users
@@ -674,6 +723,11 @@ func (s *MemoryService) mutate(ctx context.Context, p *domain.Principal, id stri
 	})
 	if err != nil {
 		return nil, err
+	}
+	if res != nil && res.Memory != nil {
+		if err := s.DecorateProvenance(ctx, p, res.Memory); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }
@@ -748,6 +802,12 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 func (s *MemoryService) insertVersion(ctx context.Context, q *store.Q, m *domain.Memory, op domain.VersionOp, p *domain.Principal, reason string) error {
 	snap := *m
 	snap.ClearDerived()
+	if snap.Source.SessionID != "" {
+		// Never copy session transcript excerpts into immutable version
+		// snapshots so retention expiry leaves no stale copy behind.
+		snap.Source.Excerpt = ""
+		snap.Redactions = secrets.Markers(snap.Content)
+	}
 	return q.InsertVersion(ctx, &domain.MemoryVersion{
 		ID:        domain.NewID(),
 		MemoryID:  m.ID,

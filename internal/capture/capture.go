@@ -64,6 +64,7 @@ type TouchInput struct {
 	ExternalID string
 	Repo       string // git remote, any spelling
 	Branch     string
+	Commit     string
 	Cwd        string
 	// Root is the repository root (for path scopes), if known.
 	Root  string
@@ -87,6 +88,7 @@ func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput)
 	if in.Repo != "" {
 		repo = domain.NormalizeGitRemote(in.Repo)
 	}
+	commit, _ := domain.NormalizeCommit(in.Commit)
 	meta := map[string]any{}
 	if in.Root != "" {
 		meta["root"] = in.Root
@@ -97,7 +99,7 @@ func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput)
 	prev, _, _ := s.lookup(ctx, p.AgentID, string(in.Harness), ext)
 	sess, err := s.st.UpsertHarnessSession(ctx, &store.HarnessSession{
 		AgentID: p.AgentID, Harness: string(in.Harness), ExternalID: ext,
-		Repo: repo, Branch: strings.TrimSpace(in.Branch), Cwd: strings.TrimSpace(in.Cwd),
+		Repo: repo, Branch: strings.TrimSpace(in.Branch), Commit: commit, Cwd: strings.TrimSpace(in.Cwd),
 		Meta: meta, LastSeenAt: s.now(),
 	})
 	if err != nil {
@@ -339,14 +341,21 @@ func (s *Service) Sweep(ctx context.Context) error {
 			}
 		}
 	}
+	var cutoff time.Time
 	if s.cfg.RetainDays > 0 {
-		n, err := s.st.DeleteSessionEventsBefore(ctx, now.AddDate(0, 0, -s.cfg.RetainDays))
+		cutoff = now.AddDate(0, 0, -s.cfg.RetainDays)
+		n, err := s.st.DeleteSessionEventsBefore(ctx, cutoff)
 		if err != nil {
 			return err
 		}
 		if n > 0 {
 			s.log.Info("retention: deleted session fragments", "count", n, "retain_days", s.cfg.RetainDays)
 		}
+	}
+	if n, err := s.st.ClearExpiredMemoryExcerpts(ctx, now, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
+		return err
+	} else if n > 0 {
+		s.log.Info("retention: cleared expired memory excerpts", "count", n, "retain", s.cfg.Retain, "retain_days", s.cfg.RetainDays)
 	}
 	return nil
 }

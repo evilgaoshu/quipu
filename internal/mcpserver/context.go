@@ -57,6 +57,7 @@ type WorkArgs struct {
 	Repo      string
 	Cwd       string
 	Branch    string
+	Commit    string
 	SessionID string
 }
 
@@ -75,6 +76,7 @@ func workContext(ctx context.Context, a *app.App, p *domain.Principal, args Work
 		Repo:   pick(args.Repo, "quipu/repo", "repo"),
 		Cwd:    pick(args.Cwd, "quipu/cwd", "cwd"),
 		Branch: pick(args.Branch, "quipu/branch", "branch"),
+		Commit: pick(args.Commit, "quipu/commit", "commit"),
 	}
 	ext := pick(args.SessionID, "quipu/session_id", "session_id", "sessionId")
 	if ext != "" && p.IsAgent() {
@@ -88,6 +90,9 @@ func workContext(ctx context.Context, a *app.App, p *domain.Principal, args Work
 			}
 			if src.Branch == "" {
 				src.Branch = h.Branch
+			}
+			if src.Commit == "" {
+				src.Commit = h.Commit
 			}
 		}
 	}

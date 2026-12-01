@@ -8,6 +8,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api"
 	"github.com/evilgaoshu/quipu/internal/api/apitest"
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/service"
 )
 
 type page struct {
@@ -244,5 +245,50 @@ func TestAgentWriteReviewPolicy(t *testing.T) {
 	e.Bearer(key).Do("POST", "/v1/projects/"+e.Project.ID+"/memories", map[string]any{"content": "pending one", "kind": "fact"}).Want(202).JSON(&q)
 	if q.Memory.Status != domain.StatusPending || q.Review.Op != "add" {
 		t.Errorf("queued add = %+v", q)
+	}
+}
+
+func TestProvenanceCommitAndAgentHarnessDefault(t *testing.T) {
+	e := apitest.New(t)
+	c := e.Login("alice", apitest.Password)
+	base := "/v1/projects/" + e.Project.ID + "/memories"
+
+	// Commit SHA is normalized to lowercase; invalid commits are rejected.
+	var m domain.Memory
+	c.Do("POST", base, map[string]any{
+		"content": "Commit provenance test",
+		"kind":    "fact",
+		"source":  map[string]string{"repo": "github.com/o/r", "branch": "main", "commit": "DAED53E1234"},
+	}).Want(201).JSON(&m)
+	if m.Source.Commit != "daed53e1234" {
+		t.Fatalf("commit = %q, want daed53e1234", m.Source.Commit)
+	}
+	c.Do("POST", base, map[string]any{
+		"content": "Bad commit",
+		"kind":    "fact",
+		"source":  map[string]string{"commit": "not-a-sha!"},
+	}).WantError(400, api.CodeInvalidArgument)
+	c.Do("POST", base, map[string]any{
+		"content": "Too short commit",
+		"kind":    "fact",
+		"source":  map[string]string{"commit": "abc"},
+	}).WantError(400, api.CodeInvalidArgument)
+
+	// Agent write without source.harness inherits agent.harness and returns agent_name.
+	ag, err := e.App.Agents.Create(e.Ctx, e.Alice, service.CreateAgentInput{Name: "cursor-dev", Harness: "cursor"})
+	e.Must(err)
+	_, err = e.App.Grants.Put(e.Ctx, e.Alice, ag.ID, e.Project.ID, domain.PermRead|domain.PermWrite)
+	e.Must(err)
+	_, key, err := e.App.Agents.CreateKey(e.Ctx, e.Alice, ag.ID, service.CreateKeyInput{Name: "k"})
+	e.Must(err)
+
+	var am domain.Memory
+	e.Bearer(key).Do("POST", base, map[string]any{
+		"content": "Cursor MCP write inherits harness",
+		"kind":    "fact",
+		"source":  map[string]string{"commit": "abcdef0123456789"},
+	}).Want(201).JSON(&am)
+	if am.Source.Harness != "cursor" || am.Source.AgentName != "cursor-dev" || am.Source.Commit != "abcdef0123456789" {
+		t.Fatalf("agent memory source = %+v", am.Source)
 	}
 }

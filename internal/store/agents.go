@@ -75,8 +75,16 @@ func (q *Q) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 
 // DeleteAgent permanently deletes an agent. Its keys, grants and harness
 // sessions go with it (ON DELETE CASCADE); memories keep their content and
-// lose the source_agent_id link (ON DELETE SET NULL).
+// lose the source_agent_id/source_session_id links (ON DELETE SET NULL), and
+// any session-backed excerpts from the deleted sessions are cleared so they
+// cannot outlive the session transcript.
 func (q *Q) DeleteAgent(ctx context.Context, id string) error {
+	nowTS := ts(domain.Now())
+	if _, err := q.db.ExecContext(ctx, `UPDATE memories
+		SET source_excerpt = '', source_excerpt_expires_at = ?
+		WHERE source_excerpt <> '' AND source_session_id IN (SELECT id FROM sessions WHERE agent_id = ?)`, nowTS, id); err != nil {
+		return mapErr(err, "memory")
+	}
 	res, err := q.db.ExecContext(ctx, `DELETE FROM agents WHERE id = ?`, id)
 	return mustAffect(res, err, "agent")
 }

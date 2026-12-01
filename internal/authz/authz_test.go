@@ -236,3 +236,27 @@ func TestCanBeGranted(t *testing.T) {
 		}
 	}
 }
+
+func TestCanReadSessionOwner(t *testing.T) {
+	cases := []struct {
+		name string
+		p    *domain.Principal
+		want bool
+	}{
+		{"nil principal", nil, false},
+		{"system", domain.SystemPrincipal(), true},
+		{"owning user", &domain.Principal{Type: domain.ActorUser, UserID: "u1"}, true},
+		{"other user", &domain.Principal{Type: domain.ActorUser, UserID: "u2"}, false},
+		{"other admin user", &domain.Principal{Type: domain.ActorUser, UserID: "u2", IsAdmin: true}, false},
+		{"same agent", &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a1"}, true},
+		{"sibling agent of same user", &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, false},
+		{"agent of another user", &domain.Principal{Type: domain.ActorAgent, UserID: "u2", AgentID: "a3"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CanReadSessionOwner(tc.p, "a1", "u1"); got != tc.want {
+				t.Errorf("CanReadSessionOwner = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/index"
 	"github.com/evilgaoshu/quipu/internal/provider"
+	"github.com/evilgaoshu/quipu/internal/service"
 	"github.com/evilgaoshu/quipu/internal/store"
 	"github.com/evilgaoshu/quipu/internal/textseg"
 )
@@ -314,6 +315,24 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	if !req.NoTouch && len(used) > 0 {
 		if err := e.st.MarkMemoriesUsed(ctx, used, domain.Now()); err != nil {
 			e.log.Warn("search: update use_count", "err", err)
+		}
+	}
+	if len(res.Items) > 0 {
+		outMems := make([]*domain.Memory, len(res.Items))
+		for i := range res.Items {
+			outMems[i] = res.Items[i].Memory
+		}
+		e.mu.RLock()
+		dec := e.decorate
+		e.mu.RUnlock()
+		var derr error
+		if dec != nil {
+			derr = dec(ctx, p, outMems...)
+		} else {
+			derr = service.DecorateMemories(ctx, e.st, e.az, "", 0, domain.Now(), p, outMems...)
+		}
+		if derr != nil {
+			return nil, derr
 		}
 	}
 	return res, nil

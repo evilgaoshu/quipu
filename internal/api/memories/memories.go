@@ -26,6 +26,7 @@ type SourceRequest struct {
 	Harness string `json:"harness,omitempty"`
 	Repo    string `json:"repo,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	Commit  string `json:"commit,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	Excerpt string `json:"excerpt,omitempty"`
 }
@@ -199,7 +200,7 @@ func Register(r *api.Router, a *app.App) {
 		res, err := a.Memories.Create(req.Context(), principal(req), service.CreateMemoryInput{
 			ProjectID: req.PathValue("id"), Content: in.Content, Kind: in.Kind, Mode: in.Mode, Scope: in.Scope,
 			Source: domain.Source{Harness: strings.TrimSpace(in.Source.Harness), Repo: in.Source.Repo,
-				Branch: in.Source.Branch, Cwd: in.Source.Cwd, Excerpt: in.Source.Excerpt},
+				Branch: in.Source.Branch, Commit: in.Source.Commit, Cwd: in.Source.Cwd, Excerpt: in.Source.Excerpt},
 			ExpiresAt: in.ExpiresAt, Reason: in.Reason, Supersedes: in.Supersedes,
 		})
 		if err != nil {

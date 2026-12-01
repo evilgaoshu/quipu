@@ -435,8 +435,10 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate an older schema by dropping tables added in 0080/0081 and deleting their schema_migrations rows.
+	// Simulate an older schema by dropping tables/indexes added in >= 0080 and deleting their schema_migrations rows.
 	for _, stmt := range []string{
+		`DROP INDEX IF EXISTS memories_source_session`,
+		`DROP INDEX IF EXISTS memories_excerpt_expires`,
 		`DROP TABLE IF EXISTS web_session_security`,
 		`DROP TABLE IF EXISTS user_recovery_codes`,
 		`DROP TABLE IF EXISTS user_totp`,
@@ -447,10 +449,16 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Also test dropping the added column? SQLite ALTER TABLE ADD COLUMN in 0080 adds users.must_change_password,
-	// so drop it so 0080_user_security.sql applies cleanly on roll-forward.
-	if _, err := oldSt.Exec(ctx, `ALTER TABLE users DROP COLUMN must_change_password`); err != nil {
-		t.Fatal(err)
+	// Also drop columns added by >= 0080 migrations so roll-forward applies cleanly.
+	for _, stmt := range []string{
+		`ALTER TABLE users DROP COLUMN must_change_password`,
+		`ALTER TABLE sessions DROP COLUMN commit_sha`,
+		`ALTER TABLE memories DROP COLUMN source_commit`,
+		`ALTER TABLE memories DROP COLUMN source_excerpt_expires_at`,
+	} {
+		if _, err := oldSt.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Compress oldDBPath to .db.gz.
 	snapRaw := filepath.Join(t.TempDir(), "snap-old.db")
@@ -480,8 +488,8 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 	if fi, err := os.Stat(res.PreRestoreBackup); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("pre-restore backup mode = %v, err = %v", fi.Mode().Perm(), err)
 	}
-	if len(res.MigrationsApplied) != 2 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") || !strings.HasPrefix(res.MigrationsApplied[1], "0081_") {
-		t.Errorf("expected 0080+0081 roll-forward migrations, got %v", res.MigrationsApplied)
+	if len(res.MigrationsApplied) != 3 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") || !strings.HasPrefix(res.MigrationsApplied[1], "0081_") || !strings.HasPrefix(res.MigrationsApplied[2], "0110_") {
+		t.Errorf("expected 0080+0081+0110 roll-forward migrations, got %v", res.MigrationsApplied)
 	}
 	if res.SchemaVersionBefore >= res.SchemaVersionAfter {
 		t.Errorf("expected schema version advance: before=%q after=%q", res.SchemaVersionBefore, res.SchemaVersionAfter)

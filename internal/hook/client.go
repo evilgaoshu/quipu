@@ -227,7 +227,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 	}
 	info := &harness.ClientInfo{Client: "quipu-hook/" + buildinfo.Get().Version}
 	if gi, ok := harness.ReadGit(in.Cwd); ok {
-		info.Root, info.Branch = gi.Root, gi.Branch
+		info.Root, info.Branch, info.Commit = gi.Root, gi.Branch, gi.Commit
 		if gi.Remote != "" {
 			info.Repo = domain.NormalizeGitRemote(gi.Remote) // drops any user:token@
 		}

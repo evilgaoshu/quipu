@@ -51,7 +51,7 @@ func registerMemoryGet(s *mcp.Server, a *app.App) {
 	AddTool(s, a, &mcp.Tool{
 		Name:        "memory_get",
 		Title:       "Get a memory",
-		Description: `Fetch one memory by id: its content, kind, mode, trust (human = confirmed by a person), provenance (agent, session, repo, branch, excerpt), current version (pass it as expected_version to memory_update) and relations to other memories (supersedes, related, contradicts; superseded_by lists replacements). Set include_history to see earlier versions. Requires read permission on its project.`,
+		Description: `Fetch one memory by id: its content, kind, mode, trust (human = confirmed by a person), provenance (agent, harness, session, repo, branch, commit, and redacted excerpt when accessible and unexpired), current version (pass it as expected_version to memory_update) and relations to other memories (supersedes, related, contradicts; superseded_by lists replacements). Set include_history to see earlier versions. Requires read permission on its project.`,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, p *domain.Principal, in MemoryGetInput) (MemoryGetOutput, error) {
 		id := strings.TrimPrefix(strings.TrimSpace(in.ID), "m:")

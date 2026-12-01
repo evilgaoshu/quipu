@@ -194,3 +194,64 @@ func TestReadGit(t *testing.T) {
 		t.Log("temp dir is inside a git repository; skipping negative check")
 	}
 }
+
+func TestReadGitCommit(t *testing.T) {
+	const (
+		mainSHA     = "0123456789abcdef0123456789abcdef01234567"
+		packedSHA   = "fedcba9876543210fedcba9876543210fedcba98"
+		detachedSHA = "aabbccddeeff00112233445566778899aabbccdd"
+	)
+	root := t.TempDir()
+	gd := filepath.Join(root, ".git")
+	os.MkdirAll(filepath.Join(gd, "refs", "heads"), 0o755)
+	os.MkdirAll(filepath.Join(gd, "worktrees", "wt"), 0o755)
+	os.WriteFile(filepath.Join(gd, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	os.WriteFile(filepath.Join(gd, "refs", "heads", "main"), []byte(strings.ToUpper(mainSHA)+"\n"), 0o644)
+	os.WriteFile(filepath.Join(gd, "packed-refs"), []byte("# pack-refs with: peeled\n"+packedSHA+" refs/heads/feature/packed\n^"+mainSHA+"\n"), 0o644)
+	os.WriteFile(filepath.Join(gd, "config"), []byte("[remote \"origin\"]\n\turl = git@github.com:org/repo.git\n"), 0o644)
+
+	// 1. Loose branch ref (normalized lowercase).
+	gi, ok := ReadGit(root)
+	if !ok || gi.Branch != "main" || gi.Commit != mainSHA {
+		t.Fatalf("loose branch: %+v %v", gi, ok)
+	}
+
+	// 2. Linked worktree resolving packed-refs via commondir.
+	wt := filepath.Join(t.TempDir(), "wt")
+	os.MkdirAll(wt, 0o755)
+	wgd := filepath.Join(gd, "worktrees", "wt")
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wgd+"\n"), 0o644)
+	os.WriteFile(filepath.Join(wgd, "HEAD"), []byte("ref: refs/heads/feature/packed\n"), 0o644)
+	os.WriteFile(filepath.Join(wgd, "commondir"), []byte("../..\n"), 0o644)
+	gi, ok = ReadGit(wt)
+	if !ok || gi.Branch != "feature/packed" || gi.Commit != packedSHA {
+		t.Fatalf("worktree packed-ref: %+v %v", gi, ok)
+	}
+
+	// 3. Detached HEAD.
+	os.WriteFile(filepath.Join(wgd, "HEAD"), []byte(detachedSHA+"\n"), 0o644)
+	gi, ok = ReadGit(wt)
+	if !ok || gi.Branch != "" || gi.Commit != detachedSHA {
+		t.Fatalf("detached HEAD: %+v %v", gi, ok)
+	}
+
+	// 4. Symbolic ref chain.
+	os.WriteFile(filepath.Join(gd, "refs", "heads", "alias"), []byte("ref: refs/heads/main\n"), 0o644)
+	os.WriteFile(filepath.Join(wgd, "HEAD"), []byte("ref: refs/heads/alias\n"), 0o644)
+	gi, ok = ReadGit(wt)
+	if !ok || gi.Branch != "alias" || gi.Commit != mainSHA {
+		t.Fatalf("symref chain: %+v %v", gi, ok)
+	}
+
+	// 5. Unborn branch (missing ref) and path traversal rejection.
+	os.WriteFile(filepath.Join(wgd, "HEAD"), []byte("ref: refs/heads/unborn\n"), 0o644)
+	gi, ok = ReadGit(wt)
+	if !ok || gi.Branch != "unborn" || gi.Commit != "" {
+		t.Fatalf("unborn branch: %+v %v", gi, ok)
+	}
+	os.WriteFile(filepath.Join(wgd, "HEAD"), []byte("ref: ../../outside\n"), 0o644)
+	gi, ok = ReadGit(wt)
+	if !ok || gi.Commit != "" {
+		t.Fatalf("traversal must not resolve commit: %+v", gi)
+	}
+}

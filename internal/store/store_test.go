@@ -51,9 +51,9 @@ func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
 		if !s.Applied {
 			t.Errorf("%s not applied", s.File)
 		}
-		// Ranges are allocated per work stream in CLAUDE.md (0001-0099 so far).
-		if n := s.Version; n < "0001" || n > "0099" {
-			t.Errorf("migration %s outside the allocated 0001-0099 ranges", s.File)
+		// Ranges are allocated per work stream in CLAUDE.md (0001-0139 so far).
+		if n := s.Version; n < "0001" || n > "0139" {
+			t.Errorf("migration %s outside the allocated 0001-0139 ranges", s.File)
 		}
 	}
 

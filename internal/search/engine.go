@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/authz"
+	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/index"
 	"github.com/evilgaoshu/quipu/internal/jobs"
 	"github.com/evilgaoshu/quipu/internal/provider"
@@ -120,12 +121,21 @@ type Engine struct {
 	log  *slog.Logger
 	opts Options
 
-	mu      sync.RWMutex
-	target  *binding
-	serving *binding
+	mu       sync.RWMutex
+	target   *binding
+	serving  *binding
+	decorate func(ctx context.Context, p *domain.Principal, ms ...*domain.Memory) error
 
 	cache    *queryCache
 	progress progress
+}
+
+// SetMemoryDecorator registers the provenance decoration and excerpt-gating
+// function applied to search results (MemoryService.DecorateProvenance).
+func (e *Engine) SetMemoryDecorator(fn func(ctx context.Context, p *domain.Principal, ms ...*domain.Memory) error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.decorate = fn
 }
 
 // New builds the engine, registers its job handlers on q and listens for

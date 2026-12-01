@@ -23,6 +23,9 @@ func (s *MemoryService) Confirm(ctx context.Context, p *domain.Principal, id, re
 		return nil, err
 	}
 	if m.Trust == domain.TrustHuman {
+		if err := s.DecorateProvenance(ctx, p, m); err != nil {
+			return nil, err
+		}
 		return m, nil
 	}
 	res, err := s.mutate(ctx, p, id, mutation{
@@ -74,6 +77,9 @@ func (s *MemoryService) FindDuplicate(ctx context.Context, p *domain.Principal, 
 	}
 	for _, m := range ms {
 		if m.Status == domain.StatusActive || m.Status == domain.StatusPending {
+			if err := s.DecorateProvenance(ctx, p, m); err != nil {
+				return nil, err
+			}
 			return m, nil
 		}
 	}

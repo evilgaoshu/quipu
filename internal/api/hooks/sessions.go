@@ -216,19 +216,28 @@ func registerSessions(r *api.Router, a *app.App) {
 	})
 }
 
-// visibleSession loads a session the principal may see (404 otherwise).
+// visibleSession loads a session the principal may see (404 otherwise),
+// delegating the authorization decision to a.Authz.CanReadSession.
 func visibleSession(ctx context.Context, a *app.App, p *domain.Principal, id string) (*store.HarnessSession, string, error) {
-	agents, err := visibleAgents(ctx, a, p)
+	if p == nil || (p.Type != domain.ActorUser && !p.IsAgent()) {
+		return nil, "", domain.Forbiddenf("sessions are visible to users and agents only")
+	}
+	ok, err := a.Authz.CanReadSession(ctx, p, id)
 	if err != nil {
 		return nil, "", err
+	}
+	if !ok {
+		return nil, "", domain.NotFoundf("session not found")
 	}
 	s, err := a.Store.GetHarnessSession(ctx, id)
 	if err != nil {
 		return nil, "", err
 	}
-	name, ok := agents[s.AgentID]
-	if !ok {
-		return nil, "", domain.NotFoundf("session not found")
+	name := p.AgentName
+	if !p.IsAgent() {
+		if names, err := a.Store.AgentNames(ctx, []string{s.AgentID}); err == nil {
+			name = names[s.AgentID][0]
+		}
 	}
 	return s, name, nil
 }

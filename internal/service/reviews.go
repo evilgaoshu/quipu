@@ -135,12 +135,19 @@ func (s *ReviewService) List(ctx context.Context, p *domain.Principal, in ListRe
 		rows = rows[:limit]
 	}
 	names := map[string]string{}
+	currents := make([]*domain.Memory, 0, len(rows))
 	for _, r := range rows {
 		v, err := s.view(ctx, s.st.Q, r, names)
 		if err != nil {
 			return nil, err
 		}
+		if v.Current != nil {
+			currents = append(currents, v.Current)
+		}
 		page.Items = append(page.Items, v)
+	}
+	if err := s.mem.DecorateProvenance(ctx, p, currents...); err != nil {
+		return nil, err
 	}
 	return page, nil
 }
@@ -193,7 +200,14 @@ func (s *ReviewService) Get(ctx context.Context, p *domain.Principal, id string)
 	if !allowed[r.ProjectID] {
 		return nil, domain.NotFoundf("review not found")
 	}
-	return s.view(ctx, s.st.Q, r, map[string]string{})
+	v, err := s.view(ctx, s.st.Q, r, map[string]string{})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.mem.DecorateProvenance(ctx, p, v.Current); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func (s *ReviewService) view(ctx context.Context, q *store.Q, r *domain.Review, names map[string]string) (*ReviewView, error) {
@@ -510,6 +524,15 @@ func (s *ReviewService) decide(ctx context.Context, p *domain.Principal, id stri
 	})
 	if err != nil {
 		return nil, err
+	}
+	if out.Review != nil {
+		if err := s.mem.DecorateProvenance(ctx, p, out.Memory, out.Review.Current); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.mem.DecorateProvenance(ctx, p, out.Memory); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

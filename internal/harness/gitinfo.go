@@ -12,13 +12,14 @@ type GitInfo struct {
 	Root   string // working tree root
 	Remote string // URL of origin (or the first remote), as configured
 	Branch string // current branch; "" when detached
+	Commit string // HEAD commit SHA (lowercase hex); "" when unborn/unknown
 }
 
 // ReadGit finds the git repository containing dir and reads its origin
-// remote and current branch by parsing .git files directly (no git
-// process: hooks must be fast). It supports linked worktrees and
-// submodules (".git" files with "gitdir:"). ok is false outside a
-// repository.
+// remote, current branch and HEAD commit by parsing .git files directly (no
+// git process: hooks must be fast). It supports linked worktrees, submodules
+// (".git" files with "gitdir:"), detached HEADs and packed-refs. ok is false
+// outside a repository.
 func ReadGit(dir string) (GitInfo, bool) {
 	if dir == "" {
 		return GitInfo{}, false
@@ -37,9 +38,10 @@ func ReadGit(dir string) (GitInfo, bool) {
 					return GitInfo{}, false
 				}
 			}
+			common := commonDir(gitDir)
 			info := GitInfo{Root: d}
-			info.Branch = readHead(gitDir)
-			info.Remote = readRemote(commonDir(gitDir))
+			info.Branch, info.Commit = readHead(gitDir, common)
+			info.Remote = readRemote(common)
 			return info, true
 		}
 		if parent := filepath.Dir(d); parent == d {
@@ -79,16 +81,87 @@ func commonDir(gitDir string) string {
 	return filepath.Clean(p)
 }
 
-func readHead(gitDir string) string {
+func readHead(gitDir, common string) (branch, commit string) {
 	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	head := strings.TrimSpace(string(b))
 	if ref, ok := strings.CutPrefix(head, "ref:"); ok {
-		return strings.TrimPrefix(strings.TrimSpace(ref), "refs/heads/")
+		refName := strings.TrimSpace(ref)
+		branch = strings.TrimPrefix(refName, "refs/heads/")
+		commit = resolveRef(gitDir, common, refName, 0)
+		return branch, commit
 	}
-	return "" // detached HEAD
+	return "", normalizeSHA(head) // detached HEAD
+}
+
+func resolveRef(gitDir, common, refName string, depth int) string {
+	if refName == "" || depth >= 4 {
+		return ""
+	}
+	// Reject traversal outside gitDir/commonDir.
+	if strings.Contains(refName, "..") || filepath.IsAbs(refName) {
+		return ""
+	}
+	rel := filepath.FromSlash(refName)
+	for _, base := range []string{gitDir, common} {
+		if base == "" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(base, rel))
+		if err != nil {
+			continue
+		}
+		val := strings.TrimSpace(string(b))
+		if next, ok := strings.CutPrefix(val, "ref:"); ok {
+			return resolveRef(gitDir, common, strings.TrimSpace(next), depth+1)
+		}
+		if sha := normalizeSHA(val); sha != "" {
+			return sha
+		}
+	}
+	return readPackedRef(common, refName)
+}
+
+func readPackedRef(common, refName string) string {
+	if common == "" {
+		return ""
+	}
+	f, err := os.Open(filepath.Join(common, "packed-refs"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || line[0] == '#' || line[0] == '^' {
+			continue
+		}
+		sha, name, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(name) == refName {
+			return normalizeSHA(sha)
+		}
+	}
+	return ""
+}
+
+func normalizeSHA(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) != 40 && len(s) != 64 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	return s
 }
 
 // readRemote returns the url of [remote "origin"], else the first remote.

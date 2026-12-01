@@ -44,12 +44,16 @@ type MemoryView struct {
 
 // SourceView is a memory's provenance.
 type SourceView struct {
-	AgentID   string `json:"agent_id,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Excerpt   string `json:"excerpt,omitempty"`
+	AgentID           string `json:"agent_id,omitempty"`
+	AgentName         string `json:"agent_name,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	SessionAccessible bool   `json:"session_accessible,omitempty" jsonschema:"true when the caller has permission to read the source session"`
+	Harness           string `json:"harness,omitempty"`
+	Repo              string `json:"repo,omitempty"`
+	Branch            string `json:"branch,omitempty"`
+	Commit            string `json:"commit,omitempty" jsonschema:"git commit SHA at capture or write time"`
+	Excerpt           string `json:"excerpt,omitempty" jsonschema:"redacted verbatim snippet from the source session (omitted if expired or caller lacks session read permission)"`
+	ExcerptStatus     string `json:"excerpt_status,omitempty" jsonschema:"availability of excerpt when one was recorded: available, expired or restricted"`
 }
 
 func projectView(p *domain.Project, perms domain.Perm) ProjectView {
@@ -79,8 +83,10 @@ func memoryView(m *domain.Memory) MemoryView {
 		Trust:     string(m.Trust),
 		Scope:     m.Scope,
 		Source: SourceView{
-			AgentID: m.Source.AgentID, SessionID: m.Source.SessionID, Harness: m.Source.Harness,
-			Repo: m.Source.Repo, Branch: m.Source.Branch, Excerpt: m.Source.Excerpt,
+			AgentID: m.Source.AgentID, AgentName: m.Source.AgentName, SessionID: m.Source.SessionID,
+			SessionAccessible: m.Source.SessionAccessible, Harness: m.Source.Harness,
+			Repo: m.Source.Repo, Branch: m.Source.Branch, Commit: m.Source.Commit,
+			Excerpt: m.Source.Excerpt, ExcerptStatus: string(m.Source.ExcerptStatus),
 		},
 		Version:      m.Version,
 		CreatedAt:    fmtTime(m.CreatedAt),

@@ -19,6 +19,7 @@ type HarnessSession struct {
 	ExternalID string `json:"external_id"`
 	Repo       string `json:"repo"`
 	Branch     string `json:"branch"`
+	Commit     string `json:"commit,omitempty"`
 	Cwd        string `json:"cwd"`
 	// ProjectID and PersonalProjectID are the bound projects ("" if none).
 	ProjectID         string         `json:"project_id,omitempty"`
@@ -32,7 +33,7 @@ type HarnessSession struct {
 	LastExtractedAt   *time.Time     `json:"last_extracted_at,omitempty"`
 }
 
-const harnessSessionCols = `id, agent_id, harness, external_id, repo, branch, cwd,
+const harnessSessionCols = `id, agent_id, harness, external_id, repo, branch, commit_sha, cwd,
 	COALESCE(project_id, ''), COALESCE(personal_project_id, ''), meta, started_at, last_seen_at,
 	ended_at, last_event_offset, extracted_seq, last_extracted_at`
 
@@ -42,7 +43,7 @@ func scanHarnessSession(sc interface{ Scan(...any) error }) (*HarnessSession, er
 		meta, started, seen string
 		ended, extracted    sql.NullString
 	)
-	if err := sc.Scan(&s.ID, &s.AgentID, &s.Harness, &s.ExternalID, &s.Repo, &s.Branch, &s.Cwd,
+	if err := sc.Scan(&s.ID, &s.AgentID, &s.Harness, &s.ExternalID, &s.Repo, &s.Branch, &s.Commit, &s.Cwd,
 		&s.ProjectID, &s.PersonalProjectID, &meta, &started, &seen, &ended, &s.LastEventOffset,
 		&s.ExtractedSeq, &extracted); err != nil {
 		return nil, err
@@ -56,8 +57,8 @@ func scanHarnessSession(sc interface{ Scan(...any) error }) (*HarnessSession, er
 }
 
 // UpsertHarnessSession records a session by (agent, harness, external id):
-// a new row on first sight, otherwise last_seen_at is bumped, repo, branch
-// and cwd are updated when non-empty, and a session that had ended is
+// a new row on first sight, otherwise last_seen_at is bumped, repo, branch,
+// commit and cwd are updated when non-empty, and a session that had ended is
 // reopened (resumed sessions report again). The stored row is returned.
 func (q *Q) UpsertHarnessSession(ctx context.Context, s *HarnessSession) (*HarnessSession, error) {
 	meta := "{}"
@@ -74,17 +75,18 @@ func (q *Q) UpsertHarnessSession(ctx context.Context, s *HarnessSession) (*Harne
 	if now.IsZero() {
 		now = domain.Now()
 	}
-	_, err := q.db.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, harness, external_id, repo, branch, cwd,
+	_, err := q.db.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, harness, external_id, repo, branch, commit_sha, cwd,
 			meta, started_at, last_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_id, harness, external_id) DO UPDATE SET
 			last_seen_at = excluded.last_seen_at,
-			repo   = CASE WHEN excluded.repo <> '' THEN excluded.repo ELSE sessions.repo END,
-			branch = CASE WHEN excluded.branch <> '' THEN excluded.branch ELSE sessions.branch END,
-			cwd    = CASE WHEN excluded.cwd <> '' THEN excluded.cwd ELSE sessions.cwd END,
-			meta   = json_patch(sessions.meta, excluded.meta),
-			ended_at = NULL`,
-		s.ID, s.AgentID, s.Harness, s.ExternalID, s.Repo, s.Branch, s.Cwd, meta, ts(now), ts(now))
+			repo       = CASE WHEN excluded.repo <> '' THEN excluded.repo ELSE sessions.repo END,
+			branch     = CASE WHEN excluded.branch <> '' THEN excluded.branch ELSE sessions.branch END,
+			commit_sha = CASE WHEN excluded.commit_sha <> '' THEN excluded.commit_sha ELSE sessions.commit_sha END,
+			cwd        = CASE WHEN excluded.cwd <> '' THEN excluded.cwd ELSE sessions.cwd END,
+			meta       = json_patch(sessions.meta, excluded.meta),
+			ended_at   = NULL`,
+		s.ID, s.AgentID, s.Harness, s.ExternalID, s.Repo, s.Branch, s.Commit, s.Cwd, meta, ts(now), ts(now))
 	if err != nil {
 		return nil, mapErr(err, "session")
 	}
@@ -97,6 +99,43 @@ func (q *Q) UpsertHarnessSession(ctx context.Context, s *HarnessSession) (*Harne
 func (q *Q) GetHarnessSession(ctx context.Context, id string) (*HarnessSession, error) {
 	s, err := scanHarnessSession(q.db.QueryRowContext(ctx, `SELECT `+harnessSessionCols+` FROM sessions WHERE id = ?`, id))
 	return s, mapErr(err, "session")
+}
+
+// SessionOwner identifies who owns a harness session (its agent and that
+// agent's owning user), for batch session authorization checks.
+type SessionOwner struct {
+	AgentID     string
+	OwnerUserID string
+}
+
+// SessionOwners returns session id -> owner for existing sessions in ids.
+func (q *Q) SessionOwners(ctx context.Context, ids []string) (map[string]SessionOwner, error) {
+	out := make(map[string]SessionOwner, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(ids); start += 500 {
+		chunk := ids[start:min(start+500, len(ids))]
+		rows, err := q.db.QueryContext(ctx, `SELECT s.id, s.agent_id, a.user_id
+			FROM sessions s JOIN agents a ON a.id = s.agent_id
+			WHERE s.id IN (`+placeholders(len(chunk))+`)`, anySlice(chunk)...)
+		if err != nil {
+			return nil, mapErr(err, "session")
+		}
+		for rows.Next() {
+			var sid string
+			var own SessionOwner
+			if err := rows.Scan(&sid, &own.AgentID, &own.OwnerUserID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[sid] = own
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // SetSessionProjects stores the bound projects.
