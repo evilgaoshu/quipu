@@ -1,8 +1,9 @@
 # Deploying Quipu for a team
 
-Quipu is a single binary with an embedded SQLite database, so a team
-deployment is one container (or one process) behind a TLS reverse proxy.
-This guide covers the container image, Docker Compose, Caddy and nginx.
+A team deployment is one Quipu container (or process) with an embedded
+SQLite database behind a TLS reverse proxy, plus Qdrant, the recommended
+vector backend for team servers. This guide covers the container image,
+Docker Compose, Qdrant, Caddy and nginx.
 
 > Running it just for yourself? `quipu init && quipu serve` on your own
 > machine is enough; nothing here is required.
@@ -23,8 +24,8 @@ This guide covers the container image, Docker Compose, Caddy and nginx.
 - All state is in `/data` (a Docker volume): the SQLite database (WAL mode),
   `config.toml` and, if you do not set `QUIPU_SECRET_KEY`, the generated
   `secret.key` that encrypts provider API keys saved from the Web UI.
-- Vectors are stored in SQLite as well, unless you choose the optional
-  Qdrant backend (see [Qdrant](#qdrant-optional) below).
+- Vectors are stored in SQLite as well unless you use the Qdrant backend,
+  which is recommended for team servers (see [Qdrant](#qdrant-optional) below).
 - Quipu runs a single process; do not start two containers on the same
   volume.
 

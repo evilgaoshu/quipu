@@ -2,7 +2,7 @@
 
 **Transparent, auditable memory for coding agents, for individuals and small teams.**
 
-Quipu remembers what your coding agents learn (conventions, decisions, procedures, gotchas) and gives it back to them at the right moment through harness hooks and MCP. Every memory is versioned, traceable to the session that produced it, and permissioned per agent. It is one static binary with SQLite inside.
+Quipu remembers what your coding agents learn (conventions, decisions, procedures, gotchas) and gives it back to them at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, Qdrant is the recommended vector backend.
 
 <p align="center"><img src="site/tools/og.svg" alt="Quipu: memory your coding agents can account for" width="720"></p>
 
@@ -12,19 +12,20 @@ Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/do
 
 ## Features
 
+- **Traceable and versioned.** Every change creates a version with its author (user or agent), session, repository, branch and an excerpt of the evidence. Diff and restore any version.
+- **Per-agent permissions and trust.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`), intersected with its owner's role. Memories are `trust=human` or `trust=agent`: agents cannot silently overwrite human-confirmed memories, their changes go to a review queue.
+- **Explainable injection.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
+- **Team governance.** Personal projects and team projects with owner/admin/member/viewer roles, invitations, a review queue, an audit log of every state change, and promotion of personal memories into a team project.
+- **Scalable retrieval.** SQLite FTS5 (with CJK bigrams) plus vector search, fused with RRF. Vectors are kept in SQLite and searched in process by default (sized for about 100 000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant-optional) is the recommended vector backend, while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
 - **Harness-native.** `quipu install claude-code` (or `codex`, `gemini-cli`, `antigravity`; `cursor` and other MCP clients get the MCP server only) adds hooks and the MCP server to the harness. Relevant memories are injected at session start and per prompt within a token budget; sessions are reported and durable knowledge is extracted after they end. The agent can also search and edit memories through six MCP tools.
-- **Auditable.** Every change creates a version with its author (user or agent), session, repository, branch and an excerpt of the evidence. Diff and restore any version. Agents cannot silently overwrite human-confirmed memories: their changes go to a review queue.
-- **Permissioned.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`). Personal projects and team projects with owner/admin/member/viewer roles, invitations, and promotion of personal memories into a team project.
 - **OAuth for MCP.** A built-in OAuth 2.1 authorization server (MCP Authorization specification): MCP clients such as Claude Code and Codex can connect by URL alone and sign in through a consent page where you pick the agent, projects and permissions. API keys keep working.
 - **Several machines, one server.** `quipu login https://quipu.example.com` signs a machine in from the browser and stores its own agent key in a profile; `quipu profile`, `quipu logout`. Each machine is a separate, revocable agent.
-- **Implicit and on-demand memory.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
 - **Memory hygiene.** Relations between memories (`supersedes`, `related`, `contradicts`; superseded memories are no longer injected), and decay that flags `auto` memories nobody has used for a while or demotes them to `manual`.
 - **Secret redaction** in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
-- **Hybrid search.** SQLite FTS5 (with CJK bigrams) plus vector search, fused with RRF. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
 - **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings.
-- **Web console** embedded in the binary: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
+- **Web console**: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
 - **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run.
-- **Zero dependencies.** One binary for Linux, macOS and Windows (amd64 and arm64), pure Go, SQLite in WAL mode; Qdrant is an optional vector backend. A Dockerfile and Compose file for team servers.
+- **Installation.** Release binaries for Linux, macOS and Windows (amd64 and arm64) through the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files (including a Qdrant override) for servers. The database is SQLite in WAL mode, the source of truth with either vector backend.
 - **Safe upgrades.** Migrations only move forward, and Quipu backs up the database before applying them; `quipu migrate --dry-run` shows what an upgrade will do.
 
 ## Quickstart
@@ -152,7 +153,7 @@ Quipu focuses on coding agents and on accountability. The table summarises how e
 
 | | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
-| **Deployment** | one binary with SQLite; LLM and embeddings optional | vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | one Go binary with SQLite | Python + SQLite (optional Postgres) | server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
+| **Deployment** | Go server with SQLite; vectors in SQLite or Qdrant (recommended for team servers); LLM and embeddings optional | vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | one Go binary with SQLite | Python + SQLite (optional Postgres) | server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
 | **Writes: who decides, silent LLM rewrites** | the LLM only proposes from session transcripts; a policy engine stores, deduplicates or sends to review; extracted changes to existing memories and agent changes to human-confirmed ones go to review; every change is a version; your own writes are stored as written | an LLM extracts facts on `add()` by default; older versions also updated and deleted, v3 only adds | an observer LLM summarises tool activity into append-only observations | the agent calls `mem_save`; the same `topic_key` updates the topic | the agent writes or edits notes; people edit the files | the agent edits its memory blocks; last write wins | an LLM extracts entities and facts; outdated facts are invalidated, not deleted |
 | **Version history and audit** | every change is a version (diff, restore) plus an audit log | per-memory history endpoint | append-only, no edit history | none documented | your own git | none documented for blocks | invalidation times and episodes |
 | **Provenance** | agent, session, harness, repository, branch and an evidence excerpt per memory | custom metadata | observations linked to sessions and tool calls | session and project | the file itself | message history | every fact traces to its source episode |
@@ -174,7 +175,7 @@ Where others are ahead: Mem0 has a much larger ecosystem, SDKs for many language
 
 1.0 completes the original plan; the 0.2 and 0.3 milestones shipped together in 1.0:
 
-- **0.1**: single binary, hooks and MCP for Claude Code, Codex and Gemini CLI, Web console, teams, audit log, import/export.
+- **0.1**: versioned memories with provenance, per-agent keys and grants, hybrid search, hooks and MCP for Claude Code, Codex and Gemini CLI, Web console, teams, audit log, import/export.
 - **0.2 milestone**: injection log in the Web UI (which memories were injected, why, at what token cost), teams, invitations, users, audit log, import/export and promotion in the Web UI.
 - **0.3 milestone**: usage statistics, more harnesses (Antigravity, Cursor, any MCP client), an evaluation suite in CI, memory decay and relations, optional Qdrant backend.
 - **1.0** (this release): frozen REST and MCP interfaces with an OpenAPI specification, forward-only migrations with automatic backups, MCP OAuth, several machines per server, documentation site.

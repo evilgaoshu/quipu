@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Quipu — transparent, auditable memory for coding agents</title>
-  <meta name="description" content="Quipu is an open-source memory system for coding agents, for individuals and small teams. Every memory is versioned, traceable to its source, and permissioned per agent. Single binary, stable since 1.0.">
+  <meta name="description" content="Quipu is open-source memory for coding agents: every memory traceable to its source and versioned, per-agent permissions and trust, an injection log that explains what the model saw, and review and audit for teams. Stable since 1.0.">
   <link rel="canonical" href="https://quipumem.com/">
   <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#17120f" media="(prefers-color-scheme: dark)">
@@ -65,7 +65,7 @@
     <div class="hero-copy">
       <p class="status-pill"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.status">v1.0 · open source · Apache-2.0</span></p>
       <h1 id="hero-title" data-i18n="hero.title">Memory your coding agents can account for.</h1>
-      <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for coding agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it, and permissioned per agent.</p>
+      <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for coding agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it and permissioned per agent; every injection is logged with why it was chosen.</p>
       <div class="terminal" role="group" aria-labelledby="term-label">
         <div class="terminal-bar">
           <span id="term-label" class="terminal-title" data-i18n="hero.termLabel">Install and connect Claude Code</span>
@@ -76,7 +76,7 @@
 <span class="prompt" aria-hidden="true">$ </span>quipu serve
 <span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --create-agent</code></pre>
       </div>
-      <p class="hero-note" data-i18n="hero.note">One binary for Linux, macOS and Windows (amd64 and arm64), verified by checksum, installed to <code>~/.local/bin</code> without root.</p>
+      <p class="hero-note" data-i18n="hero.note">The script installs a checksum-verified release for Linux, macOS or Windows to <code>~/.local/bin</code> without root. For a team server, run Docker Compose with Qdrant: see the <a href="/docs/deploy/">deployment guide</a>.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/evilgaoshu/quipu" data-i18n="hero.ctaGithub">View on GitHub</a>
         <a class="btn" href="https://github.com/evilgaoshu/quipu/blob/main/docs/design.md" data-i18n="hero.ctaDesign">Read the design (Chinese)</a>
@@ -182,12 +182,12 @@
       <article class="feature">
         <span class="feature-mark mk-ochre" aria-hidden="true"></span>
         <h3 data-i18n="feat.f3">Trust levels against memory poisoning</h3>
-        <p data-i18n="feat.f3d">Memories carry <code>trust = human</code> or <code>agent</code>. Team projects auto-inject only human-confirmed memories by default, and injected text is wrapped as data, not instructions.</p>
+        <p data-i18n="feat.f3d">Memories carry <code>trust = human</code> or <code>agent</code>. Team projects auto-inject only human-confirmed memories by default and send agent writes to review, and injected text is wrapped as data, not instructions.</p>
       </article>
       <article class="feature">
         <span class="feature-mark mk-green" aria-hidden="true"></span>
-        <h3 data-i18n="feat.f4">One binary, zero dependencies</h3>
-        <p data-i18n="feat.f4d">A single Go binary with SQLite (WAL + FTS5) and in-process vector search. No external services required; without embeddings it falls back to keyword search. Qdrant is an optional backend.</p>
+        <h3 data-i18n="feat.f4">Retrieval that scales with the team</h3>
+        <p data-i18n="feat.f4d">Keyword search (SQLite FTS5, with CJK bigrams) and vector search, fused with RRF. Qdrant is the recommended vector backend for team servers; SQLite stays the source of truth and re-checks permissions on every result. Without embeddings, keyword search still works.</p>
       </article>
       <article class="feature">
         <span class="feature-mark mk-brown" aria-hidden="true"></span>
