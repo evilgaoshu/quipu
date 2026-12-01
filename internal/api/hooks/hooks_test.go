@@ -269,6 +269,35 @@ func TestHookRejectsUsersAndUnknownEvents(t *testing.T) {
 		WantError(http.StatusBadRequest, "invalid_argument")
 }
 
+// A reverse proxy on the same host makes every request arrive from
+// loopback; proxied requests must not make the server read .git from the
+// client-supplied cwd.
+func TestHookProxiedRequestDoesNotReadLocalGit(t *testing.T) {
+	f := setup(t)
+	for _, hdr := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		c := f.Bearer(f.key)
+		c.Header = http.Header{hdr: {"203.0.113.7"}}
+		sid := "proxied-" + hdr
+		c.Do("POST", "/v1/hooks/claude-code", map[string]any{"session_id": sid, "cwd": f.repoDir,
+			"hook_event_name": "SessionStart", "source": "startup"}).Want(http.StatusOK)
+		sessions, err := f.App.Store.ListHarnessSessions(f.Ctx, store.SessionFilter{AgentIDs: []string{f.agentID}})
+		f.Must(err)
+		found := false
+		for _, s := range sessions {
+			if s.ExternalID != sid {
+				continue
+			}
+			found = true
+			if s.Repo != "" || s.Branch != "" {
+				t.Errorf("%s: proxied request read the server's .git: repo=%q branch=%q", hdr, s.Repo, s.Branch)
+			}
+		}
+		if !found {
+			t.Fatalf("%s: session %s not recorded", hdr, sid)
+		}
+	}
+}
+
 func TestExtractionPolicies(t *testing.T) {
 	t.Run("invalid JSON fails visibly", func(t *testing.T) {
 		f := setup(t)

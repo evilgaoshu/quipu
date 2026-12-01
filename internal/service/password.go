@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -31,6 +32,19 @@ var argonParams = struct {
 	saltLen int
 }{memory: 19 * 1024, time: 2, threads: 1, keyLen: 32, saltLen: 16}
 
+// hashSlots bounds concurrent argon2 computations. Each one allocates
+// argonParams.memory (19 MiB), and password checks are reachable without
+// authentication (login, invitation signup, the OAuth sign-in page), so a
+// burst of requests must queue instead of exhausting memory.
+var hashSlots = make(chan struct{}, max(2, min(8, runtime.GOMAXPROCS(0))))
+
+// argonKey is argon2.IDKey limited by hashSlots.
+func argonKey(pw, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	return argon2.IDKey(pw, salt, time, memory, threads, keyLen)
+}
+
 // ValidatePassword checks the password policy.
 func ValidatePassword(pw string) error {
 	n := utf8.RuneCountInString(pw)
@@ -56,7 +70,7 @@ func HashPassword(pw string) (string, error) {
 		return "", err
 	}
 	p := argonParams
-	key := argon2.IDKey([]byte(pw), salt, p.time, p.memory, p.threads, p.keyLen)
+	key := argonKey([]byte(pw), salt, p.time, p.memory, p.threads, p.keyLen)
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, p.memory, p.time, p.threads,
 		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
@@ -90,7 +104,7 @@ func VerifyPassword(hash, pw string) bool {
 	if err != nil || len(want) < 16 || len(want) > 64 {
 		return false
 	}
-	got := argon2.IDKey([]byte(pw), salt, iters, memory, threads, uint32(len(want)))
+	got := argonKey([]byte(pw), salt, iters, memory, threads, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 

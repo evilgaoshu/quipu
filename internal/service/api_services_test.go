@@ -4,9 +4,44 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
 )
+
+// Password hashing waits for a free slot, so unauthenticated request bursts
+// cannot run unbounded 19 MiB argon2 computations at once.
+func TestPasswordHashingIsBounded(t *testing.T) {
+	if cap(hashSlots) < 2 || cap(hashSlots) > 8 {
+		t.Fatalf("hash slots = %d", cap(hashSlots))
+	}
+	held := cap(hashSlots)
+	for range held {
+		hashSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for ; held > 0; held-- {
+			<-hashSlots
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		_, _ = HashPassword("correct horse battery")
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("hash ran although every slot was taken")
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-hashSlots
+	held--
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hash did not run after a slot was freed")
+	}
+}
 
 func TestPasswordHashing(t *testing.T) {
 	h, err := HashPassword("correct horse battery")

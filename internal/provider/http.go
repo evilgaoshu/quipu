@@ -230,7 +230,22 @@ func joinURL(base, path string) string {
 func newHTTPClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConnsPerHost = 8
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: sameHostRedirect}
+}
+
+// sameHostRedirect follows redirects only within the provider's host and
+// never from https to http. net/http drops Authorization on a cross-host
+// redirect but forwards other headers, such as Gemini's x-goog-api-key.
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if !strings.EqualFold(req.URL.Host, first.Host) || (first.Scheme == "https" && req.URL.Scheme != "https") {
+		return fmt.Errorf("refusing to follow a redirect from %s to %s://%s: the API key would leave the configured base_url",
+			first.Host, req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 func invalid(provider, format string, args ...any) *Error {

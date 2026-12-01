@@ -167,7 +167,17 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 	}
 }
 
+// fromLoopback reports whether the request comes from a process on the
+// server's own machine. Requests relayed by a reverse proxy on the same host
+// also arrive from loopback, so any forwarding header disqualifies them:
+// otherwise a remote client could make the server read .git directories of
+// arbitrary paths on the host.
 func fromLoopback(r *http.Request) bool {
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false

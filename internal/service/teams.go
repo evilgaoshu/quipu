@@ -750,6 +750,11 @@ func (s *TeamService) SignupWithInvite(ctx context.Context, in SignupInput) (*do
 	if err := ValidatePassword(in.Password); err != nil {
 		return nil, nil, err
 	}
+	// This endpoint is public: check the code before spending a password
+	// hash on the request (checked again in the transaction below).
+	if _, _, err := s.pendingInvite(ctx, s.st.Q, in.Code); err != nil {
+		return nil, nil, err
+	}
 	hash, err := HashPassword(in.Password)
 	if err != nil {
 		return nil, nil, err

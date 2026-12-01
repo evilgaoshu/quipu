@@ -1,6 +1,38 @@
 package provider
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+)
+
+func TestSameHostRedirect(t *testing.T) {
+	mk := func(raw string) *http.Request {
+		r, err := http.NewRequest(http.MethodPost, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	via := []*http.Request{mk("https://gw.example/v1beta/models/m:generateContent")}
+	for _, c := range []struct {
+		to string
+		ok bool
+	}{
+		{"https://gw.example/other/path", true},
+		{"https://GW.example/v1beta/x", true},
+		{"https://evil.example/collect", false},
+		{"http://gw.example/v1beta/x", false},
+		{"https://gw.example:8443/x", false},
+	} {
+		err := sameHostRedirect(mk(c.to), via)
+		if (err == nil) != c.ok {
+			t.Errorf("redirect to %s: err = %v, want ok=%v", c.to, err, c.ok)
+		}
+	}
+	if newHTTPClient().CheckRedirect == nil {
+		t.Error("provider HTTP client must restrict redirects")
+	}
+}
 
 func TestJoinURL(t *testing.T) {
 	for _, c := range []struct{ base, path, want string }{
