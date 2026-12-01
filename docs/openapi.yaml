@@ -29,7 +29,9 @@ info:
     - Errors are `{"error":{"code","message","field?"}}`. `field` names the
       request field a validation error refers to. Codes and statuses:
       `invalid_argument` 400, `invalid_json` 400/415, `unauthenticated` 401,
-      `forbidden` 403, `csrf_failed` 403, `not_found` 404 (also for things
+      `forbidden` 403, `csrf_failed` 403, `reauth_required` 403,
+      `demo_restricted` 403 (operation disabled in public demo mode),
+      `not_found` 404 (also for things
       the caller may not see), `conflict` 409, `method_not_allowed` 405 (with
       `Allow`), `request_timeout` 408 (the request body did not arrive
       within `server.read_timeout`), `payload_too_large` 413, `rate_limited`
@@ -119,6 +121,24 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Health"}
+  /v1/demo:
+    get:
+      tags: [health]
+      operationId: getDemoStatus
+      summary: Public demo mode status
+      description: |
+        Public. Reports whether public demo mode (`[demo] enabled = true`) is
+        active. When enabled, returns localized banner messages and optional
+        public demo login credentials for the Web UI; when disabled, only
+        `{"enabled": false}` is returned.
+      security: []
+      responses:
+        "200":
+          description: Demo mode status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DemoStatus"}
+        default: {$ref: "#/components/responses/Error"}
 
   # ---------------------------------------------------------------- auth
   /v1/auth/login:
@@ -2466,6 +2486,25 @@ components:
         version: {type: string, description: The server's release version.}
         api_version: {type: string, description: The REST API major version (the `Quipu-Api-Version` header).}
         db: {type: string, enum: [ok, unavailable]}
+    DemoStatus:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean, description: "Whether public demo mode (`[demo] enabled`) is active."}
+        banner: {$ref: "#/components/schemas/DemoBanner"}
+        credentials: {$ref: "#/components/schemas/DemoCredentials"}
+    DemoBanner:
+      type: object
+      required: [en, zh]
+      properties:
+        en: {type: string, description: English demo banner text.}
+        zh: {type: string, description: Chinese demo banner text.}
+    DemoCredentials:
+      type: object
+      required: [username]
+      properties:
+        username: {type: string, description: Optional public demo username.}
+        password: {type: string, description: Optional public demo password.}
     Actor:
       type: object
       required: [type, id]

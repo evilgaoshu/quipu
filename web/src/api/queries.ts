@@ -2,10 +2,11 @@
 // them; shared reads live here.
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { agents, auth, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
+import { agents, auth, demo, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
 import type { MemoryFilters, ReviewStatus, StatsParams } from './types'
 
 export const qk = {
+  demo: ['demo'] as const,
   me: ['me'] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
@@ -41,6 +42,10 @@ export const qk = {
   relations: (id: string) => ['memory', id, 'relations'] as const,
   memoryInjections: (id: string) => ['memory', id, 'injections'] as const,
   memoriesByIds: (ids: string[]) => ['memories', 'ids', ids.join(',')] as const,
+}
+
+export function useDemo() {
+  return useQuery({ queryKey: qk.demo, queryFn: demo.status, staleTime: 5 * 60_000, retry: false })
 }
 
 export function useMe() {
@@ -117,8 +122,8 @@ export function useSession(id: string) {
   return useQuery({ queryKey: qk.session(id), queryFn: () => sessions.get(id) })
 }
 
-export function useProviders() {
-  return useQuery({ queryKey: qk.providers, queryFn: settings.getProviders })
+export function useProviders(enabled = true) {
+  return useQuery({ queryKey: qk.providers, queryFn: settings.getProviders, enabled })
 }
 
 export function useIndexStatus() {

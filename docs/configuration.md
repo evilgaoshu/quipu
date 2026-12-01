@@ -185,6 +185,22 @@ compress = true        # write .db.gz files
 
 See [deploy.md](deploy.md#backups-and-upgrades) for manual `quipu backup` / `quipu restore`, `secret.key` handling, and systemd / container deployment examples.
 
+### `[demo]`
+
+Public demo mode for read-only account/instance evaluation deployments. Disabled by default (`enabled = false`).
+
+| Key | Type | Env | Default | Meaning |
+|---|---|---|---|---|
+| `enabled` | boolean | `QUIPU_DEMO_ENABLED` | `false` | Turn on public demo mode. Exposes banner copy and optional display credentials on `GET /v1/demo` and rejects restricted mutations with HTTP 403 (`demo_restricted`, or OAuth `access_denied` on `POST /oauth/register`). |
+| `banner_en` | string | `QUIPU_DEMO_BANNER_EN` | `This is a live demo — data resets every hour.` | English banner text shown across the Web UI when `enabled = true`. |
+| `banner_zh` | string | `QUIPU_DEMO_BANNER_ZH` | `这是演示站，数据每小时清空` | Chinese banner text shown across the Web UI when `enabled = true`. |
+| `username` | string | `QUIPU_DEMO_USERNAME` | `""` | Optional public demo username displayed on the Web UI banner and login screen when `enabled = true`. Omitted from `GET /v1/demo` when empty or when `enabled = false`. |
+| `password` | string | `QUIPU_DEMO_PASSWORD` | `""` | Optional public demo password displayed alongside `username` when `enabled = true`. Never returned when `enabled = false`. |
+
+When `demo.enabled = true`, the server rejects password changes (`POST /v1/auth/password`, `POST /v1/users/{id}/password`), two-factor authentication management (`POST /v1/auth/2fa/*`, `DELETE /v1/users/{id}/2fa`), API/agent key creation and revocation (`POST /v1/agents/{id}/keys`, `DELETE /v1/agents/{id}/keys/{key_id}`, `POST /oauth/agent-key`), provider/security settings changes and index rebuilds (`PUT /v1/settings/providers`, `POST /v1/settings/providers/test`, `PUT /v1/settings/security`, `POST /v1/index/rebuild`), data export (`GET /v1/export`), invitations and user creation (`POST`/`DELETE /v1/teams/{id}/invites*`, `GET /v1/invites/{code}`, `POST /v1/invites/accept`, `POST /v1/invites/signup`, `POST /v1/users`), and OAuth dynamic client registration (`POST /oauth/register`, and omits `registration_endpoint` from `/.well-known/oauth-authorization-server`). Because the demo account is shared, revoking other sessions (`DELETE /v1/auth/sessions`, `DELETE /v1/auth/sessions/{id}` for anything but the current session), profile edits (`PATCH /v1/users/{id}`) and imports (`POST /v1/import`) are also refused; for non-administrators `GET /v1/auth/sessions` returns empty `ip` / `user_agent` and `GET /v1/audit` omits `meta.ip`, `meta.user_agent` and `meta.forwarded_for`, so visitors cannot see each other's addresses; and failed sign-ins for `username` are only rate limited per client IP, not per username, so one client cannot lock every visitor out (set `server.trusted_proxies` behind a proxy). Run initial seeding before turning `demo.enabled = true`.
+
+**Known limitations.** Demo mode does not make the instance read-only. Anyone signed in to the shared demo account can create, edit, archive and delete memories, projects, teams, agents, grants and reviews. Whatever they write, offensive text included, stays visible to every other visitor until the data is next reset. Run demo instances only with a scheduled reset that restores a clean snapshot (hourly for demo.quipumem.com).
+
 ### `[client]`
 
 Used by CLI commands that talk to a running server (`quipu doctor`, `quipu install`).

@@ -27,6 +27,7 @@ const (
 	CodeRequestTimeout   = "request_timeout"
 	CodeCSRF             = "csrf_failed"
 	CodeReauthRequired   = "reauth_required"
+	CodeDemoRestricted   = "demo_restricted"
 	CodeInternal         = "internal"
 )
 
@@ -47,6 +48,12 @@ func (e *Error) Error() string { return e.Message }
 // Errorf builds an *Error.
 func Errorf(status int, code, format string, args ...any) *Error {
 	return &Error{Status: status, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// DemoRestricted builds the 403 error returned when an operation is disabled
+// because the server is running in public demo mode ([demo] enabled = true).
+func DemoRestricted(action string) *Error {
+	return Errorf(http.StatusForbidden, CodeDemoRestricted, "%s is disabled in demo mode", action)
 }
 
 // ErrorBody is the JSON envelope of every error response.

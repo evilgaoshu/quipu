@@ -75,6 +75,7 @@ var layout = template.Must(template.New("page").Funcs(template.FuncMap{
       <a href="/docs/quickstart/" data-i18n="nav.quickstart">Quickstart</a>
       <a href="/#roadmap" data-i18n="nav.roadmap">Roadmap</a>
       <a href="/docs/" aria-current="page" data-i18n="nav.docs">Docs</a>
+      <a href="https://demo.quipumem.com" data-i18n="nav.demo">Demo</a>
     </nav>
     <div class="header-actions">
       <button type="button" class="icon-btn" id="lang-toggle" lang="zh-CN" aria-label="切换到中文">中文</button>
@@ -131,7 +132,7 @@ var layout = template.Must(template.New("page").Funcs(template.FuncMap{
   <div class="band thin" aria-hidden="true"></div>
   <div class="wrap footer-inner">
     <p><span class="brand-sm">Quipu</span> · <span data-i18n="footer.license">Released under the <a href="https://github.com/evilgaoshu/quipu/blob/main/LICENSE">Apache-2.0</a> license.</span></p>
-    <nav aria-label="Footer" class="footer-nav"><a href="/docs/">Docs</a> <a href="/docs/openapi.yaml">OpenAPI</a> <a href="https://github.com/evilgaoshu/quipu">GitHub</a></nav>
+    <nav aria-label="Footer" class="footer-nav"><a href="https://demo.quipumem.com" data-i18n="nav.demo">Demo</a> <a href="/docs/">Docs</a> <a href="/docs/openapi.yaml">OpenAPI</a> <a href="https://github.com/evilgaoshu/quipu">GitHub</a></nav>
   </div>
 </footer>
 </body>

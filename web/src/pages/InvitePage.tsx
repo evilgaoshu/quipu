@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { auth, invites } from '../api/endpoints'
-import { qk, useMe } from '../api/queries'
+import { qk, useDemo, useMe } from '../api/queries'
 import type { InvitePreview } from '../api/types'
 import { Logo, Preferences } from '../components/Layout'
 import { useToast } from '../components/Toast'
@@ -17,14 +17,33 @@ export function InvitePage() {
   const { code = '' } = useParams()
   const { t } = useI18n()
   const me = useMe()
-  const preview = useQuery({ queryKey: ['invite', code], queryFn: () => invites.preview(code), retry: false, staleTime: 60_000 })
+  const demo = useDemo()
+  const demoMode = Boolean(demo.data?.enabled)
+  const preview = useQuery({
+    queryKey: ['invite', code],
+    queryFn: () => invites.preview(code),
+    enabled: !demo.isPending && !demoMode,
+    retry: false,
+    staleTime: 60_000,
+  })
 
   useEffect(() => {
     document.title = `${t('invite.title')} · Quipu`
   }, [t])
 
   let body
-  if (preview.isPending || me.isPending) body = <Loading />
+  if (demo.isPending || me.isPending) body = <Loading />
+  else if (demoMode) {
+    body = (
+      <>
+        <h1>{t('demo.inviteDisabledTitle')}</h1>
+        <p className="muted">{t('demo.inviteDisabledBody')}</p>
+        <Link className="btn btn-block" to={me.data ? '/memories' : '/login'}>
+          {me.data ? t('demo.goMemories') : t('demo.goLogin')}
+        </Link>
+      </>
+    )
+  } else if (preview.isPending) body = <Loading />
   else if (preview.isError) {
     body =
       isApiError(preview.error) && preview.error.isNotFound ? (

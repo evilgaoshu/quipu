@@ -1,4 +1,30 @@
 /* ---- shell ----------------------------------------------------------- */
+.app-frame { display: flex; flex-direction: column; min-height: 100vh; }
+.app-frame > .shell, .app-frame > .login-page { flex: 1; min-height: 0; }
+.demo-banner {
+  background: color-mix(in srgb, var(--ochre) 16%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--ochre) 45%, transparent);
+  color: var(--text);
+  font-size: .88rem;
+}
+.demo-banner-inner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px;
+  padding: 7px 16px;
+}
+.demo-banner-text { font-weight: 550; }
+.demo-creds { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--muted); }
+.demo-creds code { background: var(--surface); border: 1px solid var(--line); padding: 0 6px; border-radius: 4px; color: var(--text); }
+.demo-login-box {
+  margin: 14px 0 0; padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--ochre) 42%, transparent);
+  background: color-mix(in srgb, var(--ochre) 10%, var(--surface));
+  display: grid; gap: 8px;
+}
+.demo-login-hint { margin: 0; font-size: .84rem; color: var(--muted); }
+.demo-login-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.demo-login-creds { font-size: .86rem; }
+.demo-login-creds code { background: var(--surface); border: 1px solid var(--line); padding: 1px 6px; border-radius: 4px; }
 .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
 .skip { position: absolute; left: 12px; top: -48px; z-index: 100; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 6px; }
 .skip:focus { top: 12px; }

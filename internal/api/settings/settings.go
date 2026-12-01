@@ -110,6 +110,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("PUT /v1/settings/providers", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("modifying provider settings")
+		}
 		p := api.PrincipalFrom(req.Context())
 		if err := apisearch.RequireAdmin(p); err != nil {
 			return err
@@ -159,6 +162,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/settings/providers/test", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("testing providers")
+		}
 		if err := apisearch.RequireAdmin(api.PrincipalFrom(req.Context())); err != nil {
 			return err
 		}

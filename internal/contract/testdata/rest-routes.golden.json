@@ -36,6 +36,7 @@
   "DELETE /v1/auth/sessions",
   "GET /v1/auth/sessions",
   "DELETE /v1/auth/sessions/{id}",
+  "GET /v1/demo (public)",
   "GET /v1/export",
   "POST /v1/hooks/{harness}",
   "POST /v1/import",

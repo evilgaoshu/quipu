@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { index as indexApi, settings as api } from '../api/endpoints'
-import { qk, useIndexStatus, useMe, useProviders } from '../api/queries'
+import { qk, useDemo, useIndexStatus, useMe, useProviders } from '../api/queries'
 import {
   PROVIDERS,
   type EmbeddingProviderSettings,
@@ -285,7 +285,7 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
   )
 }
 
-function IndexCard() {
+function IndexCard({ demoMode }: { demoMode: boolean }) {
   const { t, formatNumber } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
@@ -298,21 +298,23 @@ function IndexCard() {
     <Section
       title={t('index.title')}
       actions={
-        <button
-          type="button"
-          className="btn"
-          onClick={() => {
-            setForce(false)
-            setConfirm(true)
-          }}
-          disabled={!status.data || status.data.rebuilding || !configured || status.data.can_rebuild === false}
-          aria-describedby={status.data?.can_rebuild === false ? 'rebuild-admin-only' : undefined}
-        >
-          {t('index.rebuild')}
-        </button>
+        demoMode ? undefined : (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setForce(false)
+              setConfirm(true)
+            }}
+            disabled={!status.data || status.data.rebuilding || !configured || status.data.can_rebuild === false}
+            aria-describedby={status.data?.can_rebuild === false ? 'rebuild-admin-only' : undefined}
+          >
+            {t('index.rebuild')}
+          </button>
+        )
       }
     >
-      {status.data?.can_rebuild === false ? (
+      {!demoMode && status.data?.can_rebuild === false ? (
         <p className="muted small" id="rebuild-admin-only">
           {t('index.rebuildAdminOnly')}
         </p>
@@ -421,45 +423,59 @@ function IndexCard() {
 export function SettingsPage() {
   const { t } = useI18n()
   useTitle(t('settings.title'))
-  const providers = useProviders()
+  const demo = useDemo()
+  const demoMode = Boolean(demo.data?.enabled)
+  const allowRestricted = !demo.isPending && !demoMode
+  const providers = useProviders(allowRestricted)
   const me = useMe()
   const isUser = me.data?.principal.type === 'user'
   return (
     <>
       <PageHeader title={t('settings.title')} />
       <div className="stack-lg">
+        {demoMode ? (
+          <p className="alert alert-info" role="note">
+            {t('demo.settingsDisabled')}
+          </p>
+        ) : null}
         {isUser ? (
           <>
             <div>
               <h2 className="section-title">{t('account.title')}</h2>
             </div>
-            <div className="grid-2">
-              <TwoFactorCard />
-              <PasswordCard />
-            </div>
+            {allowRestricted ? (
+              <div className="grid-2">
+                <TwoFactorCard />
+                <PasswordCard />
+              </div>
+            ) : null}
             <ActiveSessionsCard />
-            {me.data?.principal.is_admin ? <SecuritySettingsCard /> : null}
+            {allowRestricted && me.data?.principal.is_admin ? <SecuritySettingsCard /> : null}
           </>
         ) : null}
-        <div>
-          <h2 className="section-title">{t('providers.title')}</h2>
-          <p className="muted">{t('providers.help')}</p>
-        </div>
-        {providers.isPending ? (
-          <Loading />
-        ) : providers.isError ? (
-          isApiError(providers.error) && providers.error.isForbidden ? (
-            <p className="alert alert-info">{t('settings.forbidden')}</p>
-          ) : (
-            <ErrorState error={providers.error} onRetry={() => void providers.refetch()} />
-          )
-        ) : (
-          <div className="grid-2">
-            <ProviderCard kind="llm" current={providers.data} />
-            <ProviderCard kind="embedding" current={providers.data} />
-          </div>
-        )}
-        <IndexCard />
+        {allowRestricted ? (
+          <>
+            <div>
+              <h2 className="section-title">{t('providers.title')}</h2>
+              <p className="muted">{t('providers.help')}</p>
+            </div>
+            {providers.isPending ? (
+              <Loading />
+            ) : providers.isError ? (
+              isApiError(providers.error) && providers.error.isForbidden ? (
+                <p className="alert alert-info">{t('settings.forbidden')}</p>
+              ) : (
+                <ErrorState error={providers.error} onRetry={() => void providers.refetch()} />
+              )
+            ) : (
+              <div className="grid-2">
+                <ProviderCard kind="llm" current={providers.data} />
+                <ProviderCard kind="embedding" current={providers.data} />
+              </div>
+            )}
+          </>
+        ) : null}
+        <IndexCard demoMode={!allowRestricted} />
       </div>
     </>
   )

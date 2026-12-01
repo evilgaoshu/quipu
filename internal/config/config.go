@@ -61,6 +61,7 @@ type Config struct {
 	Inject    InjectConfig    `toml:"inject"`
 	OAuth     OAuthConfig     `toml:"oauth"`
 	Backup    BackupConfig    `toml:"backup"`
+	Demo      DemoConfig      `toml:"demo"`
 }
 
 // ServerConfig configures `quipu serve`.
@@ -209,6 +210,7 @@ func Default(home string) *Config {
 		Inject:  defaultInject(),
 		OAuth:   defaultOAuth(),
 		Backup:  defaultBackup(),
+		Demo:    defaultDemo(),
 	}
 }
 
@@ -372,6 +374,7 @@ func (c *Config) normalize() {
 		c.Embedding.Dim = 768
 	}
 	c.Backup.normalize()
+	c.Demo.normalize()
 }
 
 // Validate checks the configuration for errors.

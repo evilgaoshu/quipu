@@ -91,6 +91,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/index/rebuild", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("rebuilding the index")
+		}
 		if err := RequireAdmin(api.PrincipalFrom(req.Context())); err != nil {
 			return err
 		}

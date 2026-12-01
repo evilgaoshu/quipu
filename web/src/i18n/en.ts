@@ -1199,6 +1199,22 @@ export const en = {
   'inj.drop.char_cap': 'Would have made the injection block longer than the character cap ([inject] max_chars).',
   'inj.drop.other': 'Left out.',
   'sessions.lastFailed': 'Last extraction failed',
+
+  // ---- demo mode (#58) ----------------------------------------------------
+  'demo.badge': 'Demo',
+  'demo.bannerLabel': 'Demo notice',
+  'demo.defaultBanner': 'This is a live demo — data resets every hour.',
+  'demo.credentials': 'Demo account:',
+  'demo.fillCredentials': 'Fill demo credentials',
+  'demo.loginHint': 'Sign in with the public demo account below.',
+  'demo.settingsDisabled': 'Account security (password and two-factor authentication), model providers and instance settings are disabled in demo mode.',
+  'demo.keysDisabled': 'Creating or revoking API keys is disabled in demo mode.',
+  'demo.importExportDisabled': 'Importing and exporting memories are disabled in demo mode.',
+  'demo.sessionsLimited': 'This demo account is shared by every visitor, so you can only sign out your own session here.',
+  'demo.inviteDisabledTitle': 'Invitations are disabled in demo mode',
+  'demo.inviteDisabledBody': 'Creating accounts and accepting invitations are disabled on this public demo instance.',
+  'demo.goLogin': 'Go to sign in',
+  'demo.goMemories': 'Back to memories',
 } as const
 
 export type MessageKey = keyof typeof en

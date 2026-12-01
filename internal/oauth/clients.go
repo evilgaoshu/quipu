@@ -180,6 +180,9 @@ func validateClientMetadata(in *RegistrationRequest) *Error {
 
 // Register performs dynamic client registration.
 func (s *Service) Register(ctx context.Context, r *http.Request, in RegistrationRequest) (*RegistrationResponse, *Error) {
+	if s.cfg.Demo.Enabled {
+		return nil, oerr(403, "access_denied", "dynamic client registration is disabled in demo mode")
+	}
 	if !s.cfg.OAuth.DynamicRegistration {
 		return nil, oerr(403, "access_denied", "dynamic client registration is disabled on this server (oauth.dynamic_registration)")
 	}

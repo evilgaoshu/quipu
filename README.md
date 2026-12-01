@@ -14,7 +14,7 @@ Quipu remembers what your coding agents learn (conventions, decisions, procedure
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
-Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **1.0**, stable: the REST API, MCP tools, CLI and configuration only change compatibly within 1.x ([compatibility](docs/compatibility.md), [changelog](CHANGELOG.md)).
+Website: [quipumem.com](https://quipumem.com) · Live demo: [demo.quipumem.com](https://demo.quipumem.com) (`demo` / `quipu-demo`, resets hourly) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **1.0**, stable: the REST API, MCP tools, CLI and configuration only change compatibly within 1.x ([compatibility](docs/compatibility.md), [changelog](CHANGELOG.md)).
 
 ## Features
 
@@ -37,6 +37,8 @@ Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/do
 ## Quickstart
 
 About five minutes, most of it reading prompts.
+
+Want to explore the Web console first? Open the [live demo](https://demo.quipumem.com) and sign in with username `demo` and password `quipu-demo` (seeded with sample memories, version history, relations, reviews, injection logs and statistics; data resets every hour).
 
 **1. Install**
 

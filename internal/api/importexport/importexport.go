@@ -72,6 +72,9 @@ func Register(r *api.Router, a *app.App) {
 	// fields format, project_id, dry_run, project_by; or the raw file as the
 	// body with the same options as query parameters.
 	r.Handle("POST /v1/import", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("data import")
+		}
 		p := api.PrincipalFrom(req.Context())
 		if err := requireUser(p); err != nil {
 			return err
@@ -136,6 +139,9 @@ func Register(r *api.Router, a *app.App) {
 
 	// GET /v1/export?project_id=a,b&format=quipu-jsonl|markdown&status=...
 	r.Handle("GET /v1/export", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("data export")
+		}
 		p := api.PrincipalFrom(req.Context())
 		if err := requireUser(p); err != nil {
 			return err

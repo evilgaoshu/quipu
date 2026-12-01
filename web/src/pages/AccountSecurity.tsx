@@ -8,7 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { setCsrfToken } from '../api/client'
 import { auth, twoFactor } from '../api/endpoints'
-import { qk, useMe } from '../api/queries'
+import { qk, useDemo, useMe } from '../api/queries'
 import type { TwoFactorSetup as Setup, WebSession } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { Logo, Preferences } from '../components/Layout'
@@ -342,6 +342,9 @@ export function ActiveSessionsCard() {
   const toast = useToast()
   const navigate = useNavigate()
   const list = useQuery({ queryKey: qk.webSessions, queryFn: auth.listSessions })
+  const demo = useDemo()
+  // Demo mode: one shared account, so only the caller's own session may be revoked.
+  const onlyCurrent = demo.isPending || Boolean(demo.data?.enabled)
   const [revoking, setRevoking] = useState<WebSession | null>(null)
   const [confirmOthers, setConfirmOthers] = useState(false)
   const items = list.data ?? []
@@ -350,16 +353,18 @@ export function ActiveSessionsCard() {
   return (
     <Section
       title={t('webSessions.title')}
-      description={t('webSessions.description')}
+      description={onlyCurrent && demo.data?.enabled ? t('demo.sessionsLimited') : t('webSessions.description')}
       actions={
-        <button
-          type="button"
-          className="btn btn-danger-outline"
-          onClick={() => setConfirmOthers(true)}
-          disabled={list.isPending || otherCount === 0}
-        >
-          {t('webSessions.revokeOthers')}
-        </button>
+        onlyCurrent ? undefined : (
+          <button
+            type="button"
+            className="btn btn-danger-outline"
+            onClick={() => setConfirmOthers(true)}
+            disabled={list.isPending || otherCount === 0}
+          >
+            {t('webSessions.revokeOthers')}
+          </button>
+        )
       }
     >
       {list.isPending ? (
@@ -367,7 +372,7 @@ export function ActiveSessionsCard() {
       ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : (
-        <WebSessionsTable sessions={items} onRevoke={setRevoking} />
+        <WebSessionsTable sessions={items} onRevoke={setRevoking} {...(onlyCurrent ? { canRevoke: (s: WebSession) => s.current } : {})} />
       )}
 
       <ConfirmDialog

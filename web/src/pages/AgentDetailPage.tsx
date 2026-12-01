@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { agents as api } from '../api/endpoints'
-import { qk } from '../api/queries'
+import { qk, useDemo } from '../api/queries'
 import { PERMS, type Agent, type APIKey, type CreatedKey, type GrantEntry, type Perm } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
@@ -164,6 +164,9 @@ function keyState(k: APIKey): 'active' | 'revoked' | 'expired' {
 
 function KeysSection({ agent }: { agent: Agent }) {
   const { t } = useI18n()
+  const demo = useDemo()
+  const demoMode = Boolean(demo.data?.enabled)
+  const allowKeyActions = !demo.isPending && !demoMode
   const qc = useQueryClient()
   const toast = useToast()
   const keys = useQuery({ queryKey: qk.keys(agent.id), queryFn: () => api.listKeys(agent.id) })
@@ -186,10 +189,13 @@ function KeysSection({ agent }: { agent: Agent }) {
   return (
     <Section
       title={t('keys.title')}
+      description={demoMode ? t('demo.keysDisabled') : undefined}
       actions={
-        <button type="button" className="btn btn-primary" onClick={() => setAskName(true)} disabled={Boolean(agent.disabled_at)}>
-          {t('keys.generate')}
-        </button>
+        allowKeyActions ? (
+          <button type="button" className="btn btn-primary" onClick={() => setAskName(true)} disabled={Boolean(agent.disabled_at)}>
+            {t('keys.generate')}
+          </button>
+        ) : undefined
       }
     >
       {keys.isPending ? (
@@ -231,7 +237,7 @@ function KeysSection({ agent }: { agent: Agent }) {
                       <Badge tone={st === 'active' ? 'green' : 'muted'}>{t(`keys.${st}`)}</Badge>
                     </td>
                     <td className="num">
-                      {st === 'active' ? (
+                      {allowKeyActions && st === 'active' ? (
                         <button type="button" className="btn btn-sm btn-danger-outline" onClick={() => setRevoking(k)} aria-label={t('keys.revokeLabel', { prefix: k.prefix })}>
                           {t('keys.revoke')}
                         </button>

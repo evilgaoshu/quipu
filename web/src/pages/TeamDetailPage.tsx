@@ -3,7 +3,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { teams as api } from '../api/endpoints'
-import { qk, useMe, useProjects, useTeam } from '../api/queries'
+import { qk, useDemo, useMe, useProjects, useTeam } from '../api/queries'
 import { ROLES, type CreatedInvite, type Role, type Team, type TeamInvite, type TeamMember } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
@@ -44,6 +44,8 @@ function useTeamRights(team: Team) {
 
 function TeamDetail({ team }: { team: Team }) {
   const { t } = useI18n()
+  const demo = useDemo()
+  const demoMode = Boolean(demo.data?.enabled)
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
@@ -128,7 +130,7 @@ function TeamDetail({ team }: { team: Team }) {
         ) : null}
 
         <MembersSection team={team} rights={rights} />
-        {rights.canManage ? <InvitesSection team={team} ownerRights={rights.ownerRights} /> : null}
+        {rights.canManage && !demo.isPending && !demoMode ? <InvitesSection team={team} ownerRights={rights.ownerRights} /> : null}
         <TeamProjects team={team} />
 
         {rights.ownerRights ? (
