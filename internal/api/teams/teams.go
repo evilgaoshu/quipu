@@ -169,6 +169,13 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/teams/{id}/members", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var in AddMemberRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -176,7 +183,7 @@ func Register(r *api.Router, a *app.App) {
 		if in.Role == "" {
 			in.Role = domain.RoleMember
 		}
-		m, err := a.Teams.AddMember(req.Context(), principal(req), req.PathValue("id"), in.User, in.Role)
+		m, err := a.Teams.AddMember(req.Context(), p, req.PathValue("id"), in.User, in.Role)
 		if err != nil {
 			return err
 		}
@@ -185,11 +192,18 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("PATCH /v1/teams/{id}/members/{user_id}", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var in RoleRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
 		}
-		m, err := a.Teams.SetRole(req.Context(), principal(req), req.PathValue("id"), req.PathValue("user_id"), in.Role)
+		m, err := a.Teams.SetRole(req.Context(), p, req.PathValue("id"), req.PathValue("user_id"), in.Role)
 		if err != nil {
 			return err
 		}
@@ -198,7 +212,14 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/teams/{id}/members/{user_id}", func(w http.ResponseWriter, req *http.Request) error {
-		if err := a.Teams.RemoveMember(req.Context(), principal(req), req.PathValue("id"), req.PathValue("user_id")); err != nil {
+		p := principal(req)
+		if err := a.Teams.CheckMemberRemoval(req.Context(), p, req.PathValue("id"), req.PathValue("user_id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
+		if err := a.Teams.RemoveMember(req.Context(), p, req.PathValue("id"), req.PathValue("user_id")); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -215,6 +236,13 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/teams/{id}/invites", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var in InviteRequest
 		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
 			return err
@@ -222,7 +250,7 @@ func Register(r *api.Router, a *app.App) {
 		if in.ExpiresInHours < 0 {
 			return domain.InvalidFieldf("expires_in_hours", "expires_in_hours must be positive")
 		}
-		inv, err := a.Teams.CreateInvite(req.Context(), principal(req), req.PathValue("id"), service.CreateInviteInput{
+		inv, err := a.Teams.CreateInvite(req.Context(), p, req.PathValue("id"), service.CreateInviteInput{
 			Role: in.Role, ExpiresIn: time.Duration(in.ExpiresInHours) * time.Hour, Note: in.Note,
 		})
 		if err != nil {
@@ -234,7 +262,14 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/teams/{id}/invites/{invite_id}", func(w http.ResponseWriter, req *http.Request) error {
-		if err := a.Teams.RevokeInvite(req.Context(), principal(req), req.PathValue("id"), req.PathValue("invite_id")); err != nil {
+		p := principal(req)
+		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
+		if err := a.Teams.RevokeInvite(req.Context(), p, req.PathValue("id"), req.PathValue("invite_id")); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

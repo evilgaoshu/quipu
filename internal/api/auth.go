@@ -103,6 +103,7 @@ func Authenticate(r *http.Request, a *app.App) (*domain.Principal, error) {
 func RequireAuth(a *app.App) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(ensureRequestInfo(r.Context()))
 			p, err := Authenticate(r, a)
 			if err != nil {
 				WriteError(w, r, err)
@@ -110,5 +111,34 @@ func RequireAuth(a *app.App) Middleware {
 			}
 			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
 		})
+	}
+}
+
+// RequireReauth enforces step-up re-authentication for Web session requests.
+// Callers must run authorization checks first so unauthorized callers receive
+// 403 forbidden / 404 not_found rather than 403 reauth_required. Non-session
+// principals (agents, system) are unaffected.
+func RequireReauth(req *http.Request, a *app.App) error {
+	p := PrincipalFrom(req.Context())
+	if p == nil || !p.IsUser() {
+		return nil
+	}
+	sess := SessionFrom(req.Context())
+	if sess == nil || !a.Sessions.NeedsReauth(sess) {
+		return nil
+	}
+	methods := []string{"password"}
+	enabled, err := a.MFA.Enabled(req.Context(), p.UserID)
+	if err != nil {
+		return err
+	}
+	if enabled {
+		methods = []string{"totp", "recovery_code"}
+	}
+	return &Error{
+		Status:  http.StatusForbidden,
+		Code:    CodeReauthRequired,
+		Message: "re-authentication required for this operation (POST /v1/auth/reauth)",
+		Methods: methods,
 	}
 }

@@ -1,8 +1,8 @@
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { server, testDB } from '../test/server'
-import { ApiError, buildURL, getAll, getCsrfToken, request, setCsrfToken, setUnauthenticatedHandler, toPage } from './client'
-import { auth, importExport, memories, normalizeProject, projects } from './endpoints'
+import { ApiError, buildURL, getAll, getCsrfToken, request, setCsrfToken, setReauthHandler, setUnauthenticatedHandler, toPage } from './client'
+import { auth, importExport, memories, normalizeProject, projects, settings } from './endpoints'
 
 describe('api client', () => {
   it('builds query strings, skipping empty values', () => {
@@ -141,5 +141,60 @@ describe('api client', () => {
     const m = testDB.memories[0]!
     const err = (await memories.update(m.id, { content: 'x', reason: '', expected_version: m.version - 1 }).catch((e: unknown) => e)) as ApiError
     expect(err.isConflict).toBe(true)
+  })
+
+  it('intercepts 403 reauth_required, runs handler once for concurrent requests, and retries transparently', async () => {
+    setCsrfToken('csrf-mock-token')
+    const cur = testDB.webSessions.find((s) => s.id === testDB.currentWebSessionId)!
+    delete cur.reauthenticated_at
+    const handler = vi.fn(async (methods: string[]) => {
+      expect(methods).toEqual(['password'])
+      await auth.reauth({ password: 'quipu' })
+      return true
+    })
+    setReauthHandler(handler)
+    const [prov, sec] = await Promise.all([settings.getProviders(), request<{ require_2fa: boolean }>('GET', '/v1/settings/security')])
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(prov.llm.provider).toBe('openai')
+    expect(sec.require_2fa).toBe(false)
+  })
+
+  it('rejects cleanly without hanging when reauth is cancelled, and distinguishes isReauthRequired from isForbidden', async () => {
+    const cur = testDB.webSessions.find((s) => s.id === testDB.currentWebSessionId)!
+    delete cur.reauthenticated_at
+    const handler = vi.fn(async () => false)
+    setReauthHandler(handler)
+    const err = (await settings.getProviders().catch((e: unknown) => e)) as ApiError
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(403)
+    expect(err.code).toBe('reauth_required')
+    expect(err.isReauthRequired).toBe(true)
+    expect(err.isForbidden).toBe(false)
+    expect(err.methods).toEqual(['password'])
+  })
+
+  it('does not loop infinitely if the server still answers reauth_required after retry', async () => {
+    const cur = testDB.webSessions.find((s) => s.id === testDB.currentWebSessionId)!
+    delete cur.reauthenticated_at
+    const handler = vi.fn(async () => true) // claims success without calling /v1/auth/reauth
+    setReauthHandler(handler)
+    await expect(settings.getProviders()).rejects.toMatchObject({ status: 403, code: 'reauth_required' })
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('intercepts 403 reauth_required on requestBlob (export download) and retries', async () => {
+    setCsrfToken('csrf-mock-token')
+    const cur = testDB.webSessions.find((s) => s.id === testDB.currentWebSessionId)!
+    delete cur.reauthenticated_at
+    const handler = vi.fn(async () => {
+      await auth.reauth({ password: 'quipu' })
+      return true
+    })
+    setReauthHandler(handler)
+    const res = await importExport.download({ format: 'quipu-jsonl' })
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(res.filename).toMatch(/^quipu-export-.*\.jsonl$/)
+    expect(res.blob.size).toBeGreaterThan(0)
   })
 })

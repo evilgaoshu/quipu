@@ -31,6 +31,8 @@ export const qk = {
   members: (id: string) => ['team', id, 'members'] as const,
   invites: (id: string) => ['team', id, 'invites'] as const,
   users: ['users'] as const,
+  webSessions: ['auth', 'sessions'] as const,
+  userSessions: (id: string) => ['users', id, 'sessions'] as const,
   sessionsAll: ['sessions'] as const,
   sessions: (agentId: string) => ['sessions', agentId] as const,
   session: (id: string) => ['session', id] as const,

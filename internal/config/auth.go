@@ -16,12 +16,18 @@ type AuthConfig struct {
 	// set automatically for HTTPS requests (TLS, X-Forwarded-Proto: https, or
 	// an https server.public_url).
 	CookieSecure bool `toml:"cookie_secure" env:"QUIPU_COOKIE_SECURE"`
+	// ReauthWindow is how long a Web login or step-up re-authentication
+	// unlocks sensitive operations (provider settings, user/role management,
+	// export, creating agent API keys, OAuth authorization management, team
+	// invitations). Does not apply to agents.
+	ReauthWindow Duration `toml:"reauth_window" env:"QUIPU_REAUTH_WINDOW"`
 }
 
 func defaultAuth() AuthConfig {
 	return AuthConfig{
 		SessionIdle:   Duration(7 * 24 * time.Hour),
 		SessionMaxAge: Duration(30 * 24 * time.Hour),
+		ReauthWindow:  Duration(10 * time.Minute),
 	}
 }
 
@@ -31,6 +37,9 @@ func (a AuthConfig) validate() error {
 	}
 	if a.SessionMaxAge.D() < a.SessionIdle.D() {
 		return errors.New("auth.session_max_age must be >= auth.session_idle")
+	}
+	if a.ReauthWindow.D() < time.Second {
+		return errors.New("auth.reauth_window must be at least 1s")
 	}
 	return nil
 }

@@ -311,6 +311,74 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RecoveryCodes"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/auth/reauth:
+    post:
+      tags: [auth]
+      operationId: reauthenticate
+      summary: Step-up re-authentication for sensitive operations
+      description: |
+        Web sessions only (agents get 403; step-up does not apply to agents).
+        Verifies the caller's credentials and refreshes the session's step-up
+        window (`auth.reauth_window`, default 10 minutes). Users with two-factor
+        authentication enabled must send `code` (a 6-digit TOTP code or unused
+        recovery code); users without 2FA must send `password`. Invalid
+        credentials return 400 with `field` (`code` or `password`). Failures
+        are rate-limited per IP and per user (429 + `Retry-After`) and audited.
+        Requires `Content-Type: application/json` and same-origin `Origin` /
+        `Sec-Fetch-Site` in addition to `X-CSRF-Token`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReauthRequest"}
+      responses:
+        "200":
+          description: Re-authenticated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReauthResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/sessions:
+    get:
+      tags: [auth]
+      operationId: listOwnWebSessions
+      summary: List your active Web sessions
+      description: "Signed-in Web users only (agents get 403). Returns non-expired Web sessions sorted by `last_used_at` descending, marking the caller's session with `current: true`."
+      responses:
+        "200":
+          description: Active sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/WebSession"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [auth]
+      operationId: revokeOtherOwnWebSessions
+      summary: Sign out all other devices
+      description: Signed-in Web users only. Revokes every active Web session of the caller except the current one. Audited as `auth.session_revoke_others`.
+      responses:
+        "200":
+          description: Other sessions revoked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RevokeSessionsResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/sessions/{id}:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    delete:
+      tags: [auth]
+      operationId: revokeOwnWebSession
+      summary: Revoke one of your Web sessions
+      description: Signed-in Web users only. Revoking the current session also clears the session cookie. 404 when missing or owned by another user. Audited as `auth.session_revoke`.
+      responses:
+        "204": {description: Revoked.}
+        default: {$ref: "#/components/responses/Error"}
 
   # ------------------------------------------------------------- projects
   /v1/projects:
@@ -1684,9 +1752,53 @@ paths:
       tags: [users]
       operationId: resetUserTwoFactor
       summary: Reset a user's two-factor authentication
-      description: Administrators only, for another user (lost device); removes the authenticator and recovery codes. Your own is turned off with `POST /v1/auth/2fa/disable` (409 here). Idempotent. Audited as `user.2fa_reset`.
+      description: Administrators only (step-up required), for another user (lost device); removes the authenticator and recovery codes and revokes all of the user's Web sessions. Your own is turned off with `POST /v1/auth/2fa/disable` (409 here). Idempotent. Audited as `user.2fa_reset`.
       responses:
         "204": {description: Reset.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/users/{id}/sessions:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [users]
+      operationId: listUserWebSessions
+      summary: List a user's active Web sessions
+      description: Administrators only (step-up required). Returns active Web sessions of the specified user.
+      responses:
+        "200":
+          description: Active sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/WebSession"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [users]
+      operationId: revokeAllUserWebSessions
+      summary: Revoke all Web sessions of a user
+      description: Administrators only (step-up required). Revokes all sessions of the user (when targeting yourself, keeps the current session). Audited as `user.session_revoke_all`.
+      responses:
+        "200":
+          description: Sessions revoked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RevokeSessionsResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/users/{id}/sessions/{session_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: session_id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [users]
+      operationId: revokeUserWebSession
+      summary: Revoke one Web session of a user
+      description: Administrators only (step-up required). 404 when the user or session is not found. Audited as `user.session_revoke`.
+      responses:
+        "204": {description: Revoked.}
         default: {$ref: "#/components/responses/Error"}
 
   # ---------------------------------------------------------------- audit
@@ -2337,6 +2449,10 @@ components:
         code: {type: string}
         message: {type: string}
         field: {type: string, description: The request field a validation error refers to.}
+        methods:
+          type: array
+          description: "Accepted re-authentication methods on 403 `reauth_required` (`password`, or `totp` and `recovery_code`)."
+          items: {type: string, enum: [password, totp, recovery_code]}
     ErrorResponse:
       type: object
       required: [error]
@@ -2464,10 +2580,44 @@ components:
         agent: {$ref: "#/components/schemas/Agent"}
         csrf_token: {type: string, description: Only for cookie authentication.}
         session_expires_at: {$ref: "#/components/schemas/Timestamp"}
+        session_id: {type: string, description: Only for cookie authentication.}
+        reauth_expires_at: {$ref: "#/components/schemas/Timestamp"}
         required_actions:
           type: array
-          description: Only for cookie authentication, when the session must change its password or enrol in two-factor authentication first.
+          description: "Only for cookie authentication, when the session must change its password or enrol in two-factor authentication first."
           items: {type: string, enum: [change_password, enroll_2fa]}
+    WebSession:
+      type: object
+      required: [id, user_id, ip, user_agent, mfa_used, created_at, last_used_at, expires_at, hard_expires_at, current]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        ip: {type: string}
+        user_agent: {type: string}
+        mfa_used: {type: boolean, description: Whether two-factor authentication was used to establish this session.}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        last_used_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        hard_expires_at: {$ref: "#/components/schemas/Timestamp"}
+        reauthenticated_at: {$ref: "#/components/schemas/Timestamp"}
+        current: {type: boolean, description: True when this entry is the session making the request.}
+    RevokeSessionsResponse:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: {type: integer}
+    ReauthRequest:
+      type: object
+      properties:
+        password: {type: string, description: Account password (required when 2FA is not enabled).}
+        code: {type: string, description: Current 6-digit TOTP code or unused recovery code (required when 2FA is enabled).}
+    ReauthResponse:
+      type: object
+      required: [reauthenticated_at, expires_at, method]
+      properties:
+        reauthenticated_at: {$ref: "#/components/schemas/Timestamp"}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        method: {type: string, enum: [password, totp, recovery_code]}
     PasswordChange:
       type: object
       required: [old_password, new_password]

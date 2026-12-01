@@ -140,6 +140,9 @@ func Register(r *api.Router, a *app.App) {
 		if err := requireUser(p); err != nil {
 			return err
 		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var statuses []domain.MemoryStatus
 		for _, s := range api.QueryList(req, "status") {
 			if s == "all" {

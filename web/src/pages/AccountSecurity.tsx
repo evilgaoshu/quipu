@@ -6,14 +6,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
+import { setCsrfToken } from '../api/client'
 import { auth, twoFactor } from '../api/endpoints'
 import { qk, useMe } from '../api/queries'
-import type { TwoFactorSetup as Setup } from '../api/types'
-import { Modal } from '../components/Dialog'
+import type { TwoFactorSetup as Setup, WebSession } from '../api/types'
+import { ConfirmDialog, Modal } from '../components/Dialog'
 import { Logo, Preferences } from '../components/Layout'
 import { QrCode } from '../components/QrCode'
 import { useToast } from '../components/Toast'
 import { Badge, CopyButton, ErrorState, Field, Loading, Section, Time } from '../components/ui'
+import { WebSessionsTable } from '../components/WebSessionsTable'
 import { useI18n } from '../i18n'
 import { errorMessage, fieldError } from '../lib/util'
 
@@ -37,6 +39,7 @@ export function ChangePasswordForm({ onDone }: { onDone?: () => void }) {
       setConfirm('')
       toast(t('account.passwordChanged'))
       await qc.invalidateQueries({ queryKey: qk.me })
+      void qc.invalidateQueries({ queryKey: qk.webSessions })
       onDone?.()
     },
   })
@@ -328,6 +331,85 @@ export function PasswordCard() {
   return (
     <Section title={t('account.changePassword')} description={t('account.passwordDescription')}>
       <ChangePasswordForm />
+    </Section>
+  )
+}
+
+/** Settings card: active Web sessions of the signed-in user. */
+export function ActiveSessionsCard() {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const list = useQuery({ queryKey: qk.webSessions, queryFn: auth.listSessions })
+  const [revoking, setRevoking] = useState<WebSession | null>(null)
+  const [confirmOthers, setConfirmOthers] = useState(false)
+  const items = list.data ?? []
+  const otherCount = items.filter((s) => !s.current).length
+
+  return (
+    <Section
+      title={t('webSessions.title')}
+      description={t('webSessions.description')}
+      actions={
+        <button
+          type="button"
+          className="btn btn-danger-outline"
+          onClick={() => setConfirmOthers(true)}
+          disabled={list.isPending || otherCount === 0}
+        >
+          {t('webSessions.revokeOthers')}
+        </button>
+      }
+    >
+      {list.isPending ? (
+        <Loading />
+      ) : list.isError ? (
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      ) : (
+        <WebSessionsTable sessions={items} onRevoke={setRevoking} />
+      )}
+
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(o) => !o && setRevoking(null)}
+        title={revoking?.current ? t('webSessions.revokeCurrentTitle') : t('webSessions.revokeTitle')}
+        body={revoking?.current ? t('webSessions.revokeCurrentBody') : t('webSessions.revokeBody')}
+        confirmLabel={revoking?.current ? t('webSessions.signOutCurrent') : t('webSessions.revoke')}
+        danger
+        onConfirm={async () => {
+          const target = revoking!
+          await auth.revokeSession(target.id)
+          if (target.current) {
+            setCsrfToken(null)
+            qc.setQueryData(qk.me, null)
+            navigate('/login', { replace: true })
+            return
+          }
+          void qc.invalidateQueries({ queryKey: qk.webSessions })
+          toast(t('webSessions.revoked'))
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmOthers}
+        onOpenChange={setConfirmOthers}
+        title={t('webSessions.revokeOthersTitle')}
+        body={t('webSessions.revokeOthersBody')}
+        confirmLabel={t('webSessions.revokeOthers')}
+        danger
+        onConfirm={async () => {
+          const res = await auth.revokeOtherSessions()
+          void qc.invalidateQueries({ queryKey: qk.webSessions })
+          toast(
+            res.revoked === 0
+              ? t('webSessions.revokedNone')
+              : res.revoked === 1
+                ? t('webSessions.revokedOthersOne')
+                : t('webSessions.revokedOthers', { n: res.revoked }),
+          )
+        }}
+      />
     </Section>
   )
 }

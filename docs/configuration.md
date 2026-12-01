@@ -109,13 +109,14 @@ Hybrid retrieval: keyword (FTS5) and vector results fused with reciprocal rank f
 
 ### `[auth]`
 
-Web UI sessions. Agents always authenticate with API keys.
+Web UI sessions and sensitive-operation step-up re-authentication. Agents (API keys and OAuth access tokens) are not users and are unaffected by Web session timeouts or step-up re-authentication.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
 | `session_idle` | `QUIPU_SESSION_IDLE` | `168h` (7 days) | Sliding idle timeout (at least `1m`). |
 | `session_max_age` | `QUIPU_SESSION_MAX_AGE` | `720h` (30 days) | Absolute lifetime; must be at least `session_idle`. |
 | `cookie_secure` | `QUIPU_COOKIE_SECURE` | `false` | Always set `Secure` on the session cookie. It is set automatically for HTTPS requests, `X-Forwarded-Proto: https` and an `https` `public_url`. |
+| `reauth_window` | `QUIPU_REAUTH_WINDOW` | `10m` | How long a Web sign-in or `POST /v1/auth/reauth` unlocks sensitive operations (provider settings, user and role management, others' 2FA/security/session settings, export, creating agent API keys, OAuth authorization management, team invitations). Must be at least `1s`. Does not apply to agents. |
 
 ### `[oauth]`
 

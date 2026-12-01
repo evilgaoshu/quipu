@@ -196,7 +196,7 @@ test('v0.2 pages in mock mode', async ({ page }) => {
 
   // Public invitation page after signing out (a reload resets mock data, so
   // use the seeded invitation).
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Sign in to Quipu' })).toBeVisible()
   await page.goto('/invite/qi_demo-invite-code')
   await expect(page.getByRole('heading', { name: 'Join platform' })).toBeVisible()

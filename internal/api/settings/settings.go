@@ -102,6 +102,9 @@ func Register(r *api.Router, a *app.App) {
 		if err := apisearch.RequireAdmin(api.PrincipalFrom(req.Context())); err != nil {
 			return err
 		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		api.WriteJSON(w, http.StatusOK, view(a))
 		return nil
 	})
@@ -109,6 +112,9 @@ func Register(r *api.Router, a *app.App) {
 	r.Handle("PUT /v1/settings/providers", func(w http.ResponseWriter, req *http.Request) error {
 		p := api.PrincipalFrom(req.Context())
 		if err := apisearch.RequireAdmin(p); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
 			return err
 		}
 		var in PutRequest
@@ -154,6 +160,9 @@ func Register(r *api.Router, a *app.App) {
 
 	r.Handle("POST /v1/settings/providers/test", func(w http.ResponseWriter, req *http.Request) error {
 		if err := apisearch.RequireAdmin(api.PrincipalFrom(req.Context())); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
 			return err
 		}
 		var in TestRequest

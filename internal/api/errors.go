@@ -26,17 +26,20 @@ const (
 	CodeRateLimited      = "rate_limited"
 	CodeRequestTimeout   = "request_timeout"
 	CodeCSRF             = "csrf_failed"
+	CodeReauthRequired   = "reauth_required"
 	CodeInternal         = "internal"
 )
 
 // Error is an HTTP error with a stable machine-readable code. Field names
 // the request field a validation error is about (JSON name, e.g. "content"),
-// when known.
+// when known. Methods lists the accepted re-authentication methods on
+// reauth_required errors ("password", or "totp" and "recovery_code").
 type Error struct {
-	Status  int    `json:"-"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Field   string `json:"field,omitempty"`
+	Status  int      `json:"-"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Field   string   `json:"field,omitempty"`
+	Methods []string `json:"methods,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

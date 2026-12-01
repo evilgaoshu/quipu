@@ -371,7 +371,14 @@ func Register(r *api.Router, a *app.App) {
 	}))
 
 	r.Handle("GET /v1/agents/{id}/oauth-grants", func(w http.ResponseWriter, req *http.Request) error {
-		list, err := a.OAuth.ListGrants(req.Context(), api.PrincipalFrom(req.Context()), req.PathValue("id"))
+		p := api.PrincipalFrom(req.Context())
+		if _, err := a.Agents.Owned(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
+		list, err := a.OAuth.ListGrants(req.Context(), p, req.PathValue("id"))
 		if err != nil {
 			return err
 		}
@@ -380,7 +387,14 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/agents/{id}/oauth-grants/{grant_id}", func(w http.ResponseWriter, req *http.Request) error {
-		if err := a.OAuth.RevokeGrant(req.Context(), api.PrincipalFrom(req.Context()), req.PathValue("id"), req.PathValue("grant_id")); err != nil {
+		p := api.PrincipalFrom(req.Context())
+		if _, err := a.Agents.Owned(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
+		if err := a.OAuth.RevokeGrant(req.Context(), p, req.PathValue("id"), req.PathValue("grant_id")); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

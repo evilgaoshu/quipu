@@ -131,11 +131,18 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/agents/{id}/keys", func(w http.ResponseWriter, req *http.Request) error {
+		p := principal(req)
+		if _, err := a.Agents.Owned(req.Context(), p, req.PathValue("id")); err != nil {
+			return err
+		}
+		if err := api.RequireReauth(req, a); err != nil {
+			return err
+		}
 		var in CreateKeyRequest
 		if err := api.DecodeOptionalJSON(w, req, &in); err != nil {
 			return err
 		}
-		k, plaintext, err := a.Agents.CreateKey(req.Context(), principal(req), req.PathValue("id"),
+		k, plaintext, err := a.Agents.CreateKey(req.Context(), p, req.PathValue("id"),
 			service.CreateKeyInput{Name: in.Name, ExpiresAt: in.ExpiresAt})
 		if err != nil {
 			return err
