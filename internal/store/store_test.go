@@ -466,3 +466,47 @@ func TestWebSessionPurgeAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("web_session_security count = %d, want 1 (orphan should be purged)", secCount)
 	}
 }
+
+func TestKeywordSearchAnyOR(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	_, p := seedUserProject(t, st)
+	mBody := newMemory(p.ID, "上传文件大小上限是 20MB，由 Nginx 的 client_max_body_size 限制。")
+	mConn := newMemory(p.ID, "数据库连接池最大连接数设为 50，超过会触发 MySQL 的 max_connections 告警。")
+	mErr := newMemory(p.ID, "消费者报 E_OUTBOX_POISON_BATCH 时导出 dead_letter 任务排查。")
+	mArch := newMemory(p.ID, "archived client_max_body_size old rule")
+	mArch.Status = domain.StatusArchived
+	for _, m := range []*domain.Memory{mBody, mConn, mErr, mArch} {
+		if err := st.InsertMemory(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Default AND returns nothing for a natural-language question with extra terms.
+	andHits, err := st.KeywordSearch(ctx, "what is the nginx client_max_body_size limit", KeywordFilter{ProjectIDs: []string{p.ID}})
+	if err != nil || len(andHits) != 0 {
+		t.Fatalf("AND hits = %+v err=%v, want empty", andHits, err)
+	}
+	// Any=true (OR + BM25 + compound phrases) ranks the exact identifier match #1.
+	orHits, err := st.KeywordSearch(ctx, "what is the nginx client_max_body_size limit", KeywordFilter{ProjectIDs: []string{p.ID}, Any: true})
+	if err != nil || len(orHits) == 0 || orHits[0].MemoryID != mBody.ID {
+		t.Fatalf("OR hits = %+v err=%v, want %s first", orHits, err, mBody.ID)
+	}
+	if orHits[0].Score >= 0 {
+		t.Errorf("expected negative FTS5 bm25 score, got %v", orHits[0].Score)
+	}
+	// CJK-adjacent identifier without spaces matches cleanly.
+	zhHits, err := st.KeywordSearch(ctx, "排查E_OUTBOX_POISON_BATCH怎么处理", KeywordFilter{ProjectIDs: []string{p.ID}, Any: true})
+	if err != nil || len(zhHits) == 0 || zhHits[0].MemoryID != mErr.ID {
+		t.Fatalf("CJK+ident OR hits = %+v err=%v, want %s first", zhHits, err, mErr.ID)
+	}
+	// Archived memories are excluded unless requested; FTS5 operators stay inert.
+	for _, h := range orHits {
+		if h.MemoryID == mArch.ID {
+			t.Errorf("archived memory leaked into active OR search")
+		}
+	}
+	if _, err := st.KeywordSearch(ctx, `"unbalanced OR NEAR(x) * col:val`, KeywordFilter{ProjectIDs: []string{p.ID}, Any: true}); err != nil {
+		t.Errorf("FTS5 operator input errored: %v", err)
+	}
+}

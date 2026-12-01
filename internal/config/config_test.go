@@ -38,6 +38,9 @@ func TestDefaultsWithoutFile(t *testing.T) {
 	if cfg.Index.QdrantHNSWEf != 0 || cfg.Index.QdrantExactThreshold != DefaultQdrantExactThreshold {
 		t.Errorf("qdrant search defaults = ef:%d exact:%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
 	}
+	if cfg.Search.FTSMode != "or" {
+		t.Errorf("search.fts_mode = %q, want or", cfg.Search.FTSMode)
+	}
 }
 
 func TestQuipuHomeEnv(t *testing.T) {
@@ -166,6 +169,7 @@ func TestValidation(t *testing.T) {
 		"bad qdrant hnsw_ef": {"QUIPU_QDRANT_HNSW_EF": "high"},
 		"neg qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "-10"},
 		"bad qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "yes"},
+		"bad fts mode":       {"QUIPU_SEARCH_FTS_MODE": "fuzzy"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -173,6 +177,11 @@ func TestValidation(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+	// Valid search.fts_mode override normalizes case.
+	cfg, err := Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{"QUIPU_SEARCH_FTS_MODE": " AND "})})
+	if err != nil || cfg.Search.FTSMode != "and" {
+		t.Errorf("fts_mode override: cfg=%v err=%v", cfg, err)
 	}
 }
 

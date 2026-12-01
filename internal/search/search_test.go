@@ -176,9 +176,15 @@ func TestHybridSearchAndRecheck(t *testing.T) {
 	if top.Signals.VectorRank != 1 || top.Signals.VectorScore <= 0 || top.Signals.FTSRank != 1 || top.Score <= 0 {
 		t.Errorf("signals = %+v score %v", top.Signals, top.Score)
 	}
-	// A query whose terms are not all present: FTS (AND) is empty, pure vector.
+	// Partial keyword overlap in hybrid mode: OR+BM25 matches the memory and
+	// marks FTSPartial=true because "yarn" is absent.
 	res, _ = f.a.Search.Search(ctx, f.user, search.Request{Query: "pnpm packages yarn"})
-	if len(res.Items) == 0 || res.Items[0].Memory.ID != pref.ID || res.Items[0].Signals.FTSRank != 0 {
+	if len(res.Items) == 0 || res.Items[0].Memory.ID != pref.ID || res.Items[0].Signals.FTSRank != 1 || !res.Items[0].Signals.FTSPartial {
+		t.Errorf("hybrid partial FTS: %v %+v", ids(res), res.Items)
+	}
+	// Zero lexical overlap: FTS returns nothing, vector leg still returns results.
+	res, _ = f.a.Search.Search(ctx, f.user, search.Request{Query: "xylophone zebra"})
+	if len(res.Items) == 0 || res.Items[0].Signals.FTSRank != 0 {
 		t.Errorf("vector only: %v %+v", ids(res), res.Items)
 	}
 	// Kinds and limit.
@@ -469,5 +475,149 @@ func TestRestartWithNewModel(t *testing.T) {
 	rep, err = a2.Search.ReindexNow(ctx, true, nil)
 	if err != nil || rep.Embedded != 1 {
 		t.Errorf("forced: %+v %v", rep, err)
+	}
+}
+
+func TestHybridORModeAndLegacyANDMode(t *testing.T) {
+	f := newFx(t, true)
+	ctx := context.Background()
+	target := f.add(t, f.user, f.project.ID, "Gateway error code E4096 indicates upstream body checksum mismatch; disable gzip.", domain.KindFact)
+	f.add(t, f.user, f.project.ID, "Gateway error code E4091 indicates upstream TLS certificate chain expiry; rotate bundle.", domain.KindFact)
+	f.add(t, f.user, f.project.ID, "Gateway error code E4092 indicates upstream mTLS client key mismatch; verify secret.", domain.KindFact)
+	drain(t, f.a)
+
+	// Default hybrid OR+BM25 finds the exact error code even inside a natural-language question.
+	res, err := f.a.Search.Search(ctx, f.user, search.Request{Query: "how do I fix gateway error E4096 in production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != search.ModeHybrid || len(res.Items) == 0 || res.Items[0].Memory.ID != target.ID {
+		t.Fatalf("OR hybrid: got %v, want %s first", ids(res), target.ID)
+	}
+	if res.Items[0].Signals.FTSRank != 1 || !res.Items[0].Signals.FTSPartial {
+		t.Errorf("expected FTSRank=1 FTSPartial=true, got %+v", res.Items[0].Signals)
+	}
+
+	// Long prompt near MaxQueryLength containing an identifier at the end works without FTS5 errors.
+	longQ := strings.Repeat("contextual filler sentence about deployment pipeline ", 30) + "E4096"
+	res, err = f.a.Search.Search(ctx, f.user, search.Request{Query: longQ})
+	if err != nil {
+		t.Fatalf("long prompt search: %v", err)
+	}
+	if len(res.Items) == 0 || res.Items[0].Memory.ID != target.ID || res.Items[0].Signals.FTSRank != 1 {
+		t.Errorf("long prompt: top=%+v", res.Items)
+	}
+
+	// Legacy FTSMode="and" preserves v1.0 AND-only FTS behavior in hybrid mode.
+	f.a.Close()
+	aLegacy := f.open(t, func(c *config.Config) {
+		c.Embedding = embeddingConfig(f.srv, "gemini")
+		c.Search.FTSMode = search.FTSModeAND
+	})
+	res, err = aLegacy.Search.Search(ctx, f.user, search.Request{Query: "how do I fix gateway error E4096 in production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != search.ModeHybrid || len(res.Items) == 0 || res.Items[0].Signals.FTSRank != 0 {
+		t.Errorf("legacy AND mode should get FTSRank=0 for partial query: %+v", res.Items)
+	}
+}
+
+// stubHybridIndex wraps an index.Index to exercise the optional
+// index.HybridSearcher path (HasSparse + SearchHybrid) offline.
+type stubHybridIndex struct {
+	index.Index
+	hasSparse  bool
+	usedSparse bool
+	sparseHits []index.Hit
+	hybridErr  error
+	calls      int
+}
+
+func (s *stubHybridIndex) HasSparse(ctx context.Context, spaceID int64) bool {
+	return s.hasSparse
+}
+
+func (s *stubHybridIndex) SearchHybrid(ctx context.Context, spaceID int64, vec []float32, query string, f index.Filter, k int) ([]index.Hit, []index.Hit, bool, error) {
+	s.calls++
+	if s.hybridErr != nil {
+		return nil, nil, false, s.hybridErr
+	}
+	dense, err := s.Index.Search(ctx, spaceID, vec, f, k)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if !s.usedSparse {
+		return dense, nil, false, nil
+	}
+	return dense, s.sparseHits, true, nil
+}
+
+func TestHybridSearcherBackendPath(t *testing.T) {
+	f := newFx(t, true)
+	ctx := context.Background()
+	m1 := f.add(t, f.user, f.project.ID, "Gateway error code E4091 indicates TLS certificate expiry", domain.KindFact)
+	m2 := f.add(t, f.user, f.project.ID, "Gateway error code E4096 indicates body checksum mismatch", domain.KindFact)
+	mArch := f.add(t, f.user, f.project.ID, "Archived E4096 historical note", domain.KindFact)
+	if _, err := f.a.Memories.Archive(ctx, f.user, mArch.ID, "old"); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, f.a)
+
+	stub := &stubHybridIndex{
+		Index:      f.a.Index,
+		hasSparse:  true,
+		usedSparse: true,
+		// Positive BM25 scores (matching Qdrant IDF-BM25 convention): m2 strongly beats m1.
+		sparseHits: []index.Hit{
+			{MemoryID: m2.ID, Score: 14.5},
+			{MemoryID: m1.ID, Score: 2.1},
+		},
+	}
+	eng, err := search.New(ctx, f.a.Store, f.a.Authz, stub, f.a.Jobs, f.a.Providers, slog.New(slog.DiscardHandler), search.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Active-only query uses SearchHybrid directly and fuses positive sparse BM25 scores.
+	res, err := eng.Search(ctx, f.user, search.Request{Query: "gateway error E4096"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.calls != 1 || res.Mode != search.ModeHybrid || len(res.Items) == 0 || res.Items[0].Memory.ID != m2.ID {
+		t.Fatalf("sparse hybrid: calls=%d mode=%s items=%+v", stub.calls, res.Mode, res.Items)
+	}
+	if res.Items[0].Signals.FTSRank != 1 || res.Items[0].Signals.VectorRank == 0 {
+		t.Errorf("signals = %+v", res.Items[0].Signals)
+	}
+
+	// Non-active status bypasses SearchHybrid and uses SQLite FTS5 so archived rows are returned.
+	prevCalls := stub.calls
+	res, err = eng.Search(ctx, f.user, search.Request{Query: "E4096", Statuses: []domain.MemoryStatus{domain.StatusArchived}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.calls != prevCalls || len(res.Items) != 1 || res.Items[0].Memory.ID != mArch.ID {
+		t.Errorf("archived search: calls=%d/%d items=%+v", stub.calls, prevCalls, res.Items)
+	}
+
+	// usedSparse=false (legacy v1.0 collection): transparently falls back to SQLite FTS5 OR+BM25.
+	stub.usedSparse = false
+	res, err = eng.Search(ctx, f.user, search.Request{Query: "gateway error E4096"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != search.ModeHybrid || len(res.Items) == 0 || res.Items[0].Memory.ID != m2.ID || res.Items[0].Signals.FTSRank != 1 {
+		t.Errorf("usedSparse=false fallback: %+v", res.Items)
+	}
+
+	// SearchHybrid error degrades cleanly to keyword-only mode with a notice.
+	stub.hybridErr = errors.New("qdrant unavailable")
+	res, err = eng.Search(ctx, f.user, search.Request{Query: "E4096"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != search.ModeKeyword || res.Notice == "" || len(res.Items) != 1 || res.Items[0].Memory.ID != m2.ID {
+		t.Errorf("hybrid error fallback: %+v", res)
 	}
 }

@@ -20,16 +20,27 @@ type KeywordFilter struct {
 	ProjectIDs []string
 	Statuses   []domain.MemoryStatus // default: active
 	Limit      int                   // default 50
+	// Any switches matching from AND (all terms must appear, the default) to
+	// OR + bm25 (stopword-filtered terms and compound identifier phrases).
+	Any bool
 }
 
 // KeywordSearch runs an FTS5 query over memories. The query is segmented
-// like the indexed text (textseg.MatchQuery: CJK bigrams, terms AND-ed). A
-// query without searchable terms, or an empty project list, returns no hits.
+// like the indexed text (CJK bigrams). By default terms are AND-ed
+// (textseg.MatchQuery); when f.Any is true, terms are OR-ed with stopword
+// filtering and compound identifier phrases (textseg.MatchAnyQuery) and
+// ranked by FTS5 bm25. A query without searchable terms, or an empty project
+// list, returns no hits.
 //
 // This is the keyword leg of hybrid search; ranking fusion lives in
 // internal/search.
 func (q *Q) KeywordSearch(ctx context.Context, query string, f KeywordFilter) ([]KeywordHit, error) {
-	match := textseg.MatchQuery(query)
+	var match string
+	if f.Any {
+		match = textseg.MatchAnyQuery(query)
+	} else {
+		match = textseg.MatchQuery(query)
+	}
 	if match == "" || len(f.ProjectIDs) == 0 {
 		return nil, nil
 	}
