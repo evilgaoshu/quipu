@@ -435,12 +435,13 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate an older schema by dropping the tables added in 0080 and deleting its schema_migrations row.
+	// Simulate an older schema by dropping tables added in 0080/0081 and deleting their schema_migrations rows.
 	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS web_session_security`,
 		`DROP TABLE IF EXISTS user_recovery_codes`,
 		`DROP TABLE IF EXISTS user_totp`,
 		`DROP TABLE IF EXISTS instance_settings`,
-		`DELETE FROM schema_migrations WHERE version = '0080'`,
+		`DELETE FROM schema_migrations WHERE version >= '0080'`,
 	} {
 		if _, err := oldSt.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
@@ -479,8 +480,8 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 	if fi, err := os.Stat(res.PreRestoreBackup); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("pre-restore backup mode = %v, err = %v", fi.Mode().Perm(), err)
 	}
-	if len(res.MigrationsApplied) != 1 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") {
-		t.Errorf("expected 0080 roll-forward migration, got %v", res.MigrationsApplied)
+	if len(res.MigrationsApplied) != 2 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") || !strings.HasPrefix(res.MigrationsApplied[1], "0081_") {
+		t.Errorf("expected 0080+0081 roll-forward migrations, got %v", res.MigrationsApplied)
 	}
 	if res.SchemaVersionBefore >= res.SchemaVersionAfter {
 		t.Errorf("expected schema version advance: before=%q after=%q", res.SchemaVersionBefore, res.SchemaVersionAfter)
