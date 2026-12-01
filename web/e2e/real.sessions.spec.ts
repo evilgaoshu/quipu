@@ -135,7 +135,7 @@ test('Web session management: self revoke, revoke others, and admin revocation',
   // If running with a short QUIPU_REAUTH_WINDOW, confirm step-up prompt.
   const maybeReauth = adminPage.getByRole('dialog', { name: 'Confirm your identity' })
   const modal = adminPage.getByRole('dialog', { name: `Active sessions of ${username}` })
-  await expect(modal.or(maybeReauth)).toBeVisible()
+  await expect(maybeReauth.or(modal.getByRole('table'))).toBeVisible()
   if (await maybeReauth.isVisible()) {
     await maybeReauth.getByLabel('Current password').fill(adminPassword)
     await maybeReauth.getByRole('button', { name: 'Confirm' }).click()
@@ -144,6 +144,7 @@ test('Web session management: self revoke, revoke others, and admin revocation',
   await expect(modal.getByText('Chrome · macOS')).toBeVisible()
   await modal.getByRole('button', { name: 'Revoke all sessions' }).click()
   await adminPage.getByRole('dialog', { name: `Revoke all sessions of ${username}?` }).getByRole('button', { name: 'Revoke all sessions' }).click()
+  await expect(maybeReauth.or(modal.getByText('No active sessions.'))).toBeVisible()
   if (await maybeReauth.isVisible()) {
     await maybeReauth.getByLabel('Current password').fill(adminPassword)
     await maybeReauth.getByRole('button', { name: 'Confirm' }).click()
@@ -178,7 +179,7 @@ test('step-up re-authentication dialog and transparent retry against real server
 
   // Create an agent first while we can, then wait for step-up window to expire.
   await page.getByRole('link', { name: 'Agents' }).click()
-  await page.getByRole('button', { name: 'New agent' }).click()
+  await page.getByRole('button', { name: 'New agent' }).first().click()
   const newAgentDialog = page.getByRole('dialog', { name: 'New agent' })
   await newAgentDialog.getByLabel('Name').fill(`reauth-agent-${username}`)
   await newAgentDialog.getByRole('button', { name: 'Create' }).click()

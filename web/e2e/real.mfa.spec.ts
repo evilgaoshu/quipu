@@ -115,7 +115,7 @@ test('forced password change, 2FA enrolment and 2FA sign-in', async ({ browser }
   // Sign out and back in with a TOTP code. The enrolment code's time step
   // cannot be used again (replay protection), so use the next step's code,
   // which the server accepts as clock drift.
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await signIn(page, username, own)
   await expect(page.getByRole('heading', { name: 'Two-factor authentication' })).toBeVisible()
   await page.getByLabel('Authentication code').fill('000000')
@@ -126,7 +126,7 @@ test('forced password change, 2FA enrolment and 2FA sign-in', async ({ browser }
   await expect(page.getByRole('heading', { level: 1, name: 'Memories' })).toBeVisible()
 
   // And with a recovery code (once).
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await signIn(page, username, own)
   await page.getByLabel('Authentication code').fill(codes[0]!)
   await page.getByRole('button', { name: 'Verify' }).click()
