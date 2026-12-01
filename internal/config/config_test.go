@@ -35,6 +35,9 @@ func TestDefaultsWithoutFile(t *testing.T) {
 	if cfg.ServerURL() != "http://127.0.0.1:7737" {
 		t.Errorf("server url = %q", cfg.ServerURL())
 	}
+	if cfg.Index.QdrantHNSWEf != 0 || cfg.Index.QdrantExactThreshold != DefaultQdrantExactThreshold {
+		t.Errorf("qdrant search defaults = ef:%d exact:%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
+	}
 }
 
 func TestQuipuHomeEnv(t *testing.T) {
@@ -159,6 +162,10 @@ func TestValidation(t *testing.T) {
 		"subsecond reauth":   {"QUIPU_REAUTH_WINDOW": "500ms"},
 		"short session idle": {"QUIPU_SESSION_IDLE": "30s"},
 		"max_age < idle":     {"QUIPU_SESSION_IDLE": "2h", "QUIPU_SESSION_MAX_AGE": "1h"},
+		"neg qdrant hnsw_ef": {"QUIPU_QDRANT_HNSW_EF": "-1"},
+		"bad qdrant hnsw_ef": {"QUIPU_QDRANT_HNSW_EF": "high"},
+		"neg qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "-10"},
+		"bad qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "yes"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -194,6 +201,37 @@ func TestAuthSessionSettings(t *testing.T) {
 	}
 	if cfg.Auth.ReauthWindow.D() != 2*time.Second {
 		t.Errorf("reauth_window = %v", cfg.Auth.ReauthWindow.D())
+	}
+}
+
+func TestQdrantSearchParamsSettings(t *testing.T) {
+	home := t.TempDir()
+	file := `
+[index]
+backend = "qdrant"
+qdrant_url = "http://127.0.0.1:6333"
+qdrant_hnsw_ef = 256
+qdrant_exact_threshold = 0
+`
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Index.QdrantHNSWEf != 256 || cfg.Index.QdrantExactThreshold != 0 {
+		t.Errorf("from file: ef=%d exact=%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
+		"QUIPU_QDRANT_HNSW_EF":         "512",
+		"QUIPU_QDRANT_EXACT_THRESHOLD": "5000",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Index.QdrantHNSWEf != 512 || cfg.Index.QdrantExactThreshold != 5000 {
+		t.Errorf("from env: ef=%d exact=%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
 	}
 }
 
@@ -236,5 +274,152 @@ func TestTemplateParsesAndIsPrivate(t *testing.T) {
 	}
 	if len(cfg.Warnings) != 0 {
 		t.Errorf("warnings: %v", cfg.Warnings)
+	}
+}
+
+func TestBackupConfig(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Backup.Enabled() {
+		t.Errorf("backup should be disabled by default, got schedule=%q", cfg.Backup.Schedule)
+	}
+	if cfg.BackupDir() != filepath.Join(home, "backups") {
+		t.Errorf("backup dir = %q", cfg.BackupDir())
+	}
+	if cfg.Backup.Keep != 7 || !cfg.Backup.Compress {
+		t.Errorf("backup defaults = %+v", cfg.Backup)
+	}
+
+	tomlData := `
+[backup]
+schedule = "DAILY"
+dir = "snaps"
+keep = 14
+compress = false
+`
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "daily" || cfg.BackupDir() != filepath.Join(home, "snaps") || cfg.Backup.Keep != 14 || cfg.Backup.Compress {
+		t.Errorf("backup from file = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
+	}
+
+	// Env overrides TOML.
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
+		"QUIPU_BACKUP_SCHEDULE": "04:30",
+		"QUIPU_BACKUP_DIR":      "/var/backups/quipu",
+		"QUIPU_BACKUP_KEEP":     "3",
+		"QUIPU_BACKUP_COMPRESS": "true",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "04:30" || cfg.BackupDir() != "/var/backups/quipu" || cfg.Backup.Keep != 3 || !cfg.Backup.Compress {
+		t.Errorf("backup from env = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
+	}
+
+	// Disabled schedules.
+	for _, s := range []string{"off", "NONE", ""} {
+		cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{"QUIPU_BACKUP_SCHEDULE": s})})
+		if err != nil {
+			t.Fatalf("schedule %q: %v", s, err)
+		}
+		if cfg.Backup.Enabled() {
+			t.Errorf("schedule %q should be disabled", s)
+		}
+	}
+
+	// Invalid backup configs.
+	for name, env := range map[string]map[string]string{
+		"bad schedule":  {"QUIPU_BACKUP_SCHEDULE": "weekly"},
+		"bad clock":     {"QUIPU_BACKUP_SCHEDULE": "25:00"},
+		"short dur":     {"QUIPU_BACKUP_SCHEDULE": "30s"},
+		"negative keep": {"QUIPU_BACKUP_KEEP": "-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(Options{Home: t.TempDir(), Getenv: envMap(env)}); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+func TestNextBackupTime(t *testing.T) {
+	base := time.Date(2026, 12, 1, 2, 15, 0, 0, time.UTC)
+
+	next, err := NextBackupTime("daily", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("daily before 03:00 = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("daily", time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC))
+	if err != nil || !next.Equal(time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("daily at 03:00 = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("hourly", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("hourly = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("01:45", base)
+	if err != nil || !next.Equal(time.Date(2026, 12, 2, 1, 45, 0, 0, time.UTC)) {
+		t.Errorf("clock past = %v, %v", next, err)
+	}
+	next, err = NextBackupTime("6h", base)
+	if err != nil || !next.Equal(base.Add(6*time.Hour)) {
+		t.Errorf("duration = %v, %v", next, err)
+	}
+}
+
+func TestLocalURLAndServerURL(t *testing.T) {
+	cases := []struct {
+		name   string
+		listen string
+		want   string
+	}{
+		{"empty falls back to default", "", "http://127.0.0.1:7737"},
+		{"empty host wildcard", ":8080", "http://127.0.0.1:8080"},
+		{"ipv4 wildcard", "0.0.0.0:8080", "http://127.0.0.1:8080"},
+		{"ipv6 wildcard bracketed", "[::]:8080", "http://[::1]:8080"},
+		{"ipv6 expanded wildcard", "[0:0:0:0:0:0:0:0]:8080", "http://[::1]:8080"},
+		{"ipv4-mapped wildcard", "[::ffff:0.0.0.0]:8080", "http://127.0.0.1:8080"},
+		{"explicit ipv4 loopback", "127.0.0.1:9090", "http://127.0.0.1:9090"},
+		{"explicit ipv6 loopback", "[::1]:9090", "http://[::1]:9090"},
+		{"explicit ipv4 host", "10.0.0.2:8080", "http://10.0.0.2:8080"},
+		{"explicit ipv6 host", "[2001:db8::1]:8080", "http://[2001:db8::1]:8080"},
+		{"hostname", "localhost:8080", "http://localhost:8080"},
+		{"bare ipv6 wildcard", "::", "http://[::1]"},
+		{"bare bracketed ipv6 wildcard", "[::]", "http://[::1]"},
+		{"bare ipv4 wildcard", "0.0.0.0", "http://127.0.0.1"},
+		{"whitespace trimmed", " 0.0.0.0:7737 ", "http://127.0.0.1:7737"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default(t.TempDir())
+			cfg.Server.Listen = tc.listen
+			cfg.Server.PublicURL = "https://memory.example.com"
+			cfg.Client.ServerURL = "https://client.example.com"
+
+			if got := cfg.LocalURL(); got != tc.want {
+				t.Errorf("LocalURL(%q) = %q, want %q", tc.listen, got, tc.want)
+			}
+			// ServerURL still honors Client.ServerURL > Server.PublicURL > LocalURL.
+			if got := cfg.ServerURL(); got != "https://client.example.com" {
+				t.Errorf("ServerURL with client url = %q", got)
+			}
+			cfg.Client.ServerURL = ""
+			if got := cfg.ServerURL(); got != "https://memory.example.com" {
+				t.Errorf("ServerURL with public url = %q", got)
+			}
+			cfg.Server.PublicURL = ""
+			if got := cfg.ServerURL(); got != tc.want {
+				t.Errorf("ServerURL fallback(%q) = %q, want %q", tc.listen, got, tc.want)
+			}
+		})
 	}
 }

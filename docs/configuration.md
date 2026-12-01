@@ -10,7 +10,7 @@ Model provider settings saved in the **Web UI** (Settings → Providers) or by `
 
 `quipu init` writes a commented `config.toml` (mode 0600). Unknown keys are reported as warnings when the server starts, so typos do not go unnoticed. Durations are Go duration strings such as `"5s"`, `"30m"` or `"168h"`.
 
-`quipu doctor` prints the effective configuration's health: database, migrations, providers (with a live connectivity test), the vector index, hooks and the running server.
+`quipu doctor` prints the effective configuration's health: database, migrations, backups, providers (with a live connectivity test), the vector index, hooks and the running server.
 
 ## Data directory
 
@@ -19,12 +19,14 @@ Model provider settings saved in the **Web UI** (Settings → Providers) or by `
 | Location | `--home DIR`, else `$QUIPU_HOME`, else `~/.quipu` |
 | `config.toml` | this file (mode 0600) |
 | `quipu.db` (+ `-wal`, `-shm`) | SQLite database: memories, versions, users, agents, keys (hashed), grants, sessions, audit log, provider settings |
-| `secret.key` | master key that encrypts provider API keys stored in the database (generated on first use, mode 0600; or set `QUIPU_SECRET_KEY`) |
+| `secret.key` | master key that encrypts provider API keys and 2FA secrets stored in the database (generated on first use, mode 0600; or set `QUIPU_SECRET_KEY`) |
+| `backups/` | default directory (`[backup].dir`, mode 0700) for `quipu backup` and scheduled snapshots (mode 0600 files) |
+| `backup-status.json` | last backup attempt and outcome read by `quipu doctor` (mode 0600) |
 | `client.toml` | hook client settings written by `quipu install` (server URL and per-harness API keys, mode 0600) |
 | `hook.log` | hook client errors |
 | `install/*.json` | what `quipu install` changed, so that `quipu uninstall` removes exactly that |
 
-Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossless logical copy (see [deploy.md](deploy.md#backups-and-upgrades)). Without `secret.key` the stored provider API keys cannot be decrypted and have to be entered again.
+Use `quipu backup` (or scheduled snapshots under `[backup]`) for online-safe SQLite backups and back up `secret.key` (or `QUIPU_SECRET_KEY`) separately, or use `quipu export` for a portable JSONL copy (see [deploy.md](deploy.md#backups-and-upgrades)). Without `secret.key`, stored provider API keys and 2FA secrets cannot be decrypted and have to be set up again.
 
 ## Settings
 
@@ -32,7 +34,7 @@ Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossle
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. |
+| `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. Also the default target for `quipu healthcheck` (wildcard hosts rewrite to loopback; pass `--public` to probe `public_url`). |
 | `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, to mark session cookies `Secure` when it is `https`, and as the OAuth issuer and MCP resource identifier (`<public_url>/mcp`); set it on any server reached through a proxy or a public name. |
 | `shutdown_timeout` | `QUIPU_SHUTDOWN_TIMEOUT` | `10s` | Grace period for in-flight requests and background jobs on shutdown. |
 | `trusted_proxies` | `QUIPU_TRUSTED_PROXIES` (comma-separated) | `[]` | Reverse proxies (CIDR prefixes or addresses, e.g. `["127.0.0.1", "::1"]`) whose forwarding header is believed. Only when the TCP peer is one of them is the client address taken from `client_ip_header`, read right to left and skipping trusted proxies. Used by the login, OAuth token and client registration rate limits and the audit log. Empty: forwarding headers are ignored and the peer is the client. See [deploy.md](deploy.md#reverse-proxy-and-tls). |
@@ -88,6 +90,8 @@ The embedding model used for semantic search and injection. Leave `provider` emp
 | `qdrant_url` | `QUIPU_QDRANT_URL` | | Qdrant REST URL, e.g. `http://127.0.0.1:6333`. Required with `backend = "qdrant"`. With `backend = "sqlite"` it is only read to copy vectors back from Qdrant. |
 | `qdrant_api_key` | `QUIPU_QDRANT_API_KEY` | | Sent as the `api-key` header. Prefer the environment variable. |
 | `qdrant_collection_prefix` | `QUIPU_QDRANT_COLLECTION_PREFIX` | `quipu` | Collections are named `<prefix>__<provider>_<model>__<dim>`, one per embedding model. Use different prefixes for instances sharing one Qdrant. |
+| `qdrant_hnsw_ef` | `QUIPU_QDRANT_HNSW_EF` | `0` (auto) | Qdrant per-query `params.hnsw_ef` for HNSW searches. `0` leaves broad searches at Qdrant's default and automatically raises `hnsw_ef` (to at least `512` or `4 * candidates`) on narrowed filtered HNSW searches. Set a positive integer (e.g. `256`) to send a fixed `hnsw_ef` on all HNSW searches. |
+| `qdrant_exact_threshold` | `QUIPU_QDRANT_EXACT_THRESHOLD` | `10000` | Switch narrowed filtered Qdrant searches to exact scan (`params.exact = true`) when the filtered projects hold at most this many vectors, avoiding HNSW recall loss on narrow filters without slowing down broad searches. `0` disables exact fallback (always use HNSW). |
 
 `sqlite` stays the default; `qdrant` is the recommended backend for team and server deployments (the default Compose file uses it). Switching from `sqlite` to `qdrant` uploads the vectors already stored in the database. Switching back copies them from Qdrant into the database as long as `qdrant_url` is still set; without it they are re-embedded in the background. Neither direction re-embeds vectors that exist (see [moving vectors](deploy.md#moving-vectors-between-sqlite-and-qdrant)). Vectors missing in Qdrant (lost volume) are detected at start-up and re-embedded. `quipu doctor` checks the Qdrant server and collections.
 
@@ -154,6 +158,31 @@ Whether extraction stores memories directly, sends them to review or is off is a
 | `min_prompt_chars` | `QUIPU_INJECT_MIN_PROMPT_CHARS` | `4` | Skip prompt injection for very short prompts ("ok", "yes"). |
 
 Per-project injection budgets, review policies and memory decay are project settings, not `config.toml` keys: change them in the Web UI or with `PUT /v1/projects/{id}/settings` (see [api.md](api.md)). Decay (`decay = off | flag | demote`, `decay_days`, default `flag` after 90 days) marks `auto` memories that have not been used or edited for that long as *stale*; with `demote` a daily job switches stale agent-written memories to `manual` (versioned and restorable). Human-confirmed memories are never demoted automatically.
+
+### `[backup]`
+
+Automatic online-safe SQLite snapshots taken by `quipu serve`, and the default output directory for `quipu backup`. Scheduled snapshots use SQLite `VACUUM INTO` (safe while serving traffic) and **never** include `secret.key`.
+
+| Key | Type | Env | Default | Meaning |
+|---|---|---|---|---|
+| `schedule` | string | `QUIPU_BACKUP_SCHEDULE` | `""` | Snapshot schedule while `quipu serve` is running. Empty, `off` or `none` disables scheduled snapshots. Active values: `daily` (03:00 UTC), `hourly`, a 24-hour UTC clock time `HH:MM` (e.g. `02:30`), or a Go duration `>= 1m` (e.g. `12h`, `24h`). |
+| `dir` | string | `QUIPU_BACKUP_DIR` | `backups` | Directory where scheduled snapshots and `quipu backup` (without `--out`) write files. Relative paths are resolved against the data directory (`QUIPU_HOME`). Created with mode `0700`; snapshot files are written atomically with mode `0600`. |
+| `keep` | integer | `QUIPU_BACKUP_KEEP` | `7` | Number of scheduled snapshots (`quipu-scheduled-*.db` / `.db.gz`) kept after each successful run (`>= 0`). `0` keeps all snapshots. Manual backups and other files in `dir` are never pruned. |
+| `compress` | boolean | `QUIPU_BACKUP_COMPRESS` | `true` | Gzip-compress scheduled snapshots as `.db.gz`. Set `false` for uncompressed `.db` files. Manual `quipu backup` defaults to uncompressed unless `--gzip` is passed. |
+
+Each scheduled run writes its result to `<home>/backup-status.json` (read by `quipu doctor`), logs completion or errors to standard error (`component=backup`), and appends an audit log entry (`backup.scheduled_succeeded` or `backup.scheduled_failed`, actor `system/backup`).
+
+Example:
+
+```toml
+[backup]
+schedule = "daily"     # 03:00 UTC; or "02:30", "hourly", "12h", "off"
+dir = "backups"        # relative to QUIPU_HOME, or an absolute path
+keep = 7               # keep the 7 newest scheduled snapshots (0 = keep all)
+compress = true        # write .db.gz files
+```
+
+See [deploy.md](deploy.md#backups-and-upgrades) for manual `quipu backup` / `quipu restore`, `secret.key` handling, and systemd / container deployment examples.
 
 ### `[client]`
 

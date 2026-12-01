@@ -99,9 +99,12 @@ the same project name and data volume.
 | `QUIPU_PORT` | Host port on 127.0.0.1 (default 7737). |
 | `QUIPU_EMBEDDING_*`, `QUIPU_LLM_*` | Optional providers from the environment; they can also be set in the Web UI (Settings). |
 
-Health: the image's `HEALTHCHECK` runs `quipu healthcheck`, which calls
-`GET /healthz`; Qdrant's health check calls its `/readyz`, and Quipu starts
-once Qdrant is ready.
+Health: the image's `HEALTHCHECK` runs `quipu healthcheck`, which probes
+`GET /healthz` on the local listen address (`QUIPU_LISTEN` / `server.listen`,
+rewriting wildcard hosts to loopback) rather than `QUIPU_PUBLIC_URL` (pass
+`--public` to probe `QUIPU_PUBLIC_URL`, or `--url` for an explicit base URL);
+Qdrant's health check calls its `/readyz`, and Quipu starts once Qdrant is
+ready.
 
 Administrative commands run inside the container:
 
@@ -133,6 +136,8 @@ backend = "qdrant"
 qdrant_url = "http://127.0.0.1:6333"
 # qdrant_api_key = ""              # or QUIPU_QDRANT_API_KEY
 # qdrant_collection_prefix = "quipu"
+# qdrant_hnsw_ef = 0               # 0 = auto; set > 0 to override HNSW ef
+# qdrant_exact_threshold = 10000   # exact scan for narrowed filters up to N vectors (0 = off)
 ```
 
 How it behaves:
@@ -302,19 +307,200 @@ The OAuth settings (`[oauth]` in `config.toml`) are listed in the
 
 ## Backups and upgrades
 
-- Back up the `quipu-data` volume (and `QUIPU_SECRET_KEY` if you set one).
-  For a consistent copy while running, export instead:
-  `docker compose exec quipu quipu export > backup.jsonl` (lossless:
-  projects, memories, history; never agent keys or provider keys).
-- Upgrades: rebuild or pull the new image and `docker compose up -d`.
-  Database migrations run automatically at startup and only move forward.
-  Before migrating, Quipu copies the database to
-  `quipu.db.bak-<schema version>-<UTC time>` in the data directory and keeps
-  the newest three copies. To see what an upgrade will do first, run the new
-  binary with `quipu migrate --dry-run`. Downgrading is not supported: to go
-  back, stop the server, restore the backup as `quipu.db` and start the old
-  version. Within 1.x, upgrades keep the REST API, MCP tools, CLI and
-  configuration compatible; see [compatibility](compatibility.md).
+### On-demand backups (`quipu backup`)
+
+`quipu backup` writes a consistent SQLite snapshot using `VACUUM INTO`. It is
+safe to run while `quipu serve` is running and handling traffic. Output files
+are written atomically with mode `0600` into `[backup].dir`
+(`<home>/backups` by default) as `quipu-<UTC>.db` (or `.db.gz` with `--gzip`).
+
+Common flags:
+
+- `-o, --out <file|dir>` — write a timestamped file into a directory, or write
+  to an exact file path (use `--overwrite` to replace an existing file).
+- `--gzip` — compress the snapshot with gzip (`.db.gz`, or `.tar.gz` with
+  `--include-secret-key`).
+- `--json` — print a JSON report (path, format, size, schema version, duration).
+- `--include-secret-key` — **off by default**; see below.
+
+**Handling `secret.key`:** by default `quipu backup` backs up only the SQLite
+database and reminds you to back up `<home>/secret.key` (or `QUIPU_SECRET_KEY`
+if supplied via environment) separately. Keeping the encryption key apart from
+database backups means a leaked database copy cannot decrypt stored provider API
+keys or 2FA secrets. Store `secret.key` / `QUIPU_SECRET_KEY` in your secret
+manager or an encrypted vault.
+
+If you explicitly want a single self-contained archive, pass
+`--include-secret-key` (requires `<home>/secret.key` to exist). Quipu writes a
+tar archive (`.tar`, or `.tar.gz` with `--gzip`) containing `quipu.db`,
+`secret.key` and `manifest.json`. **Trade-off:** anyone who obtains that archive
+can decrypt stored provider API keys and 2FA secrets, so only use it when the
+archive is encrypted in transit and at rest (for example with `age`, `gpg` or
+encrypted object storage) and kept at mode `0600`.
+
+**systemd:**
+
+```bash
+# Compressed database snapshot in /var/backups/quipu/ (mode 0600)
+sudo -u quipu QUIPU_HOME=/var/lib/quipu \
+  quipu backup --gzip --out /var/backups/quipu/
+
+# Back up /var/lib/quipu/secret.key separately to your secret store.
+# Only if you encrypt the archive at rest:
+sudo -u quipu QUIPU_HOME=/var/lib/quipu \
+  quipu backup --gzip --include-secret-key --out /var/backups/quipu/
+```
+
+**Docker / Compose:** the container runs as uid `65532` (`nonroot`) with a
+read-only root file system, so write snapshots inside `/data/backups` (the
+`quipu-data` volume) or a bind-mounted backup directory owned by `65532:65532`:
+
+```bash
+cd deploy
+# Write into /data/backups inside the quipu-data volume:
+docker compose exec quipu quipu backup --gzip
+# Copy a snapshot off the host (replace with the printed filename):
+docker compose cp quipu:/data/backups/quipu-20261201T030000Z.db.gz ./
+```
+
+For a portable logical export (projects, memories and version history as JSONL,
+never agent keys or provider keys), `quipu export` remains available:
+`docker compose exec quipu quipu export > backup.jsonl`.
+
+### Scheduled snapshots
+
+`quipu serve` can take automatic online-safe snapshots in the background when
+`[backup].schedule` is configured (see
+[configuration reference](configuration.md#backup)):
+
+- `schedule` (`QUIPU_BACKUP_SCHEDULE`, default disabled): `"daily"` (03:00 UTC),
+  `"hourly"`, a daily UTC clock time `"HH:MM"` (e.g. `"02:30"`), or a Go
+  duration `>= 1m` (e.g. `"12h"`, `"24h"`).
+- `dir` (`QUIPU_BACKUP_DIR`, default `"backups"`, resolved against
+  `QUIPU_HOME`).
+- `keep` (`QUIPU_BACKUP_KEEP`, default `7`): number of scheduled snapshots
+  (`quipu-scheduled-*.db[.gz]`) retained after each successful run (`0` keeps
+  all). Manual backups in the same directory are never pruned.
+- `compress` (`QUIPU_BACKUP_COMPRESS`, default `true`): gzip-compress scheduled
+  snapshots.
+
+Scheduled snapshots **never** include `secret.key`. Keep `secret.key` (or
+`QUIPU_SECRET_KEY`) backed up separately, and copy `[backup].dir` off-host so a
+disk loss does not take both the live database and its snapshots.
+
+**systemd:** add `[backup]` to `/var/lib/quipu/config.toml` (or set
+`QUIPU_BACKUP_*` in the systemd unit) and restart `quipu`:
+
+```toml
+[backup]
+schedule = "daily"
+dir = "/var/backups/quipu"   # owned by quipu, mode 0700
+keep = 7
+compress = true
+```
+
+**Docker / Compose:** either add `[backup]` to `/data/config.toml` inside the
+`quipu-data` volume, or pass `QUIPU_BACKUP_SCHEDULE=daily` (and optional
+`QUIPU_BACKUP_KEEP`, `QUIPU_BACKUP_DIR`) in `services.quipu.environment`. With
+the default `dir = "backups"`, snapshots are written to `/data/backups` inside
+the volume; to write directly to a host directory, mount a directory owned by
+uid `65532` (for example `/srv/quipu-backups:/backups`) and set
+`QUIPU_BACKUP_DIR=/backups`.
+
+**Monitoring scheduled backups:**
+
+- **`quipu doctor`** (`docker compose exec quipu quipu doctor` or
+  `sudo -u quipu QUIPU_HOME=/var/lib/quipu quipu doctor`) reads
+  `<home>/backup-status.json` and reports the configured schedule, next UTC run
+  time, directory/status-file permission warnings (expects `0700` / `0600`), and
+  the latest backup result (`ok` with time, path, size and retained count;
+  `warn` with the error and last good backup time on failure).
+- **Server logs** record completion and failures under `component=backup`.
+- **Audit log** records `backup.scheduled_succeeded` and
+  `backup.scheduled_failed` (actor `system/backup`), visible in the Web UI audit
+  log and `GET /v1/audit`.
+
+### Restoring (`quipu restore`)
+
+`quipu restore <file>` accepts `.db`, `.db.gz`, `.tar` and `.tar.gz` backups
+(format is auto-detected).
+
+What it does:
+
+1. **Refuses if the database is in use.** Stop `quipu serve` first: `quipu
+   restore` probes `/healthz` and checks for an exclusive SQLite/WAL lock,
+   refusing to touch the live database if any server or connection still has it
+   open.
+2. **Validates before replacing anything.** The backup is staged in a private
+   temporary directory and verified with `PRAGMA quick_check`, required Quipu
+   tables, migration checksums and schema compatibility. Non-Quipu files and
+   backups from a **newer** schema version are rejected (upgrade Quipu first).
+3. **Saves a pre-restore safety backup.** Unless `--no-backup` is passed, the
+   current database is copied alongside as `<db>.pre-restore-<UTC>` (mode
+   `0600`) before replacement. When restoring a `--include-secret-key` archive,
+   any existing `secret.key` is also backed up as `secret.key.pre-restore-<UTC>`
+   (mode `0600`); if `QUIPU_SECRET_KEY` is set in the environment, it still
+   takes precedence over the restored file and `quipu restore` warns you.
+4. **Swaps and rolls forward.** Stale `-wal` and `-shm` files are removed, the
+   restored database is moved into place (`0600`), and any pending schema
+   migrations for an older backup are applied automatically.
+5. **Qdrant vector index.** SQLite stays the source of truth. When
+   `index.backend = "qdrant"`, starting `quipu serve` reconciles Qdrant
+   automatically (recreating missing collections/payload indexes and
+   re-embedding missing or changed memories). Run `quipu reindex` (or
+   `quipu reindex --force` to re-embed every memory) if you want to rebuild
+   immediately.
+
+**systemd:**
+
+```bash
+sudo systemctl stop quipu
+sudo -u quipu QUIPU_HOME=/var/lib/quipu \
+  quipu restore /var/backups/quipu/quipu-scheduled-20261201T030000Z.db.gz
+# If secret.key was backed up separately and is missing, restore it to
+# /var/lib/quipu/secret.key (owned by quipu, mode 0600).
+sudo systemctl start quipu
+sudo -u quipu QUIPU_HOME=/var/lib/quipu quipu doctor
+# Optional with Qdrant (otherwise reconciles automatically on startup):
+# sudo -u quipu QUIPU_HOME=/var/lib/quipu quipu reindex
+```
+
+**Docker / Compose:** stop the `quipu` service first, then run `quipu restore`
+in a one-off container sharing the `quipu-data` volume:
+
+```bash
+cd deploy
+docker compose stop quipu
+
+# From a snapshot already in the volume (/data/backups):
+docker compose run --rm --no-deps quipu \
+  restore /data/backups/quipu-scheduled-20261201T030000Z.db.gz
+
+# Or from a host directory mounted read-only (ensure uid 65532 can read the file):
+# docker compose run --rm --no-deps -v /srv/quipu-backups:/backups:ro quipu \
+#   restore /backups/quipu-20261201T030000Z.db.gz
+
+docker compose start quipu
+docker compose exec quipu quipu doctor
+# Optional with Qdrant:
+# docker compose exec quipu quipu reindex
+```
+
+### Upgrades
+
+Rebuild or pull the new image and run `docker compose up -d` (or replace the
+binary and restart `quipu` under systemd). Database migrations run automatically
+at startup and only move forward. Before migrating, Quipu copies the database to
+`quipu.db.bak-<schema version>-<UTC time>` in the data directory and keeps the
+newest three copies. To see what an upgrade will do first, run the new binary
+with `quipu migrate --dry-run`.
+
+Downgrading is not supported: to roll back to an older version, stop the server,
+restore the pre-upgrade backup using the **old** version's binary (or replace
+`quipu.db` and remove `-wal`/`-shm` before starting the old binary — running
+`quipu restore` with the new binary would re-apply the new migrations). Within
+1.x, upgrades keep the REST API, MCP tools, CLI and configuration compatible;
+see [compatibility](compatibility.md).
 
 ## Without containers
 

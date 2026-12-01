@@ -64,6 +64,7 @@ services:
       qdrant:
         condition: service_healthy
     healthcheck:
+      # Probes the local listen address (QUIPU_LISTEN), not QUIPU_PUBLIC_URL.
       test: ["CMD", "/usr/local/bin/quipu", "healthcheck"]
       interval: 30s
       timeout: 5s

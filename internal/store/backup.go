@@ -24,9 +24,13 @@ func (s *Store) Backup(ctx context.Context, dest string) error {
 		return fmt.Errorf("store: backup %s already exists", dest)
 	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO '`+strings.ReplaceAll(dest, "'", "''")+`'`); err != nil {
+		_ = os.Remove(dest)
 		return fmt.Errorf("store: backup to %s: %w", dest, err)
 	}
-	_ = os.Chmod(dest, 0o600)
+	if err := os.Chmod(dest, 0o600); err != nil {
+		_ = os.Remove(dest)
+		return fmt.Errorf("store: chmod backup %s: %w", dest, err)
+	}
 	return nil
 }
 
