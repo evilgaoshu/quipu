@@ -37,6 +37,7 @@ import type {
   CreatedKey,
   CreateMemoryRequest,
   CreateProjectRequest,
+  DemoStatus,
   DomainReview,
   Grant,
   GrantEntry,
@@ -138,6 +139,22 @@ export const auth = {
   /** Revokes all other Web sessions of the signed-in user, keeping the current one. */
   revokeOtherSessions(): Promise<RevokeSessionsResponse> {
     return request('DELETE', '/v1/auth/sessions')
+  },
+}
+
+// ---- demo -----------------------------------------------------------------
+
+export const demo = {
+  /** Public: returns demo mode state, banner copy and optional display credentials. */
+  async status(): Promise<DemoStatus> {
+    try {
+      return await request<DemoStatus>('GET', '/v1/demo', { skipAuthRedirect: true, skipReauth: true })
+    } catch (e) {
+      if (e && typeof e === 'object' && 'status' in e && (e as { status: number }).status === 404) {
+        return { enabled: false }
+      }
+      throw e
+    }
   },
 }
 

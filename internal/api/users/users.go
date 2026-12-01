@@ -49,6 +49,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/users", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("creating users")
+		}
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can create users")
@@ -78,6 +81,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("PATCH /v1/users/{id}", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("editing user profiles")
+		}
 		p := principal(req)
 		if !p.IsUser() {
 			return domain.Forbiddenf("this operation requires a user, not an agent")
@@ -106,6 +112,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/users/{id}/password", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("setting user passwords")
+		}
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can set another user's password; use POST /v1/auth/password for your own")

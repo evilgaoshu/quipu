@@ -1199,4 +1199,20 @@ export const zh: Record<MessageKey, string> = {
   'inj.drop.char_cap': '放进去会让注入块超过字符上限（[inject] max_chars）。',
   'inj.drop.other': '未注入。',
   'sessions.lastFailed': '最近一次提炼失败',
+
+  // ---- demo mode (#58) ----------------------------------------------------
+  'demo.badge': '演示',
+  'demo.bannerLabel': '演示提示',
+  'demo.defaultBanner': '这是演示站，数据每小时清空',
+  'demo.credentials': '演示账号：',
+  'demo.fillCredentials': '填入演示账号',
+  'demo.loginHint': '可使用下方公开演示账号登录体验。',
+  'demo.settingsDisabled': '演示模式下已禁用账号安全（修改密码、两步验证）、模型 provider 与实例设置。',
+  'demo.keysDisabled': '演示模式下已禁用创建或吊销 API Key。',
+  'demo.importExportDisabled': '演示模式下已禁用导入与导出功能。',
+  'demo.sessionsLimited': '演示账号由所有访客共用，这里只能登出你自己的会话。',
+  'demo.inviteDisabledTitle': '演示模式下已禁用邀请',
+  'demo.inviteDisabledBody': '当前公开演示实例已禁用邀请注册与接受邀请。',
+  'demo.goLogin': '前往登录',
+  'demo.goMemories': '返回记忆',
 }

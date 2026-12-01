@@ -97,6 +97,29 @@ export function createHandlers(ctx: Ctx) {
     ...createMFAHandlers({ db, route }),
     ...createSessionHandlers({ db, route }),
 
+    // ---- demo ---------------------------------------------------------------
+    http.get(
+      '/v1/demo',
+      route(() => {
+        if (!db.demo.enabled) return HttpResponse.json({ enabled: false })
+        return HttpResponse.json({
+          enabled: true,
+          banner: {
+            en: db.demo.banner?.en || 'This is a live demo — data resets every hour.',
+            zh: db.demo.banner?.zh || '这是演示站，数据每小时清空',
+          },
+          ...(db.demo.credentials?.username
+            ? {
+                credentials: {
+                  username: db.demo.credentials.username,
+                  ...(db.demo.credentials.password ? { password: db.demo.credentials.password } : {}),
+                },
+              }
+            : {}),
+        })
+      }, { public: true }),
+    ),
+
     // ---- auth ---------------------------------------------------------------
     http.post(
       '/v1/auth/login',

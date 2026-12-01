@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'r
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { isApiError, setUnauthenticatedHandler } from './api/client'
 import { qk, useMe } from './api/queries'
+import { DemoBanner } from './components/DemoBanner'
 import { Layout } from './components/Layout'
 import { ReauthBridge } from './components/ReauthDialog'
 import { ToastProvider } from './components/Toast'
@@ -96,8 +97,9 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 export function AppRoutes() {
   return (
-    <>
+    <div className="app-frame">
       <AuthBridge />
+      <DemoBanner />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route
@@ -139,7 +141,7 @@ export function AppRoutes() {
         </Route>
       </Routes>
       <ReauthBridge />
-    </>
+    </div>
   )
 }
 

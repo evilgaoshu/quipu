@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { importExport } from '../api/endpoints'
-import { qk } from '../api/queries'
+import { qk, useDemo } from '../api/queries'
 import type { ExportFormat, ImportFormat, ImportItemStatus, ImportOptions, ImportReport } from '../api/types'
 import { useToast } from '../components/Toast'
 import { Badge, ErrorState, PageHeader, Section } from '../components/ui'
@@ -17,6 +17,8 @@ const MAX_ROWS = 200
 
 export function ImportExportPage() {
   const { t } = useI18n()
+  const demo = useDemo()
+  const demoMode = Boolean(demo.data?.enabled)
   useTitle(t('nav.importExport'))
   return (
     <>
@@ -24,8 +26,16 @@ export function ImportExportPage() {
         <p className="muted">{t('io.intro')}</p>
       </PageHeader>
       <div className="stack-lg">
-        <ImportSection />
-        <ExportSection />
+        {demoMode ? (
+          <p className="alert alert-info" role="note">
+            {t('demo.importExportDisabled')}
+          </p>
+        ) : !demo.isPending ? (
+          <>
+            <ImportSection />
+            <ExportSection />
+          </>
+        ) : null}
       </div>
     </>
   )

@@ -1,0 +1,22 @@
+[Unit]
+Description=Quipu public demo server (demo.quipumem.com)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=quipu-demo
+Group=quipu-demo
+Environment=QUIPU_HOME=/var/lib/quipu-demo
+ExecStart=/usr/local/bin/quipu-demo --config /etc/quipu-demo/config.toml serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/quipu-demo
+ReadOnlyPaths=/etc/quipu-demo
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

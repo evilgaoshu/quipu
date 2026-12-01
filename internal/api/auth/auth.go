@@ -191,10 +191,18 @@ func Register(r *api.Router, a *app.App) {
 		}
 		ipKey := clientIP(req)
 		userKey := strings.ToLower(strings.TrimSpace(in.Username))
-		for _, chk := range []struct {
+		limits := []struct {
 			l   *limiter
 			key string
-		}{{byIP, ipKey}, {byUser, userKey}} {
+		}{{byIP, ipKey}, {byUser, userKey}}
+		if SharedDemoAccount(a, userKey) {
+			// The public demo password is published, so failures against the
+			// shared account only come from abuse; a per-username lockout
+			// would let one client lock every visitor out. Keep the per-IP
+			// limit only.
+			limits = limits[:1]
+		}
+		for _, chk := range limits {
 			if ok, wait := chk.l.allow(chk.key); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 				return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "too many failed logins; retry in %s", wait.Round(time.Second))
@@ -205,7 +213,9 @@ func Register(r *api.Router, a *app.App) {
 		if err != nil {
 			if errors.Is(err, domain.ErrUnauthenticated) {
 				byIP.fail(ipKey)
-				byUser.fail(userKey)
+				if len(limits) > 1 {
+					byUser.fail(userKey)
+				}
 			}
 			return err
 		}
@@ -268,6 +278,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/auth/password", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("changing passwords")
+		}
 		var in PasswordRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -284,6 +297,13 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	registerSessions(r, a)
+}
+
+// SharedDemoAccount reports whether username (lowercased) is the public demo
+// account advertised by [demo] while demo mode is on.
+func SharedDemoAccount(a *app.App, username string) bool {
+	d := a.Config.Demo
+	return d.Enabled && d.Username != "" && strings.EqualFold(username, d.Username)
 }
 
 // currentSession returns the request's Web session, preferring the one

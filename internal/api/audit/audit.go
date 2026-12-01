@@ -54,11 +54,37 @@ func Register(r *api.Router, a *app.App) {
 			Actions: api.QueryList(req, "action"), TargetType: q.Get("target_type"), TargetID: q.Get("target_id"),
 			Since: since, Until: until, Limit: limit, Cursor: q.Get("cursor"),
 		}
-		page, err := a.Audit.List(req.Context(), api.PrincipalFrom(req.Context()), in)
+		p := api.PrincipalFrom(req.Context())
+		page, err := a.Audit.List(req.Context(), p, in)
 		if err != nil {
 			return err
+		}
+		if a.Config.Demo.Enabled && !p.IsAdmin {
+			redactVisitorMeta(page)
 		}
 		api.WriteJSON(w, http.StatusOK, page)
 		return nil
 	})
+}
+
+// visitorMetaKeys are audit meta fields that identify a client. In demo mode
+// every visitor shares one account, so they would expose other visitors.
+var visitorMetaKeys = []string{"ip", "user_agent", "forwarded_for"}
+
+// redactVisitorMeta removes client identifying fields from audit entries.
+func redactVisitorMeta(page *service.AuditPage) {
+	for i := range page.Items {
+		m := page.Items[i].Meta
+		if len(m) == 0 {
+			continue
+		}
+		cp := make(map[string]any, len(m))
+		for k, v := range m {
+			cp[k] = v
+		}
+		for _, k := range visitorMetaKeys {
+			delete(cp, k)
+		}
+		page.Items[i].Meta = cp
+	}
 }

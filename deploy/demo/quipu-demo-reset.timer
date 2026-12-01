@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly reset of Quipu public demo database
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=quipu-demo-reset.service
+
+[Install]
+WantedBy=timers.target

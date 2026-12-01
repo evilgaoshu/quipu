@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { auth } from '../api/endpoints'
-import { qk, useMe } from '../api/queries'
+import { qk, useDemo, useMe } from '../api/queries'
 import { Logo, Preferences } from '../components/Layout'
 import { useI18n } from '../i18n'
 import { errorMessage } from '../lib/util'
@@ -17,6 +17,7 @@ function safeNext(next: string | null): string {
 export function LoginPage() {
   const { t } = useI18n()
   const me = useMe()
+  const demo = useDemo()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -105,6 +106,14 @@ export function LoginPage() {
     }
   }
 
+  const demoCreds = demo.data?.enabled && demo.data.credentials?.username ? demo.data.credentials : undefined
+  function fillDemoCredentials() {
+    if (!demoCreds) return
+    setUsername(demoCreds.username)
+    setPassword(demoCreds.password ?? '')
+    setError(null)
+  }
+
   const errorLine = error ? (
     <p id="login-error" className="field-error" role="alert">
       {error}
@@ -159,7 +168,27 @@ export function LoginPage() {
             </button>
           </form>
         ) : (
-          <form onSubmit={submit} noValidate>
+          <>
+            {demoCreds ? (
+              <div className="demo-login-box" data-testid="demo-login-box">
+                <p className="demo-login-hint">{t('demo.loginHint')}</p>
+                <div className="demo-login-row">
+                  <span className="demo-login-creds">
+                    <code className="mono">{demoCreds.username}</code>
+                    {demoCreds.password ? (
+                      <>
+                        {' / '}
+                        <code className="mono">{demoCreds.password}</code>
+                      </>
+                    ) : null}
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={fillDemoCredentials}>
+                    {t('demo.fillCredentials')}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <form onSubmit={submit} noValidate>
             <div className="field">
               <label htmlFor="login-username">{t('login.username')}</label>
               <input
@@ -195,7 +224,8 @@ export function LoginPage() {
             <button type="submit" className="btn btn-primary btn-block" disabled={busy || !username || !password}>
               {busy ? t('login.submitting') : t('login.submit')}
             </button>
-          </form>
+            </form>
+          </>
         )}
         <p className="muted small">{import.meta.env.MODE === 'mock' ? t('login.mockHint') : t('login.hint')}</p>
         <Preferences />

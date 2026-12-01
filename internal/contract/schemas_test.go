@@ -9,6 +9,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api"
 	"github.com/evilgaoshu/quipu/internal/api/agents"
 	"github.com/evilgaoshu/quipu/internal/api/auth"
+	"github.com/evilgaoshu/quipu/internal/api/demo"
 	"github.com/evilgaoshu/quipu/internal/api/hooks"
 	"github.com/evilgaoshu/quipu/internal/api/memories"
 	"github.com/evilgaoshu/quipu/internal/api/mfa"
@@ -35,15 +36,18 @@ import (
 // both directions. Add an entry when adding a schema for a Go type.
 var schemaTypes = map[string]any{
 	// errors, health, auth
-	"Error":          api.Error{},
-	"ErrorResponse":  api.ErrorBody{},
-	"Health":         api.HealthResponse{},
-	"LoginRequest":   auth.LoginRequest{},
-	"LoginResponse":  auth.LoginResponse{},
-	"Me":             auth.MeResponse{},
-	"PasswordChange": auth.PasswordRequest{},
-	"Principal":      domain.Principal{},
-	"Actor":          domain.Actor{},
+	"Error":           api.Error{},
+	"ErrorResponse":   api.ErrorBody{},
+	"Health":          api.HealthResponse{},
+	"DemoStatus":      demo.StatusResponse{},
+	"DemoBanner":      demo.Banner{},
+	"DemoCredentials": demo.Credentials{},
+	"LoginRequest":    auth.LoginRequest{},
+	"LoginResponse":   auth.LoginResponse{},
+	"Me":              auth.MeResponse{},
+	"PasswordChange":  auth.PasswordRequest{},
+	"Principal":       domain.Principal{},
+	"Actor":           domain.Actor{},
 
 	// two-factor authentication, security settings, Web sessions & step-up
 	"LoginChallenge":         auth.LoginChallenge{},

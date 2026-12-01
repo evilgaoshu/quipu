@@ -35,9 +35,11 @@ interface WebSessionsTableProps {
   sessions: WebSession[]
   onRevoke: (session: WebSession) => void
   caption?: string
+  /** Which rows get a revoke button (default: every row). */
+  canRevoke?: (session: WebSession) => boolean
 }
 
-export function WebSessionsTable({ sessions, onRevoke, caption }: WebSessionsTableProps) {
+export function WebSessionsTable({ sessions, onRevoke, caption, canRevoke }: WebSessionsTableProps) {
   const { t } = useI18n()
   if (sessions.length === 0) {
     return <p className="muted">{t('webSessions.empty')}</p>
@@ -93,14 +95,16 @@ export function WebSessionsTable({ sessions, onRevoke, caption }: WebSessionsTab
                   <Time iso={s.last_used_at} />
                 </td>
                 <td className="num">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger-outline"
-                    onClick={() => onRevoke(s)}
-                    aria-label={t('webSessions.revokeLabel', { device: label })}
-                  >
-                    {t('webSessions.revoke')}
-                  </button>
+                  {!canRevoke || canRevoke(s) ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-outline"
+                      onClick={() => onRevoke(s)}
+                      aria-label={t('webSessions.revokeLabel', { device: label })}
+                    >
+                      {t('webSessions.revoke')}
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             )

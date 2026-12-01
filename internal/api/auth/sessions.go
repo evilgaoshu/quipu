@@ -83,12 +83,24 @@ func registerSessions(r *api.Router, a *app.App) {
 		if err != nil {
 			return err
 		}
+		if a.Config.Demo.Enabled && !p.IsAdmin {
+			// The demo account is shared: other sessions belong to other
+			// visitors, so do not reveal their address or browser.
+			for _, it := range items {
+				it.IP, it.UserAgent = "", ""
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		api.WriteJSON(w, http.StatusOK, SessionsResponse{Items: items})
 		return nil
 	})
 
 	r.Handle("DELETE /v1/auth/sessions", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			// The demo account is shared: revoking "other" sessions would
+			// sign out every other visitor.
+			return api.DemoRestricted("revoking other sessions")
+		}
 		p := api.PrincipalFrom(req.Context())
 		sess := currentSession(req, a)
 		if !p.IsUser() || sess == nil {
@@ -110,6 +122,11 @@ func registerSessions(r *api.Router, a *app.App) {
 		curID := ""
 		if sess := currentSession(req, a); sess != nil {
 			curID = sess.ID
+		}
+		if a.Config.Demo.Enabled && req.PathValue("id") != curID {
+			// Only signing out the current session is allowed on the shared
+			// demo account.
+			return api.DemoRestricted("revoking other sessions")
 		}
 		revokedCurrent, err := a.Sessions.RevokeOwn(req.Context(), p, req.PathValue("id"), curID)
 		if err != nil {

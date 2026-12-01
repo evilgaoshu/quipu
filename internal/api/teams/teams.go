@@ -236,6 +236,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/teams/{id}/invites", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("creating invitations")
+		}
 		p := principal(req)
 		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
 			return err
@@ -262,6 +265,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/teams/{id}/invites/{invite_id}", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("managing invitations")
+		}
 		p := principal(req)
 		if err := a.Teams.CheckManage(req.Context(), p, req.PathValue("id")); err != nil {
 			return err
@@ -279,6 +285,9 @@ func Register(r *api.Router, a *app.App) {
 	// Public: the code is the credential. Registered before the accept and
 	// signup routes; ServeMux prefers the more specific literal paths.
 	r.Handle("GET /v1/invites/{code}", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("invitations")
+		}
 		pv, err := a.Teams.PreviewInvite(req.Context(), req.PathValue("code"))
 		if err != nil {
 			return err
@@ -289,6 +298,9 @@ func Register(r *api.Router, a *app.App) {
 	}, api.Public())
 
 	r.Handle("POST /v1/invites/accept", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("accepting invitations")
+		}
 		var in AcceptRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -302,6 +314,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/invites/signup", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("invite registration")
+		}
 		var in service.SignupInput
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err

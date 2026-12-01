@@ -112,6 +112,10 @@ func Register(r *api.Router, a *app.App) {
 	}), api.Public())
 
 	r.Handle("POST /oauth/register", on(func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			writeOAuthError(w, &oauth.Error{Status: http.StatusForbidden, Code: "access_denied", Description: "dynamic client registration is disabled in demo mode"})
+			return nil
+		}
 		var in oauth.RegistrationRequest
 		if ct := req.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 			writeOAuthError(w, &oauth.Error{Status: 400, Code: "invalid_client_metadata", Description: "Content-Type must be application/json"})
@@ -188,7 +192,7 @@ func Register(r *api.Router, a *app.App) {
 		}
 		perms, _ := oauth.ParseScope(strings.Join(req.PostForm["perm"], " "))
 		d := oauth.Decision{User: user, Projects: dedupe(req.PostForm["project"]), Perms: perms,
-			AgentKey: req.PostForm.Get("agent_key") == "1"}
+			AgentKey: !a.Config.Demo.Enabled && req.PostForm.Get("agent_key") == "1"}
 		if req.PostForm.Get("agent_mode") == "existing" {
 			d.AgentID = req.PostForm.Get("agent_id")
 		} else {
@@ -242,10 +246,14 @@ func Register(r *api.Router, a *app.App) {
 		}
 		username := strings.TrimSpace(req.PostForm.Get("username"))
 		ipKey, userKey := clientIP(req), strings.ToLower(username)
-		for _, chk := range []struct {
+		limits := []struct {
 			l   *oauth.Limiter
 			key string
-		}{{byIP, ipKey}, {byUser, userKey}} {
+		}{{byIP, ipKey}, {byUser, userKey}}
+		if authapi.SharedDemoAccount(a, userKey) {
+			limits = limits[:1] // see POST /v1/auth/login
+		}
+		for _, chk := range limits {
 			if ok, wait := chk.l.Allow(chk.key); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 				renderLogin(w, req, a, ret, username, "Too many failed sign-ins; wait "+wait.Round(time.Second).String()+" and try again.", http.StatusTooManyRequests)
@@ -257,7 +265,9 @@ func Register(r *api.Router, a *app.App) {
 		if err != nil {
 			if errors.Is(err, domain.ErrUnauthenticated) {
 				byIP.Take(ipKey)
-				byUser.Take(userKey)
+				if len(limits) > 1 {
+					byUser.Take(userKey)
+				}
 				renderLogin(w, req, a, ret, username, "Invalid username or password.", http.StatusUnauthorized)
 				return nil
 			}
@@ -355,6 +365,9 @@ func Register(r *api.Router, a *app.App) {
 	}), api.Public())
 
 	r.Handle("POST "+AgentKeyPath, on(func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("creating agent API keys")
+		}
 		var in AgentKeyRequest
 		if req.ContentLength != 0 {
 			if err := api.DecodeJSON(w, req, &in); err != nil {

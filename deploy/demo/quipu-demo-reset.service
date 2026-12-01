@@ -1,0 +1,7 @@
+[Unit]
+Description=Reset Quipu public demo database to clean seed snapshot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quipu-demo-reset.sh

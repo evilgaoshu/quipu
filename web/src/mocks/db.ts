@@ -13,6 +13,7 @@ import type {
   TeamInvite,
   TeamMember,
   Binding,
+  DemoStatus,
   Grant,
   IndexStatus,
   Memory,
@@ -51,6 +52,8 @@ export interface MockDB {
   failedReauths: number
   /** Set to make /v1/search report a keyword fallback notice. */
   searchNotice?: string
+  /** Demo mode configuration served by GET /v1/demo. */
+  demo: DemoStatus
   user: User
   projects: ProjectWithPerms[]
   settings: Record<string, ProjectSettings>
@@ -249,6 +252,7 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     currentWebSessionId: '',
     reauthWindowMs: 10 * 60_000,
     failedReauths: 0,
+    demo: { enabled: false },
     user: undefined as unknown as User,
     projects: [],
     settings: {},

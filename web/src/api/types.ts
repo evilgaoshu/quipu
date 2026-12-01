@@ -113,6 +113,22 @@ export interface MeResponse {
   required_actions?: RequiredAction[]
 }
 
+// ---- demo -----------------------------------------------------------------
+
+export interface DemoBanner {
+  en?: string
+  zh?: string
+}
+export interface DemoCredentials {
+  username: string
+  password?: string
+}
+export interface DemoStatus {
+  enabled: boolean
+  banner?: DemoBanner
+  credentials?: DemoCredentials
+}
+
 // ---- common ---------------------------------------------------------------
 
 export interface Page<T> {
@@ -128,6 +144,7 @@ export type ErrorCode =
   | 'not_found'
   | 'unauthenticated'
   | 'forbidden'
+  | 'demo_restricted'
   | 'reauth_required'
   | 'invalid'
   | 'invalid_argument'

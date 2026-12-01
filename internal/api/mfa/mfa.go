@@ -106,6 +106,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/auth/2fa/setup", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("two-factor authentication setup")
+		}
 		var in SetupRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -120,6 +123,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/auth/2fa/confirm", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("two-factor authentication setup")
+		}
 		var in ConfirmRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -134,6 +140,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/auth/2fa/disable", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("modifying two-factor authentication")
+		}
 		var in VerifyRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -146,6 +155,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/auth/2fa/recovery-codes", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("managing recovery codes")
+		}
 		var in VerifyRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -160,6 +172,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/users/{id}/2fa", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("modifying two-factor authentication")
+		}
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can reset another user's two-factor authentication")
@@ -191,6 +206,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("PUT /v1/settings/security", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("modifying security settings")
+		}
 		p := principal(req)
 		if !p.IsUser() || !p.IsAdmin {
 			return domain.Forbiddenf("only an administrator can change the security settings")

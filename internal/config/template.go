@@ -77,6 +77,14 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 # dir = "backups"              # relative to the data directory [QUIPU_BACKUP_DIR]
 # keep = 7                     # scheduled snapshots to keep; 0 = keep all [QUIPU_BACKUP_KEEP]
 # compress = true              # gzip-compress scheduled snapshots [QUIPU_BACKUP_COMPRESS]
+
+# Public demo mode (read-only account/instance protection + Web UI banner).
+[demo]
+# enabled = false              # [QUIPU_DEMO_ENABLED]
+# banner_en = "This is a live demo — data resets every hour."  # [QUIPU_DEMO_BANNER_EN]
+# banner_zh = "这是演示站，数据每小时清空"                       # [QUIPU_DEMO_BANNER_ZH]
+# username = ""                # optional public demo username shown in the Web UI [QUIPU_DEMO_USERNAME]
+# password = ""                # optional public demo password shown in the Web UI [QUIPU_DEMO_PASSWORD]
 `
 
 // EnsureHome creates the data directory with mode 0700 if it does not exist.

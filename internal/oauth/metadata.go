@@ -64,7 +64,7 @@ func (s *Service) ServerMetadata(r *http.Request) ServerMetadata {
 		ClientIDMetadataDocumentSupported:          s.cfg.OAuth.ClientMetadataDocuments,
 		ServiceDocumentation:                       docsURL,
 	}
-	if s.cfg.OAuth.DynamicRegistration {
+	if s.cfg.OAuth.DynamicRegistration && !s.cfg.Demo.Enabled {
 		m.RegistrationEndpoint = iss + "/oauth/register"
 	}
 	return m

@@ -432,3 +432,56 @@ func TestLocalURLAndServerURL(t *testing.T) {
 		})
 	}
 }
+
+func TestDemoConfig(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Demo.Enabled {
+		t.Fatal("demo should be disabled by default")
+	}
+	if cfg.Demo.BannerEN != DefaultDemoBannerEN || cfg.Demo.BannerZH != DefaultDemoBannerZH {
+		t.Errorf("default banners = %+v", cfg.Demo)
+	}
+	if cfg.Demo.Username != "" || cfg.Demo.Password != "" {
+		t.Errorf("default credentials should be empty, got %+v", cfg.Demo)
+	}
+
+	tomlData := `
+[demo]
+enabled = true
+banner_en = "  Custom English banner  "
+banner_zh = "  自定义中文横幅  "
+username = " demo "
+password = "quipu-demo"
+`
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Demo.Enabled || cfg.Demo.BannerEN != "Custom English banner" || cfg.Demo.BannerZH != "自定义中文横幅" ||
+		cfg.Demo.Username != "demo" || cfg.Demo.Password != "quipu-demo" {
+		t.Errorf("from file = %+v", cfg.Demo)
+	}
+
+	// Env overrides TOML; whitespace-only banners fall back to defaults.
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
+		"QUIPU_DEMO_ENABLED":   "false",
+		"QUIPU_DEMO_BANNER_EN": "   ",
+		"QUIPU_DEMO_BANNER_ZH": "   ",
+		"QUIPU_DEMO_USERNAME":  "guest",
+		"QUIPU_DEMO_PASSWORD":  "guest-pass",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Demo.Enabled || cfg.Demo.BannerEN != DefaultDemoBannerEN || cfg.Demo.BannerZH != DefaultDemoBannerZH ||
+		cfg.Demo.Username != "guest" || cfg.Demo.Password != "guest-pass" {
+		t.Errorf("from env = %+v", cfg.Demo)
+	}
+}

@@ -175,6 +175,7 @@ h1 { font-size: clamp(2.3rem, 4.6vw, 3.6rem); margin-bottom: .45em; }
   color: var(--ochre); color: color-mix(in srgb, var(--ochre) 80%, var(--text)); background: color-mix(in srgb, var(--ochre) 8%, transparent); vertical-align: middle;
 }
 .hero-note { font-size: .9rem; color: var(--muted); max-width: 30rem; }
+.demo-note { margin-top: 12px; margin-bottom: 0; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 .btn {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px;

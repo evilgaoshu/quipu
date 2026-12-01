@@ -131,6 +131,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("POST /v1/agents/{id}/keys", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("creating API keys")
+		}
 		p := principal(req)
 		if _, err := a.Agents.Owned(req.Context(), p, req.PathValue("id")); err != nil {
 			return err
@@ -153,6 +156,9 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	r.Handle("DELETE /v1/agents/{id}/keys/{key_id}", func(w http.ResponseWriter, req *http.Request) error {
+		if a.Config.Demo.Enabled {
+			return api.DemoRestricted("managing API keys")
+		}
 		if err := a.Agents.RevokeAgentKey(req.Context(), principal(req), req.PathValue("id"), req.PathValue("key_id")); err != nil {
 			return err
 		}

@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { setCsrfToken } from '../api/client'
 import { twoFactor, users as api } from '../api/endpoints'
-import { qk, useMe, useUsers } from '../api/queries'
+import { qk, useDemo, useMe, useUsers } from '../api/queries'
 import type { User, WebSession } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
@@ -181,6 +181,8 @@ function UserSessionsDialog({ user, isSelf, onClose }: { user: User; isSelf: boo
 export function UsersPage() {
   const { t } = useI18n()
   useTitle(t('nav.users'))
+  const demo = useDemo()
+  const allowRestricted = !demo.isPending && !demo.data?.enabled
   const me = useMe()
   const isAdmin = Boolean(me.data?.principal.is_admin)
   const list = useUsers(isAdmin)
@@ -212,11 +214,11 @@ export function UsersPage() {
     )
   }
   const rows = list.data ?? []
-  const newButton = (
+  const newButton = allowRestricted ? (
     <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
       {t('users.new')}
     </button>
-  )
+  ) : undefined
 
   return (
     <>
@@ -276,26 +278,30 @@ export function UsersPage() {
                         <button type="button" className="btn btn-sm" onClick={() => setSessionsOf(u)} aria-label={t('users.sessionsLabel', { name: u.username })}>
                           {t('users.sessions')}
                         </button>
-                        <button type="button" className="btn btn-sm" onClick={() => setPending({ user: u, action: u.is_admin ? 'unadmin' : 'admin' })} disabled={self} title={self ? t('users.selfHint') : undefined} aria-label={u.is_admin ? t('users.unadminLabel', { name: u.username }) : t('users.adminLabel', { name: u.username })}>
-                          {u.is_admin ? t('users.removeAdmin') : t('users.grantAdmin')}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => {
-                            setNewPassword('')
-                            setResetting(u)
-                          }}
-                          aria-label={t('users.resetLabel', { name: u.username })}
-                        >
-                          {t('users.resetPassword')}
-                        </button>
-                        {u.totp_enabled && !self ? (
+                        {allowRestricted ? (
+                          <button type="button" className="btn btn-sm" onClick={() => setPending({ user: u, action: u.is_admin ? 'unadmin' : 'admin' })} disabled={self} title={self ? t('users.selfHint') : undefined} aria-label={u.is_admin ? t('users.unadminLabel', { name: u.username }) : t('users.adminLabel', { name: u.username })}>
+                            {u.is_admin ? t('users.removeAdmin') : t('users.grantAdmin')}
+                          </button>
+                        ) : null}
+                        {allowRestricted ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setNewPassword('')
+                              setResetting(u)
+                            }}
+                            aria-label={t('users.resetLabel', { name: u.username })}
+                          >
+                            {t('users.resetPassword')}
+                          </button>
+                        ) : null}
+                        {allowRestricted && u.totp_enabled && !self ? (
                           <button type="button" className="btn btn-sm" onClick={() => setResetting2fa(u)} aria-label={t('users.reset2faLabel', { name: u.username })}>
                             {t('users.reset2fa')}
                           </button>
                         ) : null}
-                        {u.disabled_at ? (
+                        {!allowRestricted ? null : u.disabled_at ? (
                           <button type="button" className="btn btn-sm" onClick={() => enable.mutate(u)} disabled={enable.isPending} aria-label={t('users.enableLabel', { name: u.username })}>
                             {t('agent.enable')}
                           </button>
