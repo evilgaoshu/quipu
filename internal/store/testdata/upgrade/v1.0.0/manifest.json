@@ -1,0 +1,2754 @@
+{
+  "version": "1.0.0",
+  "username": "alice",
+  "password": "upgrade-test-password",
+  "agent_key": "qp_NWkE5uf8PfHBJlJYJM6ikGpdsxPdopESJuB2lJVprG5",
+  "ids": {
+    "alice": "01M8QRPSVFW9WS1BGHEP7BH60F",
+    "bob": "01M8QRPT37H6YYVYPPMM7J8BTS",
+    "agent": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+    "personal_project": "01M8QRPSVFW9WS1BGHES3MKHTC",
+    "repo_project": "01M8QRPT1C0D91JETA57EFM1YP",
+    "team": "01M8QRPT3KS8W4Q5247HV849VH",
+    "team_project": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+    "session": "01M8QRPTCZNV7W5MEDNAQ1KF8T",
+    "session_external_id": "upgrade-session-1",
+    "pinned_memory": "01M8QRPT5P1QPNXE216DN0H322",
+    "edited_memory": "01M8QRPT63D8DR0R2T2GY7SK88",
+    "repo_memory": "01M8QRPT6H4RY1ENMSV69YRCV6",
+    "archived_memory": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+    "restored_memory": "01M8QRPT78R6JH8CPN12CNGJAA",
+    "agent_memory": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+    "confirmed_memory": "01M8QRPT9P52T50M0DJVZNY059",
+    "pending_memory": "01M8QRPTB7Z65EZN640DF5ESK9",
+    "promoted_memory": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+    "approved_review": "01M8QRPTAFPHF0F7CFNEVEFY5C",
+    "rejected_review": "01M8QRPTAWFCD8T84EWEZ74PCS",
+    "pending_review": "01M8QRPTB8SFKGEYFPJ63QE1BS"
+  },
+  "snapshots": [
+    {
+      "path": "/v1/memories/01M8QRPT5P1QPNXE216DN0H322",
+      "body": {
+        "id": "01M8QRPT5P1QPNXE216DN0H322",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "content": "Builds, tests and benchmarks run on the remote build machine.",
+        "content_hash": "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881",
+        "kind": "procedure",
+        "mode": "pinned",
+        "status": "active",
+        "trust": "human",
+        "scope": {},
+        "source": {},
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 2,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.19Z",
+        "updated_at": "2026-12-01T02:59:55.386Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT5P1QPNXE216DN0H322/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTBTPX8NV32E806CKV85",
+            "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+            "version": 2,
+            "op": "update",
+            "snapshot": {
+              "id": "01M8QRPT5P1QPNXE216DN0H322",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Builds, tests and benchmarks run on the remote build machine.",
+              "content_hash": "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881",
+              "kind": "procedure",
+              "mode": "pinned",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 2,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.19Z",
+              "updated_at": "2026-12-01T02:59:55.386Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "review 01M8QRPTAFPHF0F7CFNEVEFY5C approved: benchmarks too (note: ok)",
+            "created_at": "2026-12-01T02:59:55.386Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT5P1QPNXE216GCPP0NG",
+            "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT5P1QPNXE216DN0H322",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Builds and tests run on the remote build machine, never locally.",
+              "content_hash": "1974e51a4fa4d1dbe407a12482c52f3f6818dd313d6674e5af2bc0cee5eee46b",
+              "kind": "procedure",
+              "mode": "pinned",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.19Z",
+              "updated_at": "2026-12-01T02:59:55.19Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "seed",
+            "created_at": "2026-12-01T02:59:55.19Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT63D8DR0R2T2GY7SK88",
+      "body": {
+        "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "content": "The user prefers small, focused commits with Conventional Commit messages.",
+        "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+        "kind": "preference",
+        "mode": "auto",
+        "status": "active",
+        "trust": "human",
+        "scope": {
+          "tags": [
+            "git"
+          ]
+        },
+        "source": {},
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 2,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.203Z",
+        "updated_at": "2026-12-01T02:59:55.256Z",
+        "promoted_to": [
+          {
+            "memory_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "at": "2026-12-01T02:59:55.412Z",
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT63D8DR0R2T2GY7SK88/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT7RGE6WKXBP1CJTZ7SB",
+            "memory_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "version": 2,
+            "op": "update",
+            "snapshot": {
+              "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "The user prefers small, focused commits with Conventional Commit messages.",
+              "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+              "kind": "preference",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {
+                "tags": [
+                  "git"
+                ]
+              },
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 2,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.203Z",
+              "updated_at": "2026-12-01T02:59:55.256Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "clarify",
+            "created_at": "2026-12-01T02:59:55.256Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT64XN7836W2VHNEQRXJ",
+            "memory_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "The user prefers small commits with Conventional Commit messages.",
+              "content_hash": "3fd704d6432f3f1200765939032b593e6cdb7bb3271271b75aec9b20f193c113",
+              "kind": "preference",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {
+                "tags": [
+                  "git"
+                ]
+              },
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.203Z",
+              "updated_at": "2026-12-01T02:59:55.203Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.203Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT6H4RY1ENMSV69YRCV6",
+      "body": {
+        "id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+        "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+        "content": "We chose SQLite with WAL over Postgres to keep a single binary.",
+        "content_hash": "b75d08a937832784060f496700db64768fa1df3618bb717eb7b141c29145923c",
+        "kind": "decision",
+        "mode": "auto",
+        "status": "active",
+        "trust": "human",
+        "scope": {
+          "repos": [
+            "github.com/example/upgrade"
+          ],
+          "paths": [
+            "internal/store/**"
+          ]
+        },
+        "source": {
+          "harness": "curl",
+          "repo": "github.com/example/upgrade",
+          "branch": "main",
+          "excerpt": "decided in review"
+        },
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 1,
+        "use_count": 0,
+        "created_at": "2026-12-01T02:59:55.217Z",
+        "updated_at": "2026-12-01T02:59:55.217Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT6H4RY1ENMSV69YRCV6/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT6H4RY1ENMSV80H3ZW8",
+            "memory_id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "content": "We chose SQLite with WAL over Postgres to keep a single binary.",
+              "content_hash": "b75d08a937832784060f496700db64768fa1df3618bb717eb7b141c29145923c",
+              "kind": "decision",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {
+                "repos": [
+                  "github.com/example/upgrade"
+                ],
+                "paths": [
+                  "internal/store/**"
+                ]
+              },
+              "source": {
+                "harness": "curl",
+                "repo": "github.com/example/upgrade",
+                "branch": "main",
+                "excerpt": "decided in review"
+              },
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.217Z",
+              "updated_at": "2026-12-01T02:59:55.217Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.217Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT6WRM9QDSRFG2KVZ7NR",
+      "body": {
+        "id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+        "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+        "content": "Temporary note about a flaky test in the importer.",
+        "content_hash": "82f8675c95e6bc3770c3272b08ee3ec6e7f21fd72e73c23829b22e384ece8705",
+        "kind": "note",
+        "mode": "manual",
+        "status": "archived",
+        "trust": "human",
+        "scope": {},
+        "source": {},
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 2,
+        "use_count": 0,
+        "created_at": "2026-12-01T02:59:55.228Z",
+        "updated_at": "2026-12-01T02:59:55.267Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT6WRM9QDSRFG2KVZ7NR/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT83VEBKYRE3TDXZR1VR",
+            "memory_id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+            "version": 2,
+            "op": "archive",
+            "snapshot": {
+              "id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "content": "Temporary note about a flaky test in the importer.",
+              "content_hash": "82f8675c95e6bc3770c3272b08ee3ec6e7f21fd72e73c23829b22e384ece8705",
+              "kind": "note",
+              "mode": "manual",
+              "status": "archived",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 2,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.228Z",
+              "updated_at": "2026-12-01T02:59:55.267Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "fixed",
+            "created_at": "2026-12-01T02:59:55.267Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT6WRM9QDSRFG57JFXT8",
+            "memory_id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "content": "Temporary note about a flaky test in the importer.",
+              "content_hash": "82f8675c95e6bc3770c3272b08ee3ec6e7f21fd72e73c23829b22e384ece8705",
+              "kind": "note",
+              "mode": "manual",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.228Z",
+              "updated_at": "2026-12-01T02:59:55.228Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.228Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT78R6JH8CPN12CNGJAA",
+      "body": {
+        "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "content": "Old fact that will be deleted and restored.",
+        "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+        "kind": "fact",
+        "mode": "auto",
+        "status": "active",
+        "trust": "human",
+        "scope": {},
+        "source": {},
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 3,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.24Z",
+        "updated_at": "2026-12-01T02:59:55.29Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT78R6JH8CPN12CNGJAA/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT8V1PB325KWS1YRBYY3",
+            "memory_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "version": 3,
+            "op": "restore",
+            "snapshot": {
+              "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Old fact that will be deleted and restored.",
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "kind": "fact",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 3,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.24Z",
+              "updated_at": "2026-12-01T02:59:55.29Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "undo",
+            "created_at": "2026-12-01T02:59:55.29Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT8E2MWYDJ57NFJ2S7BE",
+            "memory_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "version": 2,
+            "op": "delete",
+            "snapshot": {
+              "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Old fact that will be deleted and restored.",
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "kind": "fact",
+              "mode": "auto",
+              "status": "deleted",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 2,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.24Z",
+              "updated_at": "2026-12-01T02:59:55.278Z",
+              "deleted_at": "2026-12-01T02:59:55.278Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "oops",
+            "created_at": "2026-12-01T02:59:55.278Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT79ZYATYBGYKXC2JRTN",
+            "memory_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Old fact that will be deleted and restored.",
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "kind": "fact",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.24Z",
+              "updated_at": "2026-12-01T02:59:55.24Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.24Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT985MWQ5NA9WXZ9WVH5",
+      "body": {
+        "id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "content": "The importer test needs TZ=UTC.",
+        "content_hash": "5c0e6d0554a75829b458ece7ad4b79cd536c3d54d2a6e61870f6699910b8d70b",
+        "kind": "fact",
+        "mode": "auto",
+        "status": "active",
+        "trust": "agent",
+        "scope": {},
+        "source": {
+          "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+          "harness": "claude-code",
+          "repo": "github.com/example/upgrade",
+          "branch": "main",
+          "excerpt": "TZ=UTC fixed it"
+        },
+        "created_by": {
+          "type": "agent",
+          "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "version": 1,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.304Z",
+        "updated_at": "2026-12-01T02:59:55.304Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT985MWQ5NA9WXZ9WVH5/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT99TNZRPDQEEP3X0VMF",
+            "memory_id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "The importer test needs TZ=UTC.",
+              "content_hash": "5c0e6d0554a75829b458ece7ad4b79cd536c3d54d2a6e61870f6699910b8d70b",
+              "kind": "fact",
+              "mode": "auto",
+              "status": "active",
+              "trust": "agent",
+              "scope": {},
+              "source": {
+                "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+                "harness": "claude-code",
+                "repo": "github.com/example/upgrade",
+                "branch": "main",
+                "excerpt": "TZ=UTC fixed it"
+              },
+              "created_by": {
+                "type": "agent",
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.304Z",
+              "updated_at": "2026-12-01T02:59:55.304Z"
+            },
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.304Z",
+            "actor_name": "upgrade-agent"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT9P52T50M0DJVZNY059",
+      "body": {
+        "id": "01M8QRPT9P52T50M0DJVZNY059",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "content": "Run go vet before pushing.",
+        "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+        "kind": "procedure",
+        "mode": "auto",
+        "status": "active",
+        "trust": "human",
+        "scope": {},
+        "source": {
+          "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "created_by": {
+          "type": "agent",
+          "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "version": 2,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.318Z",
+        "updated_at": "2026-12-01T02:59:55.331Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPT9P52T50M0DJVZNY059/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTA3JEPMTRPFEPKXPQVK",
+            "memory_id": "01M8QRPT9P52T50M0DJVZNY059",
+            "version": 2,
+            "op": "confirm",
+            "snapshot": {
+              "id": "01M8QRPT9P52T50M0DJVZNY059",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Run go vet before pushing.",
+              "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+              "kind": "procedure",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {
+                "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "created_by": {
+                "type": "agent",
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "version": 2,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.318Z",
+              "updated_at": "2026-12-01T02:59:55.331Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "looks right",
+            "created_at": "2026-12-01T02:59:55.331Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": "01M8QRPT9P52T50M0DJWT03W6B",
+            "memory_id": "01M8QRPT9P52T50M0DJVZNY059",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPT9P52T50M0DJVZNY059",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Run go vet before pushing.",
+              "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+              "kind": "procedure",
+              "mode": "auto",
+              "status": "active",
+              "trust": "agent",
+              "scope": {},
+              "source": {
+                "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "created_by": {
+                "type": "agent",
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.318Z",
+              "updated_at": "2026-12-01T02:59:55.318Z"
+            },
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.318Z",
+            "actor_name": "upgrade-agent"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPTB7Z65EZN640DF5ESK9",
+      "body": {
+        "id": "01M8QRPTB7Z65EZN640DF5ESK9",
+        "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+        "content": "Release notes are written in CHANGELOG.md.",
+        "content_hash": "78a6e8ed2791d797e489aeb1b46c578fb3525bb33251ba8c57b88b93fd6727fc",
+        "kind": "procedure",
+        "mode": "auto",
+        "status": "pending",
+        "trust": "agent",
+        "scope": {},
+        "source": {
+          "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "created_by": {
+          "type": "agent",
+          "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "version": 1,
+        "use_count": 0,
+        "created_at": "2026-12-01T02:59:55.367Z",
+        "updated_at": "2026-12-01T02:59:55.367Z"
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPTB7Z65EZN640DF5ESK9/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTB8SFKGEYFPJ5BXJHJE",
+            "memory_id": "01M8QRPTB7Z65EZN640DF5ESK9",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPTB7Z65EZN640DF5ESK9",
+              "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "content": "Release notes are written in CHANGELOG.md.",
+              "content_hash": "78a6e8ed2791d797e489aeb1b46c578fb3525bb33251ba8c57b88b93fd6727fc",
+              "kind": "procedure",
+              "mode": "auto",
+              "status": "pending",
+              "trust": "agent",
+              "scope": {},
+              "source": {
+                "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "created_by": {
+                "type": "agent",
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.367Z",
+              "updated_at": "2026-12-01T02:59:55.367Z"
+            },
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "reason": "",
+            "created_at": "2026-12-01T02:59:55.367Z",
+            "actor_name": "upgrade-agent"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPTCMYFG9DJA6SDWN6AYX",
+      "body": {
+        "id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+        "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+        "content": "The user prefers small, focused commits with Conventional Commit messages.",
+        "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+        "kind": "preference",
+        "mode": "auto",
+        "status": "active",
+        "trust": "human",
+        "scope": {
+          "tags": [
+            "git"
+          ]
+        },
+        "source": {},
+        "created_by": {
+          "type": "user",
+          "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+        },
+        "version": 1,
+        "use_count": 1,
+        "last_used_at": "2026-12-01T02:59:55.426Z",
+        "created_at": "2026-12-01T02:59:55.412Z",
+        "updated_at": "2026-12-01T02:59:55.412Z",
+        "promoted_from": {
+          "memory_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+          "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+          "at": "2026-12-01T02:59:55.412Z",
+          "actor": {
+            "type": "user",
+            "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+          }
+        }
+      }
+    },
+    {
+      "path": "/v1/memories/01M8QRPTCMYFG9DJA6SDWN6AYX/versions",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTCMYFG9DJA6SG24JZYJ",
+            "memory_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+            "version": 1,
+            "op": "create",
+            "snapshot": {
+              "id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+              "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "content": "The user prefers small, focused commits with Conventional Commit messages.",
+              "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+              "kind": "preference",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {
+                "tags": [
+                  "git"
+                ]
+              },
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.412Z",
+              "updated_at": "2026-12-01T02:59:55.412Z"
+            },
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "reason": "promoted from 01M8QRPT63D8DR0R2T2GY7SK88 (project personal): team convention",
+            "created_at": "2026-12-01T02:59:55.412Z",
+            "actor_name": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/projects/01M8QRPSVFW9WS1BGHES3MKHTC/memories?status=all",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT5P1QPNXE216DN0H322",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "content": "Builds, tests and benchmarks run on the remote build machine.",
+            "content_hash": "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881",
+            "kind": "procedure",
+            "mode": "pinned",
+            "status": "active",
+            "trust": "human",
+            "scope": {},
+            "source": {},
+            "created_by": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "version": 2,
+            "use_count": 1,
+            "last_used_at": "2026-12-01T02:59:55.426Z",
+            "created_at": "2026-12-01T02:59:55.19Z",
+            "updated_at": "2026-12-01T02:59:55.386Z"
+          },
+          {
+            "id": "01M8QRPT9P52T50M0DJVZNY059",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "content": "Run go vet before pushing.",
+            "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+            "kind": "procedure",
+            "mode": "auto",
+            "status": "active",
+            "trust": "human",
+            "scope": {},
+            "source": {
+              "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "created_by": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "version": 2,
+            "use_count": 1,
+            "last_used_at": "2026-12-01T02:59:55.426Z",
+            "created_at": "2026-12-01T02:59:55.318Z",
+            "updated_at": "2026-12-01T02:59:55.331Z"
+          },
+          {
+            "id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "content": "The importer test needs TZ=UTC.",
+            "content_hash": "5c0e6d0554a75829b458ece7ad4b79cd536c3d54d2a6e61870f6699910b8d70b",
+            "kind": "fact",
+            "mode": "auto",
+            "status": "active",
+            "trust": "agent",
+            "scope": {},
+            "source": {
+              "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+              "harness": "claude-code",
+              "repo": "github.com/example/upgrade",
+              "branch": "main",
+              "excerpt": "TZ=UTC fixed it"
+            },
+            "created_by": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "version": 1,
+            "use_count": 1,
+            "last_used_at": "2026-12-01T02:59:55.426Z",
+            "created_at": "2026-12-01T02:59:55.304Z",
+            "updated_at": "2026-12-01T02:59:55.304Z"
+          },
+          {
+            "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "content": "Old fact that will be deleted and restored.",
+            "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+            "kind": "fact",
+            "mode": "auto",
+            "status": "active",
+            "trust": "human",
+            "scope": {},
+            "source": {},
+            "created_by": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "version": 3,
+            "use_count": 1,
+            "last_used_at": "2026-12-01T02:59:55.426Z",
+            "created_at": "2026-12-01T02:59:55.24Z",
+            "updated_at": "2026-12-01T02:59:55.29Z"
+          },
+          {
+            "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "content": "The user prefers small, focused commits with Conventional Commit messages.",
+            "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+            "kind": "preference",
+            "mode": "auto",
+            "status": "active",
+            "trust": "human",
+            "scope": {
+              "tags": [
+                "git"
+              ]
+            },
+            "source": {},
+            "created_by": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "version": 2,
+            "use_count": 1,
+            "last_used_at": "2026-12-01T02:59:55.426Z",
+            "created_at": "2026-12-01T02:59:55.203Z",
+            "updated_at": "2026-12-01T02:59:55.256Z",
+            "promoted_to": [
+              {
+                "memory_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+                "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+                "at": "2026-12-01T02:59:55.412Z",
+                "actor": {
+                  "type": "user",
+                  "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/projects",
+      "body": {
+        "items": [
+          {
+            "project": {
+              "id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "kind": "personal",
+              "owner_user_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+              "name": "personal",
+              "description": "Personal memories that apply everywhere (no bindings).",
+              "settings": {},
+              "bindings": [],
+              "created_at": "2026-12-01T02:59:54.863Z",
+              "updated_at": "2026-12-01T02:59:54.863Z"
+            },
+            "perms": [
+              "read",
+              "inject",
+              "write",
+              "update",
+              "delete"
+            ],
+            "can_manage": true
+          },
+          {
+            "project": {
+              "id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "kind": "personal",
+              "owner_user_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+              "name": "upgrade-repo",
+              "description": "bound to a repository",
+              "settings": {
+                "auto_capture": true,
+                "auto_capture_review": true,
+                "inject_min_trust": "human",
+                "session_start_budget": 2000
+              },
+              "bindings": [
+                {
+                  "id": "01M8QRPT1C0D91JETA57JSV9BY",
+                  "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+                  "type": "git_remote",
+                  "pattern": "github.com/example/upgrade",
+                  "created_at": "2026-12-01T02:59:55.052Z"
+                },
+                {
+                  "id": "01M8QRPT1C0D91JETA58V65EEQ",
+                  "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+                  "type": "path",
+                  "pattern": "/srv/upgrade",
+                  "created_at": "2026-12-01T02:59:55.052Z"
+                }
+              ],
+              "created_at": "2026-12-01T02:59:55.052Z",
+              "updated_at": "2026-12-01T02:59:55.064Z"
+            },
+            "perms": [
+              "read",
+              "inject",
+              "write",
+              "update",
+              "delete"
+            ],
+            "can_manage": true
+          },
+          {
+            "project": {
+              "id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "kind": "team",
+              "team_id": "01M8QRPT3KS8W4Q5247HV849VH",
+              "name": "core-notes",
+              "description": "",
+              "settings": {},
+              "bindings": [],
+              "created_at": "2026-12-01T02:59:55.157Z",
+              "updated_at": "2026-12-01T02:59:55.157Z"
+            },
+            "perms": [
+              "read",
+              "inject",
+              "write",
+              "update",
+              "delete"
+            ],
+            "can_manage": true
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/projects/01M8QRPT1C0D91JETA57EFM1YP",
+      "body": {
+        "project": {
+          "id": "01M8QRPT1C0D91JETA57EFM1YP",
+          "kind": "personal",
+          "owner_user_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+          "name": "upgrade-repo",
+          "description": "bound to a repository",
+          "settings": {
+            "auto_capture": true,
+            "auto_capture_review": true,
+            "inject_min_trust": "human",
+            "session_start_budget": 2000
+          },
+          "bindings": [
+            {
+              "id": "01M8QRPT1C0D91JETA57JSV9BY",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "type": "git_remote",
+              "pattern": "github.com/example/upgrade",
+              "created_at": "2026-12-01T02:59:55.052Z"
+            },
+            {
+              "id": "01M8QRPT1C0D91JETA58V65EEQ",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "type": "path",
+              "pattern": "/srv/upgrade",
+              "created_at": "2026-12-01T02:59:55.052Z"
+            }
+          ],
+          "created_at": "2026-12-01T02:59:55.052Z",
+          "updated_at": "2026-12-01T02:59:55.064Z"
+        },
+        "perms": [
+          "read",
+          "inject",
+          "write",
+          "update",
+          "delete"
+        ],
+        "can_manage": true
+      }
+    },
+    {
+      "path": "/v1/projects/01M8QRPT1C0D91JETA57EFM1YP/settings",
+      "body": {
+        "inject_budget_tokens": 2000,
+        "prompt_budget_tokens": 800,
+        "auto_inject_limit": 8,
+        "extraction": "review",
+        "agent_write_review": false,
+        "inject_trust": "human",
+        "decay": "flag",
+        "decay_days": 90
+      }
+    },
+    {
+      "path": "/v1/projects/01M8QRPT1C0D91JETA57EFM1YP/bindings",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT1C0D91JETA57JSV9BY",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "type": "git_remote",
+            "pattern": "github.com/example/upgrade",
+            "created_at": "2026-12-01T02:59:55.052Z"
+          },
+          {
+            "id": "01M8QRPT1C0D91JETA58V65EEQ",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "type": "path",
+            "pattern": "/srv/upgrade",
+            "created_at": "2026-12-01T02:59:55.052Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/reviews?status=all",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTB8SFKGEYFPJ63QE1BS",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "memory_id": "01M8QRPTB7Z65EZN640DF5ESK9",
+            "action": "add",
+            "proposed": {
+              "content": "Release notes are written in CHANGELOG.md.",
+              "kind": "procedure",
+              "mode": "auto",
+              "scope": {}
+            },
+            "base_version": 1,
+            "current": {
+              "id": "01M8QRPTB7Z65EZN640DF5ESK9",
+              "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "content": "Release notes are written in CHANGELOG.md.",
+              "content_hash": "78a6e8ed2791d797e489aeb1b46c578fb3525bb33251ba8c57b88b93fd6727fc",
+              "kind": "procedure",
+              "mode": "auto",
+              "status": "pending",
+              "trust": "agent",
+              "scope": {},
+              "source": {
+                "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "created_by": {
+                "type": "agent",
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.367Z",
+              "updated_at": "2026-12-01T02:59:55.367Z"
+            },
+            "stale": false,
+            "proposed_by": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "proposer_name": "upgrade-agent",
+            "reason": "",
+            "status": "pending",
+            "created_at": "2026-12-01T02:59:55.368Z"
+          },
+          {
+            "id": "01M8QRPTAWFCD8T84EWEZ74PCS",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "memory_id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+            "action": "archive",
+            "proposed": {
+              "status": "archived"
+            },
+            "base_version": 1,
+            "current": {
+              "id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+              "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+              "content": "We chose SQLite with WAL over Postgres to keep a single binary.",
+              "content_hash": "b75d08a937832784060f496700db64768fa1df3618bb717eb7b141c29145923c",
+              "kind": "decision",
+              "mode": "auto",
+              "status": "active",
+              "trust": "human",
+              "scope": {
+                "repos": [
+                  "github.com/example/upgrade"
+                ],
+                "paths": [
+                  "internal/store/**"
+                ]
+              },
+              "source": {
+                "harness": "curl",
+                "repo": "github.com/example/upgrade",
+                "branch": "main",
+                "excerpt": "decided in review"
+              },
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 1,
+              "use_count": 0,
+              "created_at": "2026-12-01T02:59:55.217Z",
+              "updated_at": "2026-12-01T02:59:55.217Z"
+            },
+            "stale": false,
+            "proposed_by": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "proposer_name": "upgrade-agent",
+            "reason": "outdated?",
+            "status": "rejected",
+            "decided_by": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "decided_by_name": "alice",
+            "decided_at": "2026-12-01T02:59:55.399Z",
+            "decision_note": "still valid",
+            "created_at": "2026-12-01T02:59:55.356Z"
+          },
+          {
+            "id": "01M8QRPTAFPHF0F7CFNEVEFY5C",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+            "action": "update",
+            "proposed": {
+              "content": "Builds, tests and benchmarks run on the remote build machine."
+            },
+            "base_version": 1,
+            "current": {
+              "id": "01M8QRPT5P1QPNXE216DN0H322",
+              "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "content": "Builds, tests and benchmarks run on the remote build machine.",
+              "content_hash": "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881",
+              "kind": "procedure",
+              "mode": "pinned",
+              "status": "active",
+              "trust": "human",
+              "scope": {},
+              "source": {},
+              "created_by": {
+                "type": "user",
+                "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+              },
+              "version": 2,
+              "use_count": 1,
+              "last_used_at": "2026-12-01T02:59:55.426Z",
+              "created_at": "2026-12-01T02:59:55.19Z",
+              "updated_at": "2026-12-01T02:59:55.386Z"
+            },
+            "stale": false,
+            "proposed_by": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "proposer_name": "upgrade-agent",
+            "reason": "benchmarks too",
+            "status": "approved",
+            "decided_by": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "decided_by_name": "alice",
+            "decided_at": "2026-12-01T02:59:55.386Z",
+            "decision_note": "ok",
+            "created_at": "2026-12-01T02:59:55.343Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/reviews/01M8QRPTAFPHF0F7CFNEVEFY5C",
+      "body": {
+        "id": "01M8QRPTAFPHF0F7CFNEVEFY5C",
+        "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+        "action": "update",
+        "proposed": {
+          "content": "Builds, tests and benchmarks run on the remote build machine."
+        },
+        "base_version": 1,
+        "current": {
+          "id": "01M8QRPT5P1QPNXE216DN0H322",
+          "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+          "content": "Builds, tests and benchmarks run on the remote build machine.",
+          "content_hash": "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881",
+          "kind": "procedure",
+          "mode": "pinned",
+          "status": "active",
+          "trust": "human",
+          "scope": {},
+          "source": {},
+          "created_by": {
+            "type": "user",
+            "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+          },
+          "version": 2,
+          "use_count": 1,
+          "last_used_at": "2026-12-01T02:59:55.426Z",
+          "created_at": "2026-12-01T02:59:55.19Z",
+          "updated_at": "2026-12-01T02:59:55.386Z"
+        },
+        "stale": false,
+        "proposed_by": {
+          "type": "agent",
+          "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+        },
+        "proposer_name": "upgrade-agent",
+        "reason": "benchmarks too",
+        "status": "approved",
+        "decided_by": "01M8QRPSVFW9WS1BGHEP7BH60F",
+        "decided_by_name": "alice",
+        "decided_at": "2026-12-01T02:59:55.386Z",
+        "decision_note": "ok",
+        "created_at": "2026-12-01T02:59:55.343Z"
+      }
+    },
+    {
+      "path": "/v1/agents",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "user_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "name": "upgrade-agent",
+            "harness": "claude-code",
+            "description": "upgrade test agent",
+            "created_at": "2026-12-01T02:59:54.917Z",
+            "updated_at": "2026-12-01T02:59:54.917Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/agents/01M8QRPSX5PKKTSWZJC1XCT8ZY/keys",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPSX79981MACTKXD1YXD4",
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "name": "default",
+            "prefix": "qp_NWkE5uf8P",
+            "created_at": "2026-12-01T02:59:54.919Z",
+            "last_used_at": "2026-12-01T02:59:55.304Z"
+          },
+          {
+            "id": "01M8QRPT5B9FSZM66ZSP65P2AH",
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "name": "spare",
+            "prefix": "qp_yOBUcRcBN",
+            "created_at": "2026-12-01T02:59:55.179Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/agents/01M8QRPSX5PKKTSWZJC1XCT8ZY/grants",
+      "body": {
+        "items": [
+          {
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "perms": [
+              "read",
+              "inject",
+              "write",
+              "update",
+              "delete"
+            ],
+            "created_at": "2026-12-01T02:59:54.918Z",
+            "updated_at": "2026-12-01T02:59:55.169Z",
+            "effective": [
+              "read",
+              "inject",
+              "write",
+              "update",
+              "delete"
+            ]
+          },
+          {
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "perms": [
+              "read",
+              "inject",
+              "write",
+              "update"
+            ],
+            "created_at": "2026-12-01T02:59:55.169Z",
+            "updated_at": "2026-12-01T02:59:55.169Z",
+            "effective": [
+              "read",
+              "inject",
+              "write",
+              "update"
+            ]
+          },
+          {
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "perms": [
+              "read",
+              "inject",
+              "write"
+            ],
+            "created_at": "2026-12-01T02:59:55.169Z",
+            "updated_at": "2026-12-01T02:59:55.169Z",
+            "effective": [
+              "read",
+              "inject",
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/users",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "username": "alice",
+            "display_name": "alice",
+            "is_admin": true,
+            "has_password": true,
+            "created_at": "2026-12-01T02:59:54.863Z",
+            "updated_at": "2026-12-01T02:59:54.901Z"
+          },
+          {
+            "id": "01M8QRPT37H6YYVYPPMM7J8BTS",
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com",
+            "is_admin": false,
+            "has_password": true,
+            "created_at": "2026-12-01T02:59:55.111Z",
+            "updated_at": "2026-12-01T02:59:55.111Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/teams",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "name": "core",
+            "description": "upgrade test team",
+            "created_at": "2026-12-01T02:59:55.123Z",
+            "updated_at": "2026-12-01T02:59:55.123Z",
+            "role": "owner",
+            "member_count": 2,
+            "can_manage": true
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/teams/01M8QRPT3KS8W4Q5247HV849VH/members",
+      "body": {
+        "items": [
+          {
+            "team_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "user_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "username": "alice",
+            "display_name": "alice",
+            "role": "owner",
+            "created_at": "2026-12-01T02:59:55.123Z",
+            "updated_at": "2026-12-01T02:59:55.123Z"
+          },
+          {
+            "team_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "user_id": "01M8QRPT37H6YYVYPPMM7J8BTS",
+            "username": "bob",
+            "display_name": "Bob",
+            "role": "member",
+            "created_at": "2026-12-01T02:59:55.134Z",
+            "updated_at": "2026-12-01T02:59:55.134Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/teams/01M8QRPT3KS8W4Q5247HV849VH/invites",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPT496BJ1KGN9MPFJ63NZ",
+            "team_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "prefix": "qi_EPKOScNc",
+            "role": "viewer",
+            "note": "for carol",
+            "created_by": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "created_at": "2026-12-01T02:59:55.145Z",
+            "expires_at": "2026-12-31T02:59:55.145Z",
+            "state": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/sessions/01M8QRPTCZNV7W5MEDNAQ1KF8T",
+      "body": {
+        "id": "01M8QRPTCZNV7W5MEDNAQ1KF8T",
+        "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+        "harness": "claude-code",
+        "external_id": "upgrade-session-1",
+        "repo": "",
+        "branch": "",
+        "cwd": "/srv/upgrade",
+        "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+        "personal_project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+        "meta": {},
+        "started_at": "2026-12-01T02:59:55.423Z",
+        "last_seen_at": "2026-12-01T02:59:55.462Z",
+        "ended_at": "2026-12-01T02:59:55.462Z",
+        "last_event_offset": 0,
+        "extracted_seq": 0,
+        "last_extracted_at": "2026-12-01T02:59:55.486Z",
+        "agent_name": "upgrade-agent",
+        "events": {
+          "count": 2,
+          "max_seq": 2,
+          "tokens": 14,
+          "unextracted_count": 2,
+          "unextracted_tokens": 14,
+          "unextracted_user_messages": 1
+        },
+        "injections": 1,
+        "last_extraction": {
+          "id": "01M8QRPTEYF9PPF9AR3H9ECSFV",
+          "status": "skipped",
+          "proposed": 0,
+          "error": "no LLM provider configured",
+          "created_at": "2026-12-01T02:59:55.486Z"
+        },
+        "injection_log": [
+          {
+            "id": "01M8QRPTD240PXH2961KWGPEKK",
+            "session_id": "01M8QRPTCZNV7W5MEDNAQ1KF8T",
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "event": "session-start",
+            "memory_ids": [
+              "01M8QRPT5P1QPNXE216DN0H322",
+              "01M8QRPTCMYFG9DJA6SDWN6AYX",
+              "01M8QRPT9P52T50M0DJVZNY059",
+              "01M8QRPT78R6JH8CPN12CNGJAA",
+              "01M8QRPT63D8DR0R2T2GY7SK88",
+              "01M8QRPT985MWQ5NA9WXZ9WVH5"
+            ],
+            "details": {
+              "budget": 2000,
+              "tokens": 303,
+              "items": [
+                {
+                  "id": "01M8QRPT5P1QPNXE216DN0H322",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "pinned",
+                  "tokens": 37,
+                  "score": 0,
+                  "reason": "pinned",
+                  "signals": {
+                    "bound_project": false
+                  }
+                },
+                {
+                  "id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+                  "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+                  "mode": "auto",
+                  "tokens": 41,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT9P52T50M0DJVZNY059",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 28,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 31,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 40,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 31,
+                  "score": 0.3,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "score": 0.3
+                  }
+                }
+              ],
+              "chars": 1210
+            },
+            "tokens": 303,
+            "created_at": "2026-12-01T02:59:55.426Z",
+            "memories": {
+              "01M8QRPT5P1QPNXE216DN0H322": {
+                "kind": "procedure",
+                "mode": "pinned",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Builds, tests and benchmarks run on the remote build machine."
+              },
+              "01M8QRPT63D8DR0R2T2GY7SK88": {
+                "kind": "preference",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "The user prefers small, focused commits with Conventional Commit messages."
+              },
+              "01M8QRPT78R6JH8CPN12CNGJAA": {
+                "kind": "fact",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Old fact that will be deleted and restored."
+              },
+              "01M8QRPT985MWQ5NA9WXZ9WVH5": {
+                "kind": "fact",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "The importer test needs TZ=UTC."
+              },
+              "01M8QRPT9P52T50M0DJVZNY059": {
+                "kind": "procedure",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Run go vet before pushing."
+              },
+              "01M8QRPTCMYFG9DJA6SDWN6AYX": {
+                "kind": "preference",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+                "content": "The user prefers small, focused commits with Conventional Commit messages."
+              }
+            }
+          }
+        ],
+        "extraction_runs": [
+          {
+            "id": "01M8QRPTEYF9PPF9AR3H9ECSFV",
+            "session_id": "01M8QRPTCZNV7W5MEDNAQ1KF8T",
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "status": "skipped",
+            "from_seq": 0,
+            "to_seq": 2,
+            "chunks": 0,
+            "llm_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "duration_ms": 1,
+            "proposed": 0,
+            "results": [],
+            "error": "no LLM provider configured",
+            "created_at": "2026-12-01T02:59:55.486Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/injections",
+      "body": {
+        "items": [
+          {
+            "id": "01M8QRPTD240PXH2961KWGPEKK",
+            "session_id": "01M8QRPTCZNV7W5MEDNAQ1KF8T",
+            "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "event": "session-start",
+            "memory_ids": [
+              "01M8QRPT5P1QPNXE216DN0H322",
+              "01M8QRPTCMYFG9DJA6SDWN6AYX",
+              "01M8QRPT9P52T50M0DJVZNY059",
+              "01M8QRPT78R6JH8CPN12CNGJAA",
+              "01M8QRPT63D8DR0R2T2GY7SK88",
+              "01M8QRPT985MWQ5NA9WXZ9WVH5"
+            ],
+            "details": {
+              "budget": 2000,
+              "tokens": 303,
+              "items": [
+                {
+                  "id": "01M8QRPT5P1QPNXE216DN0H322",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "pinned",
+                  "tokens": 37,
+                  "score": 0,
+                  "reason": "pinned",
+                  "signals": {
+                    "bound_project": false
+                  }
+                },
+                {
+                  "id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+                  "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+                  "mode": "auto",
+                  "tokens": 41,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT9P52T50M0DJVZNY059",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 28,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT78R6JH8CPN12CNGJAA",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 31,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT63D8DR0R2T2GY7SK88",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 40,
+                  "score": 0.5,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "human": true,
+                    "score": 0.5
+                  }
+                },
+                {
+                  "id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                  "mode": "auto",
+                  "tokens": 31,
+                  "score": 0.3,
+                  "reason": "recent / frequently used",
+                  "signals": {
+                    "score": 0.3
+                  }
+                }
+              ],
+              "chars": 1210
+            },
+            "tokens": 303,
+            "created_at": "2026-12-01T02:59:55.426Z",
+            "memories": {
+              "01M8QRPT5P1QPNXE216DN0H322": {
+                "kind": "procedure",
+                "mode": "pinned",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Builds, tests and benchmarks run on the remote build machine."
+              },
+              "01M8QRPT63D8DR0R2T2GY7SK88": {
+                "kind": "preference",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "The user prefers small, focused commits with Conventional Commit messages."
+              },
+              "01M8QRPT78R6JH8CPN12CNGJAA": {
+                "kind": "fact",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Old fact that will be deleted and restored."
+              },
+              "01M8QRPT985MWQ5NA9WXZ9WVH5": {
+                "kind": "fact",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "The importer test needs TZ=UTC."
+              },
+              "01M8QRPT9P52T50M0DJVZNY059": {
+                "kind": "procedure",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+                "content": "Run go vet before pushing."
+              },
+              "01M8QRPTCMYFG9DJA6SDWN6AYX": {
+                "kind": "preference",
+                "mode": "auto",
+                "status": "active",
+                "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+                "content": "The user prefers small, focused commits with Conventional Commit messages."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "path": "/v1/audit?limit=200",
+      "body": {
+        "items": [
+          {
+            "id": 34,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.promote",
+            "target_type": "memory",
+            "target_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "archive_source": false,
+              "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+              "ip": "127.0.0.1",
+              "reason": "team convention",
+              "request_id": "88e4ee4aade3c47c",
+              "source_memory_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+              "source_project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "target_memory_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+              "target_project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.413Z",
+            "actor_name": "alice",
+            "target_name": "The user prefers small, focused commits with Conventional Commit messages."
+          },
+          {
+            "id": 33,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.promote",
+            "target_type": "memory",
+            "target_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "meta": {
+              "archive_source": false,
+              "content_hash": "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb",
+              "ip": "127.0.0.1",
+              "reason": "team convention",
+              "request_id": "88e4ee4aade3c47c",
+              "source_memory_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+              "source_project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+              "target_memory_id": "01M8QRPTCMYFG9DJA6SDWN6AYX",
+              "target_project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.413Z",
+            "actor_name": "alice",
+            "target_name": "The user prefers small, focused commits with Conventional Commit messages."
+          },
+          {
+            "id": 32,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "review.rejected",
+            "target_type": "review",
+            "target_id": "01M8QRPTAWFCD8T84EWEZ74PCS",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "action": "archive",
+              "ip": "127.0.0.1",
+              "memory_id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+              "note": "still valid",
+              "proposer": {
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+                "type": "agent"
+              },
+              "request_id": "4ae2de43e7c04a04",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.399Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": 31,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "review.approved",
+            "target_type": "review",
+            "target_id": "01M8QRPTAFPHF0F7CFNEVEFY5C",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "action": "update",
+              "content_hash": [
+                "1974e51a4fa4d1dbe407a12482c52f3f6818dd313d6674e5af2bc0cee5eee46b",
+                "2d030d3168a6af8ea2cd5a70fdbf9b00b6bf2245f2e7be6037c542f02a09f881"
+              ],
+              "content_len": [
+                64,
+                61
+              ],
+              "ip": "127.0.0.1",
+              "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+              "note": "ok",
+              "proposer": {
+                "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+                "type": "agent"
+              },
+              "request_id": "dece10aa77726ee0",
+              "user_agent": "curl/8.18.0",
+              "version": 2
+            },
+            "created_at": "2026-12-01T02:59:55.387Z",
+            "actor_name": "alice"
+          },
+          {
+            "id": 30,
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPTB7Z65EZN640DF5ESK9",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "meta": {
+              "content_hash": "78a6e8ed2791d797e489aeb1b46c578fb3525bb33251ba8c57b88b93fd6727fc",
+              "content_len": 42,
+              "ip": "127.0.0.1",
+              "kind": "procedure",
+              "mode": "auto",
+              "request_id": "3fe8484e8b301129",
+              "review_id": "01M8QRPTB8SFKGEYFPJ63QE1BS",
+              "status": "pending",
+              "trust": "agent",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.368Z",
+            "actor_name": "upgrade-agent",
+            "target_name": "Release notes are written in CHANGELOG.md."
+          },
+          {
+            "id": 29,
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "action": "review.create",
+            "target_type": "review",
+            "target_id": "01M8QRPTAWFCD8T84EWEZ74PCS",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "action": "archive",
+              "base_version": 1,
+              "fields": [
+                "status"
+              ],
+              "ip": "127.0.0.1",
+              "memory_id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+              "reason": "outdated?",
+              "request_id": "9c083017c473a35d",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.356Z",
+            "actor_name": "upgrade-agent"
+          },
+          {
+            "id": 28,
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "action": "review.create",
+            "target_type": "review",
+            "target_id": "01M8QRPTAFPHF0F7CFNEVEFY5C",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "action": "update",
+              "base_version": 1,
+              "fields": [
+                "content"
+              ],
+              "ip": "127.0.0.1",
+              "memory_id": "01M8QRPT5P1QPNXE216DN0H322",
+              "reason": "benchmarks too",
+              "request_id": "c561fa2c1ba2effb",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.343Z",
+            "actor_name": "upgrade-agent"
+          },
+          {
+            "id": 27,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.confirm",
+            "target_type": "memory",
+            "target_id": "01M8QRPT9P52T50M0DJVZNY059",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+              "ip": "127.0.0.1",
+              "reason": "looks right",
+              "request_id": "0a89af723d7b7b6d",
+              "trust": [
+                "agent",
+                "human"
+              ],
+              "user_agent": "curl/8.18.0",
+              "version": 2
+            },
+            "created_at": "2026-12-01T02:59:55.331Z",
+            "actor_name": "alice",
+            "target_name": "Run go vet before pushing."
+          },
+          {
+            "id": 26,
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT9P52T50M0DJVZNY059",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "887c48b00573f9e7d5eb5832b33b4e217c5096b4ddf3728865182dfc3bad70bb",
+              "content_len": 26,
+              "ip": "127.0.0.1",
+              "kind": "procedure",
+              "mode": "auto",
+              "request_id": "cace7266d002a828",
+              "status": "active",
+              "trust": "agent",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.318Z",
+            "actor_name": "upgrade-agent",
+            "target_name": "Run go vet before pushing."
+          },
+          {
+            "id": 25,
+            "actor": {
+              "type": "agent",
+              "id": "01M8QRPSX5PKKTSWZJC1XCT8ZY"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT985MWQ5NA9WXZ9WVH5",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "5c0e6d0554a75829b458ece7ad4b79cd536c3d54d2a6e61870f6699910b8d70b",
+              "content_len": 31,
+              "ip": "127.0.0.1",
+              "kind": "fact",
+              "mode": "auto",
+              "request_id": "9dc20671bc941dbc",
+              "status": "active",
+              "trust": "agent",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.305Z",
+            "actor_name": "upgrade-agent",
+            "target_name": "The importer test needs TZ=UTC."
+          },
+          {
+            "id": 24,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.restore",
+            "target_type": "memory",
+            "target_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "ip": "127.0.0.1",
+              "reason": "undo",
+              "request_id": "8a30bf8369362fdb",
+              "status": [
+                "deleted",
+                "active"
+              ],
+              "user_agent": "curl/8.18.0",
+              "version": 3
+            },
+            "created_at": "2026-12-01T02:59:55.291Z",
+            "actor_name": "alice",
+            "target_name": "Old fact that will be deleted and restored."
+          },
+          {
+            "id": 23,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.delete",
+            "target_type": "memory",
+            "target_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "ip": "127.0.0.1",
+              "reason": "oops",
+              "request_id": "b6779df5926bb349",
+              "status": [
+                "active",
+                "deleted"
+              ],
+              "user_agent": "curl/8.18.0",
+              "version": 2
+            },
+            "created_at": "2026-12-01T02:59:55.278Z",
+            "actor_name": "alice",
+            "target_name": "Old fact that will be deleted and restored."
+          },
+          {
+            "id": 22,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.archive",
+            "target_type": "memory",
+            "target_id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "content_hash": "82f8675c95e6bc3770c3272b08ee3ec6e7f21fd72e73c23829b22e384ece8705",
+              "ip": "127.0.0.1",
+              "reason": "fixed",
+              "request_id": "aa83029e0aa1888d",
+              "status": [
+                "active",
+                "archived"
+              ],
+              "user_agent": "curl/8.18.0",
+              "version": 2
+            },
+            "created_at": "2026-12-01T02:59:55.267Z",
+            "actor_name": "alice",
+            "target_name": "Temporary note about a flaky test in the importer."
+          },
+          {
+            "id": 21,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.update",
+            "target_type": "memory",
+            "target_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": [
+                "3fd704d6432f3f1200765939032b593e6cdb7bb3271271b75aec9b20f193c113",
+                "2e4e8d659f86038f3cc51b8672847e79bc45ec24289155737e598b5013f0a4cb"
+              ],
+              "content_len": [
+                65,
+                74
+              ],
+              "ip": "127.0.0.1",
+              "reason": "clarify",
+              "request_id": "65b701f1c4d34595",
+              "user_agent": "curl/8.18.0",
+              "version": 2
+            },
+            "created_at": "2026-12-01T02:59:55.256Z",
+            "actor_name": "alice",
+            "target_name": "The user prefers small, focused commits with Conventional Commit messages."
+          },
+          {
+            "id": 20,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT78R6JH8CPN12CNGJAA",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "dd6b4d1a75ed6fc2d7aede9ee97c5afe19c73d51f52910d928de92c9421981e7",
+              "content_len": 43,
+              "ip": "127.0.0.1",
+              "kind": "fact",
+              "mode": "auto",
+              "request_id": "d28181c0a524833f",
+              "status": "active",
+              "trust": "human",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.241Z",
+            "actor_name": "alice",
+            "target_name": "Old fact that will be deleted and restored."
+          },
+          {
+            "id": 19,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT6WRM9QDSRFG2KVZ7NR",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "content_hash": "82f8675c95e6bc3770c3272b08ee3ec6e7f21fd72e73c23829b22e384ece8705",
+              "content_len": 50,
+              "ip": "127.0.0.1",
+              "kind": "note",
+              "mode": "manual",
+              "request_id": "d0e99db7df5d2830",
+              "status": "active",
+              "trust": "human",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.229Z",
+            "actor_name": "alice",
+            "target_name": "Temporary note about a flaky test in the importer."
+          },
+          {
+            "id": 18,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT6H4RY1ENMSV69YRCV6",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "content_hash": "b75d08a937832784060f496700db64768fa1df3618bb717eb7b141c29145923c",
+              "content_len": 63,
+              "ip": "127.0.0.1",
+              "kind": "decision",
+              "mode": "auto",
+              "request_id": "9ef0325efbfcaeff",
+              "status": "active",
+              "trust": "human",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.218Z",
+            "actor_name": "alice",
+            "target_name": "We chose SQLite with WAL over Postgres to keep a single binary."
+          },
+          {
+            "id": 17,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT63D8DR0R2T2GY7SK88",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "3fd704d6432f3f1200765939032b593e6cdb7bb3271271b75aec9b20f193c113",
+              "content_len": 65,
+              "ip": "127.0.0.1",
+              "kind": "preference",
+              "mode": "auto",
+              "request_id": "90c26cc35e6700fd",
+              "status": "active",
+              "trust": "human",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.204Z",
+            "actor_name": "alice",
+            "target_name": "The user prefers small, focused commits with Conventional Commit messages."
+          },
+          {
+            "id": 16,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "memory.create",
+            "target_type": "memory",
+            "target_id": "01M8QRPT5P1QPNXE216DN0H322",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "content_hash": "1974e51a4fa4d1dbe407a12482c52f3f6818dd313d6674e5af2bc0cee5eee46b",
+              "content_len": 64,
+              "ip": "127.0.0.1",
+              "kind": "procedure",
+              "mode": "pinned",
+              "reason": "seed",
+              "request_id": "f7fd15e29a3241a2",
+              "status": "active",
+              "trust": "human",
+              "user_agent": "curl/8.18.0",
+              "version": 1
+            },
+            "created_at": "2026-12-01T02:59:55.191Z",
+            "actor_name": "alice",
+            "target_name": "Builds, tests and benchmarks run on the remote build machine."
+          },
+          {
+            "id": 15,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "api_key.create",
+            "target_type": "api_key",
+            "target_id": "01M8QRPT5B9FSZM66ZSP65P2AH",
+            "meta": {
+              "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+              "ip": "127.0.0.1",
+              "prefix": "qp_yOBUcRcBN",
+              "request_id": "dc4f3e3a13aa03b1",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.18Z",
+            "actor_name": "alice",
+            "target_name": "spare"
+          },
+          {
+            "id": 14,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "grant.replace",
+            "target_type": "agent",
+            "target_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "meta": {
+              "grants": [
+                {
+                  "perms": [
+                    "read",
+                    "inject",
+                    "write",
+                    "update",
+                    "delete"
+                  ],
+                  "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC"
+                },
+                {
+                  "perms": [
+                    "read",
+                    "inject",
+                    "write",
+                    "update"
+                  ],
+                  "project_id": "01M8QRPT1C0D91JETA57EFM1YP"
+                },
+                {
+                  "perms": [
+                    "read",
+                    "inject",
+                    "write"
+                  ],
+                  "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X"
+                }
+              ],
+              "ip": "127.0.0.1",
+              "removed": [],
+              "request_id": "5f32793851c1e83b",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.169Z",
+            "actor_name": "alice",
+            "target_name": "upgrade-agent"
+          },
+          {
+            "id": 13,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "project.create",
+            "target_type": "project",
+            "target_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "project_id": "01M8QRPT4NJTJJ6CM0NWG9F31X",
+            "meta": {
+              "ip": "127.0.0.1",
+              "kind": "team",
+              "name": "core-notes",
+              "request_id": "f7328d0df78183ee",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.158Z",
+            "actor_name": "alice",
+            "target_name": "core-notes"
+          },
+          {
+            "id": 12,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "team.invite.create",
+            "target_type": "team",
+            "target_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "meta": {
+              "expires_at": "2026-12-31T02:59:55.145Z",
+              "invite_id": "01M8QRPT496BJ1KGN9MPFJ63NZ",
+              "ip": "127.0.0.1",
+              "prefix": "qi_EPKOScNc",
+              "request_id": "18ee1ccfe7be23e6",
+              "role": "viewer",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.146Z",
+            "actor_name": "alice",
+            "target_name": "core"
+          },
+          {
+            "id": 11,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "team.member.add",
+            "target_type": "team",
+            "target_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "meta": {
+              "ip": "127.0.0.1",
+              "request_id": "4c8f7a257fd5ee64",
+              "role": "member",
+              "user_agent": "curl/8.18.0",
+              "user_id": "01M8QRPT37H6YYVYPPMM7J8BTS",
+              "username": "bob"
+            },
+            "created_at": "2026-12-01T02:59:55.135Z",
+            "actor_name": "alice",
+            "target_name": "core"
+          },
+          {
+            "id": 10,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "team.create",
+            "target_type": "team",
+            "target_id": "01M8QRPT3KS8W4Q5247HV849VH",
+            "meta": {
+              "ip": "127.0.0.1",
+              "name": "core",
+              "request_id": "863b271d352ddd26",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.123Z",
+            "actor_name": "alice",
+            "target_name": "core"
+          },
+          {
+            "id": 9,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "user.create",
+            "target_type": "user",
+            "target_id": "01M8QRPT37H6YYVYPPMM7J8BTS",
+            "meta": {
+              "ip": "127.0.0.1",
+              "is_admin": false,
+              "password_set": true,
+              "request_id": "5162a4ea40e6aa43",
+              "user_agent": "curl/8.18.0",
+              "username": "bob"
+            },
+            "created_at": "2026-12-01T02:59:55.111Z",
+            "actor_name": "alice",
+            "target_name": "bob"
+          },
+          {
+            "id": 8,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "project.settings",
+            "target_type": "project",
+            "target_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "ip": "127.0.0.1",
+              "request_id": "6e24723a1b691dcb",
+              "settings": {
+                "extraction": [
+                  "on",
+                  "review"
+                ],
+                "inject_budget_tokens": [
+                  1500,
+                  2000
+                ],
+                "inject_trust": [
+                  "any",
+                  "human"
+                ]
+              },
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.064Z",
+            "actor_name": "alice",
+            "target_name": "upgrade-repo"
+          },
+          {
+            "id": 7,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "project.create",
+            "target_type": "project",
+            "target_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "project_id": "01M8QRPT1C0D91JETA57EFM1YP",
+            "meta": {
+              "ip": "127.0.0.1",
+              "kind": "personal",
+              "name": "upgrade-repo",
+              "request_id": "5c2678f097a12b57",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.052Z",
+            "actor_name": "alice",
+            "target_name": "upgrade-repo"
+          },
+          {
+            "id": 6,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "auth.login",
+            "target_type": "user",
+            "target_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "meta": {
+              "ip": "127.0.0.1",
+              "request_id": "70cd4c767d24f160",
+              "session_id": "01M8QRPT022RWQJXJM74SBMYGS",
+              "user_agent": "curl/8.18.0"
+            },
+            "created_at": "2026-12-01T02:59:55.011Z",
+            "actor_name": "alice",
+            "target_name": "alice"
+          },
+          {
+            "id": 5,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "api_key.create",
+            "target_type": "api_key",
+            "target_id": "01M8QRPSX79981MACTKXD1YXD4",
+            "meta": {
+              "agent_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+              "prefix": "qp_NWkE5uf8P"
+            },
+            "created_at": "2026-12-01T02:59:54.919Z",
+            "actor_name": "alice",
+            "target_name": "default"
+          },
+          {
+            "id": 4,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "grant.put",
+            "target_type": "agent",
+            "target_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "project_id": "01M8QRPSVFW9WS1BGHES3MKHTC",
+            "meta": {
+              "perms": [
+                "read",
+                "inject",
+                "write",
+                "update",
+                "delete"
+              ]
+            },
+            "created_at": "2026-12-01T02:59:54.918Z",
+            "actor_name": "alice",
+            "target_name": "upgrade-agent"
+          },
+          {
+            "id": 3,
+            "actor": {
+              "type": "user",
+              "id": "01M8QRPSVFW9WS1BGHEP7BH60F"
+            },
+            "action": "agent.create",
+            "target_type": "agent",
+            "target_id": "01M8QRPSX5PKKTSWZJC1XCT8ZY",
+            "meta": {
+              "name": "upgrade-agent"
+            },
+            "created_at": "2026-12-01T02:59:54.918Z",
+            "actor_name": "alice",
+            "target_name": "upgrade-agent"
+          },
+          {
+            "id": 2,
+            "actor": {
+              "type": "system",
+              "id": ""
+            },
+            "action": "user.password",
+            "target_type": "user",
+            "target_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "meta": {
+              "sessions_revoked": 0
+            },
+            "created_at": "2026-12-01T02:59:54.901Z",
+            "target_name": "alice"
+          },
+          {
+            "id": 1,
+            "actor": {
+              "type": "system",
+              "id": ""
+            },
+            "action": "user.create",
+            "target_type": "user",
+            "target_id": "01M8QRPSVFW9WS1BGHEP7BH60F",
+            "meta": {},
+            "created_at": "2026-12-01T02:59:54.863Z",
+            "target_name": "alice"
+          }
+        ]
+      }
+    }
+  ]
+}
