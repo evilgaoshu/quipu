@@ -6,7 +6,7 @@ All datasets are **synthetic and written by the Quipu authors** (coding-session 
 
 | Suite | What it measures | Offline (CI) | Live |
 |---|---|---|---|
-| Retrieval | recall@5, MRR, hit@1 of `internal/search` on 70 memories and 51 queries (6 query types: en, zh, cross-lingual, mixed, identifiers) | `TestRetrievalRegression`: committed gemini-embedding-2 vectors (768 d) served by a fake provider; hybrid and keyword mode | `TestRetrievalEval`: five configurations against the gateway; `TestRecordRetrievalFixture` re-records the vectors |
+| Retrieval | recall@5, MRR, hit@1 (and `avoid@1` on the hard suite) of `internal/search` on two synthetic datasets: 70/51 baseline (6 query types) and 400/150 hard suite (5 categories: `near_miss`, `keyword_adv`, `mixed_zh_en`, `outdated_conflict`, `semantic_paraphrase`) | `TestRetrievalRegression`, `TestRetrievalHardRegression`, `TestRetrievalFTSWeightSensitivity`, `TestDatasetIntegrity`: committed gemini-embedding-2 vectors (768 d) served by a fake provider; pure vector, legacy AND hybrid, current OR+BM25 hybrid, and keyword mode | `TestRetrievalEval` / `TestRetrievalHardEval` (`-tags live`); `TestRetrievalQdrantEval` / `TestRetrievalHardQdrantEval` (`-tags qdrant`, compares SQLite vs Qdrant sparse+IDF and legacy v1.0 fallback); `TestRecord*RetrievalFixture` re-records vectors |
 | Extraction | what the real pipeline stores from 10 scripted sessions: matched expected memories, forbidden content, secret leaks, conflicts, pinned suggestions, tokens | `TestExtractionRegression`: recorded gemini-4-hydrogen replies replayed through the real hook endpoint, capture, job queue and policy engine | `TestExtractionLive`: real LLM and embeddings; writes `evals/reports/extraction-live.md`, re-records the fixture with `QUIPU_EVAL_RECORD=1` |
 | Hook latency | p50 / p95 of each hook path (session start, new and repeated prompt, turn end with a transcript increment, session end) | `TestHookLatency` (target p95 < 300 ms) and `Benchmark*` | — |
 | Vector backends at scale | latency p50 / p95 and recall against the exact answer of the SQLite and Qdrant backends on 10 000 and 100 000 synthetic 768-d vectors, with project and kind filters | — | `TestQdrantScale` (build tag `qdrant`, needs a Qdrant server, no model): [`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md) |
@@ -17,7 +17,10 @@ From the repository root:
 
 ```sh
 # Offline regressions (what the CI "evals" job runs)
-go test -count=1 -v -run 'TestRetrievalRegression|TestExtractionRegression|TestHookLatency' ./evals/...
+go test -count=1 -v -run 'TestRetrieval|TestDatasetIntegrity|TestExtractionRegression|TestHookLatency' ./evals/...
+
+# Qdrant vs SQLite retrieval comparison (needs a Qdrant server, no model API calls)
+QUIPU_TEST_QDRANT_URL=http://127.0.0.1:16333 go test -tags qdrant -count=1 -v -run 'TestRetrieval.*QdrantEval' ./evals/retrieval/
 
 # Hook latency benchmarks
 go test -run '^$' -bench . ./evals/hooklatency/
@@ -29,10 +32,12 @@ Live runs need a model gateway. Set `QUIPU_TEST_BASE_URL`, `QUIPU_TEST_API_KEY` 
 
 ```sh
 go test -tags live -count=1 -v -run TestRetrievalEval ./evals/retrieval/                 # ~1 min
+go test -tags live -count=1 -v -run TestRetrievalHardEval ./evals/retrieval/             # ~3 min
 go test -tags live -count=1 -v -timeout 30m -run TestExtractionLive ./evals/extraction/  # ~2 min, 10 LLM calls
 
 # Re-record the offline fixtures (after changing a dataset, the prompt or the pipeline)
 QUIPU_EVAL_RECORD=1 go test -tags live -count=1 -run TestRecordRetrievalFixture ./evals/retrieval/
+QUIPU_EVAL_RECORD=1 go test -tags live -count=1 -run TestRecordHardRetrievalFixture ./evals/retrieval/
 QUIPU_EVAL_RECORD=1 go test -tags live -count=1 -timeout 30m -run TestExtractionLive ./evals/extraction/
 ```
 
@@ -42,7 +47,7 @@ Fixtures and reports contain only dataset text, vectors and model output. Creden
 
 **Fake provider** (`evals/evalkit`). An `httptest` server that implements Gemini's `batchEmbedContents` from an embedding fixture (keyed by the exact text Quipu sends) and OpenAI's `chat/completions` through a replay function. Quipu is configured with it as an ordinary provider (embedding `gemini`, LLM `openai`), so the real provider clients, job queue, vector index and search run unchanged. Vectors are stored as 16-bit fixed point (`value * 32767`), which reproduces the live rankings exactly on this dataset.
 
-**Retrieval.** The 70 memories are created through the memory service, indexed through the job queue, and the 51 queries go through `internal/search` with the default settings (RRF, `fts_weight` 0.5). A text missing from the fixture fails the test (the dataset or the text Quipu embeds changed: re-record).
+**Retrieval.** Both datasets (70/51 baseline and 400/150 hard suite) are loaded through the memory service (including `supersedes`/`contradicts` relations and `archived` memories on the hard suite), indexed through the job queue, and queried through `internal/search` with the default settings (score-aware RRF, `fts_mode = "or"`, `fts_weight = 0.5`). `TestRetrievalQdrantEval` and `TestRetrievalHardQdrantEval` (`-tags qdrant`) run the same suites against Qdrant (testing both native `sparse_vectors.bm25` + IDF and legacy v1.0 dense-only collections falling back to SQLite FTS5). A text missing from a fixture fails the test (the dataset or the text Quipu embeds changed: re-record).
 
 **Extraction.** Each case runs on a fresh server: the case's existing memories are created (as the user for `trust=human`, as the agent for `trust=agent`), then a Claude Code hook session posts `SessionStart`, a `Stop` with the whole transcript (raw, so the server-side redaction is exercised) and `SessionEnd`, and the job queue runs the extraction. The recorded reply for the case is returned for the LLM call, with the case's memory ids (`m_01JD0A1`, ...) mapped to this run's ids. Embeddings come from the recording too; texts the recording does not have (because the pipeline now embeds something else) get a deterministic bag-of-words vector and are counted in the summary.
 
@@ -64,12 +69,20 @@ The replay is deterministic, so the regression guards the pipeline (capture, red
 
 Offline regression (deterministic; the CI job summary shows the same tables):
 
-| Retrieval | recall@5 | MRR | hit@1 | CI threshold |
+| Retrieval (70/51 baseline) | recall@5 | MRR | hit@1 | CI threshold |
 |---|---|---|---|---|
-| hybrid (gemini-embedding-2, 768 d) | 0.931 | 0.920 | 0.882 | recall@5 ≥ 0.92, MRR ≥ 0.90 |
-| keyword only (FTS5) | 0.559 | 0.528 | 0.451 | recall@5 ≥ 0.55, MRR ≥ 0.50 |
+| hybrid — SQLite FTS5 OR+BM25 or Qdrant Dense+Sparse IDF (gemini-embedding-2, 768 d) | 0.951 | 0.916 | 0.882 | recall@5 ≥ 0.92, MRR ≥ 0.90 |
+| pure vector / legacy AND hybrid | 0.931 | 0.920 | 0.882 | — |
+| keyword only (FTS5) | 0.569 | 0.565 | 0.510 | recall@5 ≥ 0.55, MRR ≥ 0.50 |
 
-Cross-lingual queries are where embeddings matter: keyword search recalls 0.18 (zh → en) and 0.17 (en → zh), hybrid 0.77 and 0.92. Per query type: [`evals/reports/retrieval-live.md`](../evals/reports/retrieval-live.md).
+| Retrieval (400/150 hard suite) | recall@5 | MRR | hit@1 | avoid@1 | CI threshold |
+|---|---|---|---|---|---|
+| hybrid — SQLite FTS5 OR+BM25 or Qdrant Dense+Sparse IDF (gemini-embedding-2, 768 d) | 1.000 | 0.990 | 0.980 | 0.000 | recall@5 ≥ 0.95, MRR ≥ 0.94, hit@1 ≥ 0.92, beats pure vector |
+| legacy AND hybrid (`fts_mode = "and"`) | 0.933 | 0.891 | 0.860 | 0.025 | — |
+| pure vector (dense only) | 0.927 | 0.886 | 0.853 | 0.025 | — |
+| keyword only (FTS5) | 0.913 | 0.898 | 0.887 | 0.000 | — |
+
+On 70/51, cross-lingual queries are where embeddings matter: keyword search recalls 0.18 (zh → en) and 0.25 (en → zh), hybrid 0.86 and 0.92. On the harder 400/150 corpus, hybrid beats pure vector by +7.3 pts recall@5, +10.4 pts MRR, and +12.7 pts hit@1 (+40 pts hit@1 on `keyword_adv`) identically on SQLite and Qdrant while keeping `semantic_paraphrase` at 1.00 recall@5. Full diagnosis, per-category breakdown, `fts_weight` sensitivity, and Qdrant sparse+IDF evaluation: [`evals/reports/hybrid-retrieval.md`](../evals/reports/hybrid-retrieval.md) (historical v1.0 live run: [`evals/reports/retrieval-live.md`](../evals/reports/retrieval-live.md)).
 
 | Extraction (gemini-4-hydrogen, recorded 2026-11-30) | |
 |---|---|
