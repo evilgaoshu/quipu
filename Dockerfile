@@ -45,7 +45,9 @@ COPY --from=build /out/quipu /usr/local/bin/quipu
 COPY --from=build --chown=65532:65532 /out/data /data
 # QUIPU_INIT: create the config, database and admin user on first start.
 # The admin's Web password is taken from QUIPU_ADMIN_PASSWORD_FILE or
-# QUIPU_ADMIN_PASSWORD, only while the admin has none.
+# QUIPU_ADMIN_PASSWORD, only while the admin has none. It is an initial
+# password: the Web UI asks for a new one at the first sign-in
+# (QUIPU_ADMIN_PASSWORD_TEMPORARY=false to keep it).
 ENV QUIPU_HOME=/data \
     QUIPU_LISTEN=0.0.0.0:7737 \
     QUIPU_INIT=1 \

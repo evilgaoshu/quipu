@@ -28,7 +28,8 @@ services:
       # invitation links and secure cookies.
       QUIPU_PUBLIC_URL: ${QUIPU_PUBLIC_URL:-}
       # Admin account created on first start. The password is only applied
-      # while the admin has none; change it later in the Web UI.
+      # while the admin has none, and must be changed at the first sign-in
+      # (QUIPU_ADMIN_PASSWORD_TEMPORARY=false to keep it).
       QUIPU_ADMIN_USER: ${QUIPU_ADMIN_USER:-admin}
       QUIPU_ADMIN_PASSWORD: ${QUIPU_ADMIN_PASSWORD:?set QUIPU_ADMIN_PASSWORD in deploy/.env}
       QUIPU_LOG_LEVEL: ${QUIPU_LOG_LEVEL:-info}

@@ -36,7 +36,7 @@ CGO_ENABLED=0 go build -o "$bin" ./cmd/quipu
 
 export QUIPU_HOME="$work/home"
 password="e2e-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-printf '%s\n' "$password" | "$bin" init --non-interactive --username admin --password-stdin >/dev/null
+printf '%s\n' "$password" | "$bin" init --non-interactive --username admin --password-stdin --temporary-password=false >/dev/null
 
 env_args=()
 if [ -n "${QUIPU_TEST_BASE_URL:-}" ] && [ -n "${QUIPU_TEST_API_KEY:-}" ]; then

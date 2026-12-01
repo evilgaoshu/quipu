@@ -58,7 +58,9 @@ the config, the database, an admin user (`QUIPU_ADMIN_USER`, default
 `admin`) with its personal project, and sets the admin's Web password from
 `QUIPU_ADMIN_PASSWORD_FILE` or `QUIPU_ADMIN_PASSWORD`. The password is only
 applied while the admin has none, so later restarts never overwrite a
-password changed in the Web UI. If you start without a password, set one
+password changed in the Web UI. It is an initial password: the first Web
+sign-in asks for a new one (set `QUIPU_ADMIN_PASSWORD_TEMPORARY=false` to keep
+it). If you start without a password, set one
 afterwards:
 
 ```bash

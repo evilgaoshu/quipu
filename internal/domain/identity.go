@@ -84,6 +84,12 @@ type User struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
+	// MustChangePassword is set while the user signs in with a password
+	// someone else chose (quipu init, an administrator); the Web UI then
+	// only allows changing it.
+	MustChangePassword bool `json:"must_change_password,omitempty"`
+	// TOTPEnabled reports a confirmed two-factor authenticator.
+	TOTPEnabled bool `json:"totp_enabled,omitempty"`
 }
 
 // Role is a team member role.

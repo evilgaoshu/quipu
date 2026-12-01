@@ -4,7 +4,8 @@
 //	POST  /v1/users             administrators: create a user (with a personal project)
 //	GET   /v1/users/{id}
 //	PATCH /v1/users/{id}        administrators; users may change their own display_name / email
-//	POST  /v1/users/{id}/password  administrators: set a user's password (signs out their sessions)
+//	POST  /v1/users/{id}/password  administrators: set a user's password (signs out their sessions;
+//	                            by default the user must change it at their next sign-in)
 package users
 
 import (
@@ -27,6 +28,9 @@ type ListResponse struct {
 // PasswordRequest is the body of POST /v1/users/{id}/password.
 type PasswordRequest struct {
 	Password string `json:"password"`
+	// MustChangePassword makes the user change the password at their next
+	// sign-in (default true; ignored for your own account).
+	MustChangePassword *bool `json:"must_change_password,omitempty"`
 }
 
 // Register mounts the routes.
@@ -94,7 +98,8 @@ func Register(r *api.Router, a *app.App) {
 		if _, err := a.Users.GetVisible(req.Context(), p, req.PathValue("id")); err != nil {
 			return err
 		}
-		if err := a.Users.SetPassword(req.Context(), p, req.PathValue("id"), in.Password); err != nil {
+		must := in.MustChangePassword == nil || *in.MustChangePassword
+		if err := a.Users.SetPasswordWith(req.Context(), p, req.PathValue("id"), in.Password, must); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

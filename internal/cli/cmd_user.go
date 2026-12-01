@@ -24,12 +24,13 @@ func newUserCmd(g *globalFlags) *cobra.Command {
 		Use:   "user",
 		Short: "Manage users (accounts and Web login passwords)",
 	}
-	cmd.AddCommand(newUserPasswdCmd(g), newUserAddCmd(g), newUserListCmd(g), newUserDisableCmd(g, true), newUserDisableCmd(g, false))
+	cmd.AddCommand(newUserPasswdCmd(g), newUserAddCmd(g), newUserListCmd(g), newUserDisableCmd(g, true), newUserDisableCmd(g, false),
+		newUserReset2FACmd(g))
 	return cmd
 }
 
 func newUserPasswdCmd(g *globalFlags) *cobra.Command {
-	var fromStdin bool
+	var fromStdin, temporary bool
 	cmd := &cobra.Command{
 		Use:   "passwd [username]",
 		Short: "Set a user's Web login password (default: the admin user)",
@@ -37,7 +38,10 @@ func newUserPasswdCmd(g *globalFlags) *cobra.Command {
 user are signed out. The password is read from the terminal (asked twice), or
 as the first line of standard input with --password-stdin:
 
-  printf '%s\n' "$PASSWORD" | quipu user passwd --password-stdin`,
+  printf '%s\n' "$PASSWORD" | quipu user passwd --password-stdin
+
+With --temporary-password the user must choose a new password at their next
+Web sign-in (use it when you reset someone else's password).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ref := ""
@@ -53,15 +57,19 @@ as the first line of standard input with --password-stdin:
 				if err != nil {
 					return err
 				}
-				if err := a.Users.SetPassword(ctx, domain.SystemPrincipal(), p.UserID, pw); err != nil {
+				if err := a.Users.SetPasswordWith(ctx, domain.SystemPrincipal(), p.UserID, pw, temporary); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Password set for %s; existing Web sessions were signed out.\n", p.Username)
+				if temporary {
+					fmt.Fprintln(cmd.OutOrStdout(), "They must change it at their next sign-in.")
+				}
 				return nil
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&fromStdin, "password-stdin", false, "read the password from the first line of standard input")
+	cmd.Flags().BoolVar(&temporary, "temporary-password", false, "require the user to change the password at their next Web sign-in")
 	return cmd
 }
 

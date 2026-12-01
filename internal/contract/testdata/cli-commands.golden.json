@@ -233,6 +233,11 @@
         "default": "false"
       },
       {
+        "name": "temporary-password",
+        "type": "bool",
+        "default": "true"
+      },
+      {
         "name": "username",
         "type": "string"
       }
@@ -613,6 +618,11 @@
         "name": "password-stdin",
         "type": "bool",
         "default": "false"
+      },
+      {
+        "name": "temporary-password",
+        "type": "bool",
+        "default": "true"
       }
     ]
   },
@@ -643,8 +653,17 @@
         "name": "password-stdin",
         "type": "bool",
         "default": "false"
+      },
+      {
+        "name": "temporary-password",
+        "type": "bool",
+        "default": "false"
       }
     ]
+  },
+  {
+    "path": "quipu user reset-2fa",
+    "use": "reset-2fa \u003cusername\u003e"
   },
   {
     "path": "quipu version",

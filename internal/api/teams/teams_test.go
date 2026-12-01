@@ -167,7 +167,8 @@ func TestUsersEndpoint(t *testing.T) {
 	e := apitest.New(t)
 	alice := e.Login("alice", apitest.Password)
 	var u domain.User
-	alice.Do("POST", "/v1/users", map[string]any{"username": "bob", "email": "bob@example.com", "password": "bob-password-1"}).Want(201).JSON(&u)
+	alice.Do("POST", "/v1/users", map[string]any{"username": "bob", "email": "bob@example.com", "password": "bob-password-1",
+		"must_change_password": false}).Want(201).JSON(&u)
 	if u.Username != "bob" || !u.HasPassword || u.IsAdmin {
 		t.Fatalf("created = %+v", u)
 	}

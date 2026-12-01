@@ -5,6 +5,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Sentinel error kinds. Use errors.Is to test; the transport layers map them
@@ -15,7 +16,22 @@ var (
 	ErrConflict        = errors.New("conflict")
 	ErrForbidden       = errors.New("forbidden")
 	ErrUnauthenticated = errors.New("unauthenticated")
+	ErrRateLimited     = errors.New("rate limited")
 )
+
+// RateLimitError is an ErrRateLimited error that says when to retry.
+type RateLimitError struct {
+	Msg  string
+	Wait time.Duration
+}
+
+func (e *RateLimitError) Error() string { return e.Msg }
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
+
+// RateLimited returns an ErrRateLimited error; retry after wait.
+func RateLimited(wait time.Duration, format string, args ...any) error {
+	return &RateLimitError{Msg: fmt.Sprintf(format, args...), Wait: wait}
+}
 
 // Error is a domain error with a human-readable message and a sentinel kind.
 // Field, when set, names the request field the error is about (validation

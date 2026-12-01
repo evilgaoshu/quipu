@@ -35,6 +35,30 @@
 </div>
 {{template "foot"}}{{end}}
 
+{{define "login_2fa"}}{{template "head" "Two-factor authentication"}}
+<div class="card">
+  <h1>Two-factor authentication</h1>
+  <p class="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+  {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/oauth/login/2fa">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="return" value="{{.Return}}">
+    <input type="hidden" name="mfa_token" value="{{.MFAToken}}">
+    <label for="code">Authentication code</label>
+    <input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus maxlength="32">
+    <div class="btn-row"><button class="btn btn-primary" type="submit">Verify</button></div>
+  </form>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "setup"}}{{template "head" .Title}}
+<div class="card">
+  <h1>{{.Title}}</h1>
+  <p>{{.Message}}</p>
+  <p class="muted">Open the <a href="/">Quipu Web UI</a>, complete the steps shown there, then start the connection again from your client.</p>
+</div>
+{{template "foot"}}{{end}}
+
 {{define "consent"}}{{template "head" "Authorize"}}
 <div class="card">
   <h1>Connect {{.ClientName}}?</h1>

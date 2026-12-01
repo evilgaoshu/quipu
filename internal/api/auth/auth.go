@@ -12,6 +12,13 @@
 //     send X-CSRF-Token equal to the session's csrf_token (returned by login
 //     and GET /v1/auth/me). Bearer-authenticated requests need no token.
 //   - Login failures are rate limited per client IP and per username.
+//   - Login CSRF: the login endpoints accept only application/json bodies
+//     from same-origin pages (Origin / Sec-Fetch-Site).
+//   - Users with two-factor authentication get a challenge (202) instead of
+//     a session; POST /v1/auth/login/2fa (internal/api/mfa) completes it.
+//   - A session whose user must change their password or enrol in
+//     two-factor authentication (service.WebSession.RequiredActions) can
+//     only reach the endpoints that do that, plus /v1/auth/me and logout.
 package auth
 
 import (
@@ -70,7 +77,40 @@ func SessionAuthenticator(r *http.Request, a *app.App) (*domain.Principal, error
 				"missing or invalid %s header (get the token from POST /v1/auth/login or GET /v1/auth/me)", CSRFHeader)
 		}
 	}
+	if len(sess.RequiredActions) > 0 && !allowedWhileRestricted(r) {
+		return nil, RequiredActionError(sess.RequiredActions[0])
+	}
 	return p, nil
+}
+
+// Error codes of requests refused until a required action is done.
+const (
+	CodePasswordChangeRequired = "password_change_required"
+	CodeMFAEnrollmentRequired  = "mfa_enrollment_required"
+)
+
+// RequiredActionError is the 403 for a session with a pending required
+// action.
+func RequiredActionError(action string) error {
+	if action == service.ActionEnroll2FA {
+		return api.Errorf(http.StatusForbidden, CodeMFAEnrollmentRequired,
+			"set up two-factor authentication first (POST /v1/auth/2fa/setup); this server requires it")
+	}
+	return api.Errorf(http.StatusForbidden, CodePasswordChangeRequired,
+		"change your password first (POST /v1/auth/password)")
+}
+
+// allowedWhileRestricted lists what a session with required actions may
+// call: who am I, password change, two-factor enrolment (and logout, which
+// is public).
+func allowedWhileRestricted(r *http.Request) bool {
+	switch p := r.URL.Path; {
+	case p == "/v1/auth/me", p == "/v1/auth/password":
+		return true
+	case p == "/v1/auth/2fa", p == "/v1/auth/2fa/setup", p == "/v1/auth/2fa/confirm":
+		return true
+	}
+	return false
 }
 
 func safeMethod(m string) bool {
@@ -88,6 +128,27 @@ type LoginResponse struct {
 	User      *domain.User `json:"user"`
 	CSRFToken string       `json:"csrf_token"`
 	ExpiresAt time.Time    `json:"expires_at"`
+	// RequiredActions lists what the user must do before using the session
+	// for anything else: "change_password", "enroll_2fa".
+	RequiredActions []string `json:"required_actions,omitempty"`
+}
+
+// LoginChallenge is the 202 body of a login that needs a second factor.
+type LoginChallenge struct {
+	// MFARequired is always true; it tells the response apart from a
+	// LoginResponse.
+	MFARequired bool `json:"mfa_required"`
+	// MFAToken identifies this sign-in in POST /v1/auth/login/2fa.
+	MFAToken  string    `json:"mfa_token"`
+	ExpiresAt time.Time `json:"expires_at"`
+	// Methods are the accepted second factors: "totp", "recovery_code".
+	Methods []string `json:"methods"`
+}
+
+// NewLoginResponse builds the body of a successful login.
+func NewLoginResponse(res *service.LoginResult) LoginResponse {
+	return LoginResponse{User: res.User, CSRFToken: res.Session.CSRFToken, ExpiresAt: res.Session.ExpiresAt,
+		RequiredActions: res.Session.RequiredActions}
 }
 
 // MeResponse is the body of GET /v1/auth/me.
@@ -98,6 +159,9 @@ type MeResponse struct {
 	// CSRFToken is present only for cookie (Web session) authentication.
 	CSRFToken string     `json:"csrf_token,omitempty"`
 	ExpiresAt *time.Time `json:"session_expires_at,omitempty"`
+	// RequiredActions is set for a session that must change its password or
+	// enrol in two-factor authentication first.
+	RequiredActions []string `json:"required_actions,omitempty"`
 }
 
 // PasswordRequest is the body of POST /v1/auth/password.
@@ -112,6 +176,9 @@ func Register(r *api.Router, a *app.App) {
 	byUser := newLimiter(userBurst, userEvery)
 
 	r.Handle("POST /v1/auth/login", func(w http.ResponseWriter, req *http.Request) error {
+		if err := api.RequireJSONSameOrigin(req, a.Config.Server.PublicURL); err != nil {
+			return err
+		}
 		var in LoginRequest
 		if err := api.DecodeJSON(w, req, &in); err != nil {
 			return err
@@ -137,9 +204,14 @@ func Register(r *api.Router, a *app.App) {
 			return err
 		}
 		byUser.reset(userKey)
-		http.SetCookie(w, sessionCookie(req, a, res.Token, res.Session.HardExpiresAt))
 		w.Header().Set("Cache-Control", "no-store")
-		api.WriteJSON(w, http.StatusOK, LoginResponse{User: res.User, CSRFToken: res.Session.CSRFToken, ExpiresAt: res.Session.ExpiresAt})
+		if res.Challenge != nil {
+			api.WriteJSON(w, http.StatusAccepted, LoginChallenge{MFARequired: true, MFAToken: res.Challenge.Token,
+				ExpiresAt: res.Challenge.ExpiresAt, Methods: []string{"totp", "recovery_code"}})
+			return nil
+		}
+		http.SetCookie(w, sessionCookie(req, a, res.Token, res.Session.HardExpiresAt))
+		api.WriteJSON(w, http.StatusOK, NewLoginResponse(res))
 		return nil
 	}, api.Public())
 
@@ -179,6 +251,7 @@ func Register(r *api.Router, a *app.App) {
 			resp.User = u
 			if sess := currentSession(req, a); sess != nil {
 				resp.CSRFToken, resp.ExpiresAt = sess.CSRFToken, &sess.ExpiresAt
+				resp.RequiredActions = sess.RequiredActions
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")

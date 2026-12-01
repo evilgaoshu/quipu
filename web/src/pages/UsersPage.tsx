@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { users as api } from '../api/endpoints'
+import { twoFactor, users as api } from '../api/endpoints'
 import { qk, useMe, useUsers } from '../api/queries'
 import type { User } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
@@ -97,6 +97,7 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false)
   const [pending, setPending] = useState<{ user: User; action: 'disable' | 'admin' | 'unadmin' } | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
+  const [resetting2fa, setResetting2fa] = useState<User | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const meId = me.data?.principal.user_id
 
@@ -165,7 +166,14 @@ export function UsersPage() {
                     <td>{u.is_admin ? <Badge tone="red">{t('users.admin')}</Badge> : <span className="muted small">{t('users.user')}</span>}</td>
                     <td>
                       {u.disabled_at ? <Badge tone="muted">{t('users.disabled')}</Badge> : <Badge tone="green">{t('agents.active')}</Badge>}
+                      {u.totp_enabled ? (
+                        <>
+                          {' '}
+                          <Badge tone="indigo">{t('users.mfaBadge')}</Badge>
+                        </>
+                      ) : null}
                       {!u.has_password ? <div className="muted small">{t('users.noPassword')}</div> : null}
+                      {u.must_change_password ? <div className="muted small">{t('users.mustChange')}</div> : null}
                     </td>
                     <td className="nowrap">
                       <Time iso={u.created_at} />
@@ -186,6 +194,11 @@ export function UsersPage() {
                         >
                           {t('users.resetPassword')}
                         </button>
+                        {u.totp_enabled && !self ? (
+                          <button type="button" className="btn btn-sm" onClick={() => setResetting2fa(u)} aria-label={t('users.reset2faLabel', { name: u.username })}>
+                            {t('users.reset2fa')}
+                          </button>
+                        ) : null}
                         {u.disabled_at ? (
                           <button type="button" className="btn btn-sm" onClick={() => enable.mutate(u)} disabled={enable.isPending} aria-label={t('users.enableLabel', { name: u.username })}>
                             {t('agent.enable')}
@@ -226,6 +239,20 @@ export function UsersPage() {
           await api.update(user.id, action === 'disable' ? { disabled: true } : { is_admin: action === 'admin' })
           void qc.invalidateQueries({ queryKey: qk.users })
           toast(action === 'disable' ? t('users.disabledToast', { name: user.username }) : t('users.saved'))
+        }}
+      />
+
+      <ConfirmDialog
+        open={resetting2fa !== null}
+        onOpenChange={(o) => !o && setResetting2fa(null)}
+        title={t('users.reset2faTitle', { name: resetting2fa?.username ?? '' })}
+        body={t('users.reset2faBody')}
+        confirmLabel={t('users.reset2fa')}
+        danger
+        onConfirm={async () => {
+          await twoFactor.reset(resetting2fa!.id)
+          void qc.invalidateQueries({ queryKey: qk.users })
+          toast(t('users.reset2faDone', { name: resetting2fa!.username }))
         }}
       />
 

@@ -452,3 +452,12 @@ input[type="file"] { padding: 5px 8px; }
 .dropped li { display: grid; gap: 2px; padding: 6px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); font-size: .88rem; }
 .threshold { margin: 0 0 8px; }
 @media (max-width: 640px) { .relation-form { grid-template-columns: 1fr; } }
+
+/* Two-factor authentication (account security) */
+.login-card-wide { width: min(520px, 100%); }
+.mfa-setup { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin: 10px 0 14px; }
+.qr-code { display: block; width: 200px; height: 200px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; }
+.qr-placeholder { background: var(--surface); }
+.secret-key { word-break: break-all; font-size: .95rem; letter-spacing: .04em; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; list-style: none; padding: 10px 14px; margin: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }

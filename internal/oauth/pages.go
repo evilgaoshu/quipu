@@ -36,6 +36,15 @@ type LoginPage struct {
 	ClientName string
 }
 
+// SecondFactorPage is the data of the sign-in page's second step (users with
+// two-factor authentication).
+type SecondFactorPage struct {
+	Return   string
+	CSRF     string
+	MFAToken string
+	Error    string
+}
+
 // ConsentPage is the data of the consent page.
 type ConsentPage struct {
 	Username          string

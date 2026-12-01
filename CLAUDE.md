@@ -50,6 +50,7 @@ internal/cli          cobra 子命令，每个命令一个 cmd_<name>.go
 internal/buildinfo    版本信息（ldflags 注入）
 internal/contract     接口冻结测试（REST ↔ docs/openapi.yaml、MCP 工具与 CLI 命令树快照）
 site/docsgen          文档站生成器（quipumem.com/docs，独立 Go module）
+internal/totp         TOTP/HOTP（RFC 6238/4226）与 otpauth URI；2FA 业务在 internal/service/mfa.go，REST 在 internal/api/mfa
 internal/textseg      FTS 切分：CJK 连续串转重叠 bigram；查询必须用 textseg.MatchQuery（词之间 AND）
 web/  site/  evals/  docs/  integrations/
 ```
@@ -78,7 +79,7 @@ web/  site/  evals/  docs/  integrations/
 | 0050–0059 | Web UI（登录会话等） |
 | 0060–0069 | v0.3 后端：统计、记忆衰减、记忆关系（0060 memory_relations、0061 stats） |
 | 0070–0079 | v1.0 MCP OAuth 授权服务器与多机登录（0070 oauth：clients、grants、codes、tokens；`internal/oauth`） |
-| 0080–0089 | v1.1 管理后台安全：两步验证、强制改密、会话管理（#61–#63） |
+| 0080–0089 | v1.1 管理后台安全：两步验证、强制改密、会话管理（#61–#63；0080 user_security：users.must_change_password、user_totp、user_recovery_codes、instance_settings） |
 | 0090–0099 | v1.1 Qdrant 一等支持（#59） |
 | 0100+ | 之后按需分配，先在此表登记 |
 

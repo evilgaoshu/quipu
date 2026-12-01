@@ -47,6 +47,7 @@ var defaultEmbedModel = map[string]string{
 type initFlags struct {
 	username       string
 	passwordStdin  bool
+	temporaryPW    bool
 	nonInteractive bool
 	provider       string
 	baseURL        string
@@ -80,7 +81,9 @@ Non-interactive use (scripts, CI): pass everything as flags or environment
 variables; nothing is asked when standard input is not a terminal or with
 --non-interactive.
 
-  QUIPU_ADMIN_PASSWORD        admin password (or QUIPU_ADMIN_PASSWORD_FILE, or --password-stdin)
+  QUIPU_ADMIN_PASSWORD        admin password (or QUIPU_ADMIN_PASSWORD_FILE, or --password-stdin);
+                              temporary: changed at the first Web sign-in unless
+                              --temporary-password=false or QUIPU_ADMIN_PASSWORD_TEMPORARY=false
   QUIPU_INIT_PROVIDER         openai | gemini | none          (--provider)
   QUIPU_INIT_BASE_URL         provider base URL                (--base-url)
   QUIPU_INIT_API_KEY          provider API key (environment only, never a flag)
@@ -98,6 +101,8 @@ Example:
 	fl := cmd.Flags()
 	fl.StringVar(&f.username, "username", "", "admin username (default: your OS username, or \"admin\")")
 	fl.BoolVar(&f.passwordStdin, "password-stdin", false, "read the admin's Web login password from the first line of standard input")
+	fl.BoolVar(&f.temporaryPW, "temporary-password", adminPasswordTemporaryDefault(),
+		"require the admin to change a password from --password-stdin or $"+envAdminPassword+" at the first Web sign-in (default $"+envAdminPasswordTemporary+", else true)")
 	fl.BoolVar(&f.nonInteractive, "non-interactive", false, "never prompt; take everything from flags and environment variables")
 	fl.StringVar(&f.provider, "provider", "", "model provider: openai, gemini or none (default $"+envInitProvider+")")
 	fl.StringVar(&f.baseURL, "base-url", "", "provider base URL (default $"+envInitBaseURL+", else the provider's public API)")
@@ -187,8 +192,11 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 // $QUIPU_ADMIN_PASSWORD or an interactive prompt, and describes the result.
 func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, f initFlags, interactive bool) (string, error) {
 	ctx := cmd.Context()
-	set := func(pw string) error {
-		return a.Users.SetPassword(ctx, domain.SystemPrincipal(), res.User.ID, pw)
+	// A password from standard input or the environment is an initial one
+	// (scripts, containers): by default it must be changed at the first
+	// sign-in. One typed at the prompt was chosen by the admin themself.
+	set := func(pw string, initial bool) error {
+		return a.Users.SetPasswordWith(ctx, domain.SystemPrincipal(), res.User.ID, pw, initial && f.temporaryPW)
 	}
 	switch {
 	case f.passwordStdin:
@@ -196,10 +204,10 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 		if err != nil {
 			return "", err
 		}
-		if err := set(pw); err != nil {
+		if err := set(pw, true); err != nil {
 			return "", err
 		}
-		return "set", nil
+		return temporaryState("set", f.temporaryPW), nil
 	case res.User.HasPassword:
 		return "set", nil
 	}
@@ -212,10 +220,10 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 		if err := service.ValidatePassword(envPW); err != nil {
 			return "", fmt.Errorf("%s: %w", envAdminPassword, err)
 		}
-		if err := set(envPW); err != nil {
+		if err := set(envPW, true); err != nil {
 			return "", err
 		}
-		return "set (from the environment)", nil
+		return temporaryState("set (from the environment)", f.temporaryPW), nil
 	case interactive:
 		pw, err := readPassword(cmd, false, fmt.Sprintf("Web login password for %s (empty to skip): ", res.User.Username), true)
 		switch {
@@ -224,13 +232,20 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 		case err != nil:
 			return "", err
 		}
-		if err := set(pw); err != nil {
+		if err := set(pw, false); err != nil {
 			return "", err
 		}
 		return "set", nil
 	default:
 		return "not set (run `quipu user passwd`, or init with --password-stdin or " + envAdminPassword + ")", nil
 	}
+}
+
+func temporaryState(s string, temporary bool) string {
+	if temporary {
+		return s + "; change it at the first Web sign-in"
+	}
+	return s
 }
 
 // prompter asks the user for values (nil: non-interactive).

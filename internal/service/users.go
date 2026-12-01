@@ -162,17 +162,31 @@ func (s *UserService) DefaultUser(ctx context.Context) (*domain.User, error) {
 // Allowed for the system principal (local CLI), instance admins, and the user
 // themself. All of the user's Web sessions are signed out.
 func (s *UserService) SetPassword(ctx context.Context, p *domain.Principal, userID, password string) error {
+	return s.SetPasswordWith(ctx, p, userID, password, false)
+}
+
+// SetPasswordWith is SetPassword that also sets whether the user must change
+// the password at their next sign-in (an initial or temporary password
+// chosen by someone else). Users never mark their own password.
+func (s *UserService) SetPasswordWith(ctx context.Context, p *domain.Principal, userID, password string, mustChange bool) error {
 	if err := requireUser(p); err != nil {
 		return err
 	}
 	if p.Type != domain.ActorSystem && !p.IsAdmin && p.UserID != userID {
 		return domain.Forbiddenf("only an administrator can set another user's password")
 	}
-	return s.setPassword(ctx, p, userID, password, "")
+	if p.Type == domain.ActorUser && p.UserID == userID {
+		mustChange = false
+	}
+	return s.setPassword(ctx, p, userID, password, "", mustChange)
 }
 
-func (s *UserService) setPassword(ctx context.Context, p *domain.Principal, userID, password, keepSessionID string) error {
-	if err := ValidatePassword(password); err != nil {
+func (s *UserService) setPassword(ctx context.Context, p *domain.Principal, userID, password, keepSessionID string, mustChange bool) error {
+	u, err := s.st.GetUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := ValidatePasswordFor(u.Username, password); err != nil {
 		return err
 	}
 	hash, err := HashPassword(password)
@@ -183,11 +197,18 @@ func (s *UserService) setPassword(ctx context.Context, p *domain.Principal, user
 		if err := q.SetPasswordHash(ctx, userID, hash); err != nil {
 			return err
 		}
+		if err := q.SetMustChangePassword(ctx, userID, mustChange); err != nil {
+			return err
+		}
 		n, err := q.DeleteUserWebSessions(ctx, userID, keepSessionID)
 		if err != nil {
 			return err
 		}
-		return s.audit(ctx, q, p, "user.password", "user", userID, "", map[string]any{"sessions_revoked": n})
+		meta := map[string]any{"sessions_revoked": n}
+		if mustChange {
+			meta["must_change_password"] = true
+		}
+		return s.audit(ctx, q, p, "user.password", "user", userID, "", meta)
 	})
 }
 

@@ -27,6 +27,9 @@ type AdminCreateUserInput struct {
 	IsAdmin     bool   `json:"is_admin,omitempty"`
 	// Password, when set, enables Web login right away.
 	Password string `json:"password,omitempty"`
+	// MustChangePassword makes the user change Password at their first
+	// sign-in. Default true when a password is given.
+	MustChangePassword *bool `json:"must_change_password,omitempty"`
 }
 
 // CreateWithProject creates a user together with their default personal
@@ -37,7 +40,7 @@ func (s *UserService) CreateWithProject(ctx context.Context, p *domain.Principal
 	}
 	hash := ""
 	if in.Password != "" {
-		if err := ValidatePassword(in.Password); err != nil {
+		if err := ValidatePasswordFor(in.Username, in.Password); err != nil {
 			return nil, err
 		}
 		h, err := HashPassword(in.Password)
@@ -61,12 +64,16 @@ func (s *UserService) CreateWithProject(ctx context.Context, p *domain.Principal
 				return err
 			}
 			u.HasPassword = true
+			u.MustChangePassword = in.MustChangePassword == nil || *in.MustChangePassword
+			if err := q.SetMustChangePassword(ctx, u.ID, u.MustChangePassword); err != nil {
+				return err
+			}
 		}
 		if err := createDefaultProject(ctx, q, u); err != nil {
 			return err
 		}
 		return s.audit(ctx, q, p, "user.create", "user", u.ID, "", map[string]any{"username": u.Username,
-			"is_admin": u.IsAdmin, "password_set": hash != ""})
+			"is_admin": u.IsAdmin, "password_set": hash != "", "must_change_password": u.MustChangePassword})
 	})
 	if err != nil {
 		return nil, err
@@ -87,7 +94,7 @@ type ListUsersInput struct {
 
 // List returns users. Administrators see every user with all fields; other
 // users see themselves and the members of their teams, without e-mail
-// addresses and password state. Agents cannot list users.
+// addresses, password and two-factor state. Agents cannot list users.
 func (s *UserService) List(ctx context.Context, p *domain.Principal, in ListUsersInput) ([]*domain.User, error) {
 	if err := requireUser(p); err != nil {
 		return nil, err
@@ -119,7 +126,7 @@ func (s *UserService) List(ctx context.Context, p *domain.Principal, in ListUser
 			}
 			if u.ID != p.UserID {
 				cp := *u
-				cp.Email, cp.HasPassword = "", false
+				cp.Email, cp.HasPassword, cp.MustChangePassword, cp.TOTPEnabled = "", false, false, false
 				u = &cp
 			}
 		}

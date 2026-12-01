@@ -28,6 +28,7 @@ import type {
 import { defaultSettings, hash, nextId, nowISO, refreshDerived, refreshIndex, type MockDB } from './db'
 import { createV02Handlers } from './handlers_v02'
 import { createV03Handlers } from './handlers_v03'
+import { createMFAHandlers, requiredActions } from './handlers_mfa'
 import { access, body, conflict, err, invalid, noContent, notFound, page } from './respond'
 
 export type Ctx = { db: MockDB; latency: number }
@@ -92,6 +93,7 @@ export function createHandlers(ctx: Ctx) {
   return [
     // v0.3 first: it refines a few v0.2 routes (injection log, sessions).
     ...createV03Handlers({ db, route, me }),
+    ...createMFAHandlers({ db, route }),
 
     // ---- auth ---------------------------------------------------------------
     http.post(
@@ -106,9 +108,22 @@ export function createHandlers(ctx: Ctx) {
           return err(401, 'unauthenticated', 'invalid username or password')
         }
         db.failedLogins = 0
+        if (db.mfa[u.id]?.enabled) {
+          db.mfaChallenge = { token: `qm_${nextId(db)}`, userId: u.id }
+          return HttpResponse.json(
+            { mfa_required: true, mfa_token: db.mfaChallenge.token, expires_at: new Date(Date.now() + 5 * 60e3).toISOString(), methods: ['totp', 'recovery_code'] },
+            { status: 202 },
+          )
+        }
         db.user = u
         db.session.loggedIn = true
-        return HttpResponse.json({ user: db.user, csrf_token: db.session.csrf, expires_at: new Date(Date.now() + 30 * 864e5).toISOString() })
+        const required_actions = requiredActions(db)
+        return HttpResponse.json({
+          user: db.user,
+          csrf_token: db.session.csrf,
+          expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+          ...(required_actions.length ? { required_actions } : {}),
+        })
       }, { public: true }),
     ),
     http.post(
@@ -127,6 +142,7 @@ export function createHandlers(ctx: Ctx) {
           principal: { type: 'user', user_id: db.user.id, username: db.user.username, is_admin: db.user.is_admin },
           user: db.user,
           csrf_token: db.session.csrf,
+          ...(requiredActions(db).length ? { required_actions: requiredActions(db) } : {}),
         })
       }, { public: true }),
     ),

@@ -8,7 +8,8 @@ import (
 )
 
 const userCols = `id, username, display_name, COALESCE(email, ''), password_hash IS NOT NULL,
-	is_admin, created_at, updated_at, disabled_at`
+	is_admin, created_at, updated_at, disabled_at, must_change_password,
+	EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = users.id AND t.confirmed_at IS NOT NULL)`
 
 func scanUser(sc interface{ Scan(...any) error }) (*domain.User, error) {
 	var (
@@ -17,7 +18,8 @@ func scanUser(sc interface{ Scan(...any) error }) (*domain.User, error) {
 		disabled           sql.NullString
 		isAdmin, hasPasswd bool
 	)
-	if err := sc.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &hasPasswd, &isAdmin, &created, &updated, &disabled); err != nil {
+	if err := sc.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &hasPasswd, &isAdmin, &created, &updated, &disabled,
+		&u.MustChangePassword, &u.TOTPEnabled); err != nil {
 		return nil, err
 	}
 	u.IsAdmin, u.HasPassword = isAdmin, hasPasswd

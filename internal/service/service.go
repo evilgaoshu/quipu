@@ -25,6 +25,7 @@ type Services struct {
 	Grants   *GrantService
 	Reviews  *ReviewService
 	Sessions *SessionService
+	MFA      *MFAService
 }
 
 // New wires the services.
@@ -36,6 +37,7 @@ func New(st *store.Store, az *authz.Authorizer, log *slog.Logger) *Services {
 	users := &UserService{base: b}
 	memories := &MemoryService{base: b}
 	memories.names = users.ActorNames
+	mfa := newMFAService(b)
 	return &Services{
 		Users:    users,
 		Projects: &ProjectService{base: b},
@@ -43,7 +45,8 @@ func New(st *store.Store, az *authz.Authorizer, log *slog.Logger) *Services {
 		Agents:   &AgentService{base: b},
 		Grants:   &GrantService{base: b},
 		Reviews:  &ReviewService{base: b, mem: memories},
-		Sessions: &SessionService{base: b, users: users},
+		Sessions: &SessionService{base: b, users: users, mfa: mfa},
+		MFA:      mfa,
 	}
 }
 

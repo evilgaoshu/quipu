@@ -1,8 +1,10 @@
 package service
 
 import (
+	"bufio"
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"runtime"
@@ -45,7 +47,23 @@ func argonKey(pw, salt []byte, time, memory uint32, threads uint8, keyLen uint32
 	return argon2.IDKey(pw, salt, time, memory, threads, keyLen)
 }
 
-// ValidatePassword checks the password policy.
+//go:embed common_passwords.txt
+var commonPasswordsTxt string
+
+// commonPasswords is the set of well-known passwords that are refused.
+var commonPasswords = sync.OnceValue(func() map[string]bool {
+	m := map[string]bool{}
+	sc := bufio.NewScanner(strings.NewReader(commonPasswordsTxt))
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" && !strings.HasPrefix(l, "#") {
+			m[strings.ToLower(l)] = true
+		}
+	}
+	return m
+})
+
+// ValidatePassword checks the password policy: 8–256 characters, not blank,
+// and not one of the most common passwords.
 func ValidatePassword(pw string) error {
 	n := utf8.RuneCountInString(pw)
 	switch {
@@ -57,8 +75,33 @@ func ValidatePassword(pw string) error {
 		return domain.InvalidFieldf("password", "password must be at most %d characters", MaxPasswordLen)
 	case strings.TrimSpace(pw) == "":
 		return domain.InvalidFieldf("password", "password must not be blank")
+	case commonPasswords()[strings.ToLower(strings.TrimSpace(pw))]:
+		return domain.InvalidFieldf("password", "this password is too common; choose another")
 	}
 	return nil
+}
+
+// ValidatePasswordFor checks the password policy for a user: in addition to
+// ValidatePassword, the password must not be the username (in any case,
+// forwards or backwards).
+func ValidatePasswordFor(username, pw string) error {
+	if err := ValidatePassword(pw); err != nil {
+		return err
+	}
+	u := strings.ToLower(strings.TrimSpace(username))
+	p := strings.ToLower(strings.TrimSpace(pw))
+	if u != "" && (p == u || p == reverse(u)) {
+		return domain.InvalidFieldf("password", "password must not be the username")
+	}
+	return nil
+}
+
+func reverse(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
 }
 
 // HashPassword returns an argon2id hash in PHC string format

@@ -29,9 +29,16 @@ export interface User {
   created_at: ISODate
   updated_at: ISODate
   disabled_at?: ISODate
+  /** The password was set by someone else and must be changed at the next sign-in. */
+  must_change_password?: boolean
+  /** Two-factor authentication is enabled. */
+  totp_enabled?: boolean
 }
 
 // ---- auth -----------------------------------------------------------------
+
+/** What a session must do before anything else. */
+export type RequiredAction = 'change_password' | 'enroll_2fa'
 
 export interface LoginRequest {
   username: string
@@ -41,6 +48,33 @@ export interface LoginResponse {
   user: User
   csrf_token: string
   expires_at?: ISODate
+  required_actions?: RequiredAction[]
+}
+/** 202 from POST /v1/auth/login: the user has two-factor authentication. */
+export interface LoginChallenge {
+  mfa_required: true
+  mfa_token: string
+  expires_at: ISODate
+  methods: ('totp' | 'recovery_code')[]
+}
+export interface TwoFactorStatus {
+  enabled: boolean
+  enabled_at?: ISODate
+  pending?: boolean
+  recovery_codes_remaining: number
+  required: boolean
+}
+export interface TwoFactorSetup {
+  secret: string
+  otpauth_uri: string
+  issuer: string
+  account: string
+  algorithm: string
+  digits: number
+  period: number
+}
+export interface SecuritySettings {
+  require_2fa: boolean
 }
 export interface MeResponse {
   principal: Principal
@@ -48,6 +82,7 @@ export interface MeResponse {
   agent?: Agent
   csrf_token?: string
   session_expires_at?: ISODate
+  required_actions?: RequiredAction[]
 }
 
 // ---- common ---------------------------------------------------------------
@@ -585,6 +620,8 @@ export interface CreateUserRequest {
   email?: string
   is_admin?: boolean
   password?: string
+  /** Default true when a password is given. */
+  must_change_password?: boolean
 }
 export interface UpdateUserRequest {
   display_name?: string

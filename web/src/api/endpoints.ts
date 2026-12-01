@@ -41,9 +41,13 @@ import type {
   Grant,
   GrantEntry,
   IndexStatus,
+  LoginChallenge,
   LoginRequest,
   LoginResponse,
   MeResponse,
+  SecuritySettings,
+  TwoFactorSetup,
+  TwoFactorStatus,
   Memory,
   MemoryFilters,
   MemoryVersion,
@@ -85,8 +89,15 @@ async function list<T>(path: string): Promise<T[]> {
 // ---- auth -----------------------------------------------------------------
 
 export const auth = {
-  async login(body: LoginRequest): Promise<LoginResponse> {
-    const res = await request<LoginResponse>('POST', '/v1/auth/login', { body, skipAuthRedirect: true })
+  /** Signs in, or returns a challenge when the user has two-factor authentication. */
+  async login(body: LoginRequest): Promise<LoginResponse | LoginChallenge> {
+    const res = await request<LoginResponse | LoginChallenge>('POST', '/v1/auth/login', { body, skipAuthRedirect: true })
+    if (!('mfa_required' in res)) setCsrfToken(res.csrf_token)
+    return res
+  },
+  /** Completes a sign-in with a TOTP or recovery code. */
+  async loginSecondFactor(body: { mfa_token: string; code: string }): Promise<LoginResponse> {
+    const res = await request<LoginResponse>('POST', '/v1/auth/login/2fa', { body, skipAuthRedirect: true })
     setCsrfToken(res.csrf_token)
     return res
   },
@@ -110,6 +121,36 @@ export const auth = {
   },
   changePassword(body: { old_password: string; new_password: string }): Promise<void> {
     return request('POST', '/v1/auth/password', { body })
+  },
+}
+
+// ---- two-factor authentication (v1.1) ---------------------------------------
+
+export const twoFactor = {
+  status(): Promise<TwoFactorStatus> {
+    return request('GET', '/v1/auth/2fa')
+  },
+  setup(password: string): Promise<TwoFactorSetup> {
+    return request('POST', '/v1/auth/2fa/setup', { body: { password } })
+  },
+  async confirm(code: string): Promise<string[]> {
+    return (await request<{ recovery_codes: string[] }>('POST', '/v1/auth/2fa/confirm', { body: { code } })).recovery_codes
+  },
+  disable(password: string, code: string): Promise<void> {
+    return request('POST', '/v1/auth/2fa/disable', { body: { password, code } })
+  },
+  async regenerate(password: string, code: string): Promise<string[]> {
+    return (await request<{ recovery_codes: string[] }>('POST', '/v1/auth/2fa/recovery-codes', { body: { password, code } })).recovery_codes
+  },
+  /** Administrators: another user's lost device. */
+  reset(userId: string): Promise<void> {
+    return request('DELETE', `/v1/users/${enc(userId)}/2fa`)
+  },
+  securitySettings(): Promise<SecuritySettings> {
+    return request('GET', '/v1/settings/security')
+  },
+  updateSecuritySettings(body: SecuritySettings): Promise<SecuritySettings> {
+    return request('PUT', '/v1/settings/security', { body })
   },
 }
 
@@ -334,7 +375,7 @@ export const users = {
   update(id: string, body: UpdateUserRequest): Promise<User> {
     return request('PATCH', `/v1/users/${enc(id)}`, { body })
   },
-  /** Admins only; signs the user out everywhere. */
+  /** Admins only; signs the user out everywhere. The user must change it at their next sign-in. */
   setPassword(id: string, password: string): Promise<void> {
     return request('POST', `/v1/users/${enc(id)}/password`, { body: { password } })
   },

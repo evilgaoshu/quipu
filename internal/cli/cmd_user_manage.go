@@ -18,8 +18,8 @@ import (
 
 func newUserAddCmd(g *globalFlags) *cobra.Command {
 	var (
-		displayName, email string
-		admin, pwStdin     bool
+		displayName, email        string
+		admin, pwStdin, temporary bool
 	)
 	cmd := &cobra.Command{
 		Use:   "add <username>",
@@ -27,7 +27,9 @@ func newUserAddCmd(g *globalFlags) *cobra.Command {
 		Long: `Create a user and their default personal project. Give the password with
 --password-stdin (first line of standard input), or set it later with
 ` + "`quipu user passwd <username>`" + `. Users without a password cannot log in
-to the Web UI but can still own agents.`,
+to the Web UI but can still own agents. A password given here is temporary by
+default: the user chooses their own at the first Web sign-in
+(--temporary-password=false to keep it).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pw := ""
@@ -40,6 +42,7 @@ to the Web UI but can still own agents.`,
 			return withApp(g, cmd, func(ctx context.Context, a *app.App) error {
 				u, err := a.Users.CreateWithProject(ctx, domain.SystemPrincipal(), service.AdminCreateUserInput{
 					Username: args[0], DisplayName: displayName, Email: email, IsAdmin: admin, Password: pw,
+					MustChangePassword: &temporary,
 				})
 				if err != nil {
 					return err
@@ -47,6 +50,9 @@ to the Web UI but can still own agents.`,
 				state := "no password (run `quipu user passwd " + u.Username + "`)"
 				if u.HasPassword {
 					state = "password set"
+					if u.MustChangePassword {
+						state += " (must be changed at the first sign-in)"
+					}
 				}
 				role := "user"
 				if u.IsAdmin {
@@ -62,6 +68,7 @@ to the Web UI but can still own agents.`,
 	f.StringVar(&email, "email", "", "e-mail address")
 	f.BoolVar(&admin, "admin", false, "make the user an instance administrator")
 	f.BoolVar(&pwStdin, "password-stdin", false, "read the Web login password from the first line of standard input")
+	f.BoolVar(&temporary, "temporary-password", true, "require the user to change the password at their first Web sign-in")
 	return cmd
 }
 
@@ -84,13 +91,14 @@ func newUserListCmd(g *globalFlags) *cobra.Command {
 					return enc.Encode(users)
 				}
 				tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "USERNAME\tID\tADMIN\tPASSWORD\tSTATUS\tDISPLAY NAME")
+				fmt.Fprintln(tw, "USERNAME\tID\tADMIN\tPASSWORD\t2FA\tSTATUS\tDISPLAY NAME")
 				for _, u := range users {
 					status := "active"
 					if u.DisabledAt != nil {
 						status = "disabled"
 					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", u.Username, u.ID, yesNo(u.IsAdmin), yesNo(u.HasPassword), status, u.DisplayName)
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", u.Username, u.ID, yesNo(u.IsAdmin), yesNo(u.HasPassword),
+						yesNo(u.TOTPEnabled), status, u.DisplayName)
 				}
 				return tw.Flush()
 			})

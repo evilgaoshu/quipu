@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
@@ -75,6 +77,8 @@ func toAPIError(err error) (*Error, bool) {
 		return &Error{Status: http.StatusNotFound, Code: CodeNotFound, Message: msg}, false
 	case errors.Is(err, domain.ErrConflict):
 		return &Error{Status: http.StatusConflict, Code: CodeConflict, Message: msg}, false
+	case errors.Is(err, domain.ErrRateLimited):
+		return &Error{Status: http.StatusTooManyRequests, Code: CodeRateLimited, Message: err.Error()}, false
 	}
 	return &Error{Status: http.StatusInternalServerError, Code: CodeInternal, Message: "internal server error"}, true
 }
@@ -84,6 +88,10 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	ae, internal := toAPIError(err)
 	if internal {
 		LoggerFrom(r.Context()).Error("request failed", "err", err)
+	}
+	var rl *domain.RateLimitError
+	if errors.As(err, &rl) && rl.Wait > 0 && w.Header().Get("Retry-After") == "" {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(rl.Wait.Seconds()))))
 	}
 	if ae.Status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="quipu"`)

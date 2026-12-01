@@ -16,6 +16,7 @@ import { NotFoundPage } from './pages/MiscPages'
 // page and the 404 page stay in the main chunk).
 const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
   lazy(() => load().then((m) => ({ default: m[name] })))
+const AccountSetupPage = page(() => import('./pages/AccountSecurity'), 'AccountSetupPage')
 const AgentDetailPage = page(() => import('./pages/AgentDetailPage'), 'AgentDetailPage')
 const AgentsPage = page(() => import('./pages/AgentsPage'), 'AgentsPage')
 const AuditPage = page(() => import('./pages/AuditPage'), 'AuditPage')
@@ -80,6 +81,14 @@ function RequireAuth({ children }: { children: ReactNode }) {
   if (!me.data) {
     const next = location.pathname + location.search
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />
+  }
+  // Forced password change / two-factor enrolment: nothing else until done.
+  if (me.data.required_actions?.length) {
+    return (
+      <Suspense fallback={<Loading />}>
+        <AccountSetupPage />
+      </Suspense>
+    )
   }
   return <>{children}</>
 }

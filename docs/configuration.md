@@ -211,6 +211,7 @@ The model names are examples; use any chat or embedding model your provider offe
 |---|---|---|
 | `--username` | | Admin username (default: your OS user name, or `admin`). |
 | `--password-stdin` | `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | Admin Web login password (at least 8 characters). The variables are only applied while the admin has no password. |
+| `--temporary-password` | `QUIPU_ADMIN_PASSWORD_TEMPORARY` | Require the admin to change that password at the first Web sign-in (default true). |
 | `--provider` | `QUIPU_INIT_PROVIDER` | `openai`, `gemini` or `none`. |
 | `--base-url` | `QUIPU_INIT_BASE_URL` | Provider base URL. |
 | | `QUIPU_INIT_API_KEY` | Provider API key (environment only, so it does not end up in your shell history). |
@@ -235,6 +236,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_INIT` | `quipu serve` | `1` or `true`: initialise the data directory on start if needed (same as `serve --init`; set in the container image). |
 | `QUIPU_ADMIN_USER` | `quipu serve --init` | Admin username for container setups (default `admin`). |
 | `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | `quipu init`, `quipu serve --init` | Admin password, applied only while the admin has none. |
+| `QUIPU_ADMIN_PASSWORD_TEMPORARY` | `quipu init`, `quipu serve --init` | `false` keeps the admin password from standard input or the variables above; by default it must be changed at the first Web sign-in (`quipu init --temporary-password`). |
 | `QUIPU_API_KEY` | harnesses, hook client | Agent API key. The MCP entries written by `quipu install` read it from the harness's environment; the hook client falls back to `client.toml`. |
 | `QUIPU_URL`, `QUIPU_SERVER_URL` | hook client, Claude Code plugin | Server URL (default `http://127.0.0.1:7737`). |
 | `QUIPU_PROFILE` | hook client, `quipu install` | Use this `client.toml` profile instead of the current one. |

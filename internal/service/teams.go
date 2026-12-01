@@ -747,7 +747,7 @@ type SignupInput struct {
 // personal project, and adds them to the invitation's team, in one
 // transaction. The user then logs in normally.
 func (s *TeamService) SignupWithInvite(ctx context.Context, in SignupInput) (*domain.User, *TeamView, error) {
-	if err := ValidatePassword(in.Password); err != nil {
+	if err := ValidatePasswordFor(in.Username, in.Password); err != nil {
 		return nil, nil, err
 	}
 	// This endpoint is public: check the code before spending a password

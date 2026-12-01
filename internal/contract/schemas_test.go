@@ -11,6 +11,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api/auth"
 	"github.com/evilgaoshu/quipu/internal/api/hooks"
 	"github.com/evilgaoshu/quipu/internal/api/memories"
+	"github.com/evilgaoshu/quipu/internal/api/mfa"
 	"github.com/evilgaoshu/quipu/internal/api/oauthapi"
 	"github.com/evilgaoshu/quipu/internal/api/projects"
 	"github.com/evilgaoshu/quipu/internal/api/reviews"
@@ -43,6 +44,18 @@ var schemaTypes = map[string]any{
 	"PasswordChange": auth.PasswordRequest{},
 	"Principal":      domain.Principal{},
 	"Actor":          domain.Actor{},
+
+	// two-factor authentication, security settings
+	"LoginChallenge":         auth.LoginChallenge{},
+	"LoginSecondFactor":      mfa.LoginRequest{},
+	"TwoFactorStatus":        service.MFAStatus{},
+	"TwoFactorSetupRequest":  mfa.SetupRequest{},
+	"TwoFactorSetup":         service.MFASetup{},
+	"TwoFactorConfirm":       mfa.ConfirmRequest{},
+	"TwoFactorVerify":        mfa.VerifyRequest{},
+	"RecoveryCodes":          mfa.RecoveryCodesResponse{},
+	"SecuritySettings":       service.SecuritySettings{},
+	"SecuritySettingsUpdate": mfa.SecurityUpdate{},
 
 	// projects
 	"Project":                 domain.Project{},

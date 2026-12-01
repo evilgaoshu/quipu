@@ -5,7 +5,7 @@
 //	GET    /.well-known/oauth-protected-resource[/mcp]  RFC 9728 metadata of /mcp
 //	GET    /.well-known/oauth-authorization-server      RFC 8414 metadata
 //	POST   /oauth/register                              dynamic client registration (RFC 7591)
-//	GET    /oauth/authorize                             sign-in (if needed) and consent page
+//	GET    /oauth/authorize                             sign-in (if needed, with the second factor) and consent page
 //	POST   /oauth/authorize                             the consent decision
 //	POST   /oauth/token                                 authorization_code and refresh_token grants
 //	POST   /oauth/revoke                                token revocation (RFC 7009)
@@ -142,6 +142,10 @@ func Register(r *api.Router, a *app.App) {
 			http.Redirect(w, req, "/oauth/login?return="+url.QueryEscape("/oauth/authorize?"+req.URL.RawQuery), http.StatusFound)
 			return nil
 		}
+		if len(sess.RequiredActions) > 0 {
+			renderAccountSetup(w, sess)
+			return nil
+		}
 		renderConsent(w, req, a, ar, user, sess.CSRFToken, "", http.StatusOK)
 		return nil
 	}), api.Public())
@@ -161,6 +165,10 @@ func Register(r *api.Router, a *app.App) {
 		if !sameOrigin(req) || !equal(req.PostForm.Get("csrf"), sess.CSRFToken) {
 			oauth.RenderMessage(w, http.StatusForbidden, "Request refused",
 				"The consent form did not come from this Quipu server (CSRF check failed). Start the connection again.", "")
+			return nil
+		}
+		if len(sess.RequiredActions) > 0 {
+			renderAccountSetup(w, sess)
 			return nil
 		}
 		params := url.Values{}
@@ -255,10 +263,54 @@ func Register(r *api.Router, a *app.App) {
 			}
 			return err
 		}
-		authapi.SetSessionCookie(w, req, a, res.Token, res.Session.HardExpiresAt)
-		http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: "", Path: "/oauth/login", MaxAge: -1, HttpOnly: true,
-			SameSite: http.SameSiteStrictMode, Secure: authapi.SecureRequest(req, a)})
-		http.Redirect(w, req, ret, http.StatusSeeOther)
+		if res.Challenge != nil {
+			renderSecondFactor(w, req, a, ret, res.Challenge.Token, "", http.StatusOK)
+			return nil
+		}
+		finishLogin(w, req, a, res, ret)
+		return nil
+	}), api.Public(), api.Internal())
+
+	// The second-factor step of the sign-in page (users with two-factor
+	// authentication). The challenge token travels in a hidden field; codes
+	// are rate limited per user by the service, shared with the Web login.
+	r.Handle("POST /oauth/login/2fa", on(func(w http.ResponseWriter, req *http.Request) error {
+		req.Body = http.MaxBytesReader(w, req.Body, maxFormBytes)
+		if err := req.ParseForm(); err != nil {
+			oauth.RenderMessage(w, http.StatusBadRequest, "Bad request", "The form could not be read.", "")
+			return nil
+		}
+		ret := oauth.SafeReturn(req.PostForm.Get("return"))
+		if ret == "" {
+			oauth.RenderMessage(w, http.StatusBadRequest, "Bad request", "Missing or invalid return address.", "")
+			return nil
+		}
+		token := req.PostForm.Get("mfa_token")
+		c, err := req.Cookie(csrfCookie)
+		if err != nil || !sameOrigin(req) || !equal(req.PostForm.Get("csrf"), c.Value) {
+			renderLogin(w, req, a, ret, "", "The sign-in form expired. Please try again.", http.StatusForbidden)
+			return nil
+		}
+		res, err := a.Sessions.CompleteLogin(req.Context(), token, req.PostForm.Get("code"),
+			service.LoginMeta{IP: clientIP(req), UserAgent: req.UserAgent()})
+		switch {
+		case errors.Is(err, service.ErrMFAChallengeExpired):
+			renderLogin(w, req, a, ret, "", "The sign-in expired or had too many wrong codes. Please sign in again.", http.StatusUnauthorized)
+			return nil
+		case errors.Is(err, domain.ErrRateLimited):
+			var rl *domain.RateLimitError
+			if errors.As(err, &rl) {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(rl.Wait.Seconds()))))
+			}
+			renderSecondFactor(w, req, a, ret, token, err.Error()+".", http.StatusTooManyRequests)
+			return nil
+		case errors.Is(err, domain.ErrUnauthenticated):
+			renderSecondFactor(w, req, a, ret, token, "Invalid code. Try the current code from your authenticator app, or a recovery code.", http.StatusUnauthorized)
+			return nil
+		case err != nil:
+			return err
+		}
+		finishLogin(w, req, a, res, ret)
 		return nil
 	}), api.Public(), api.Internal())
 
@@ -397,18 +449,9 @@ func webSession(req *http.Request, a *app.App) (*domain.Principal, *service.WebS
 }
 
 // sameOrigin rejects cross-site form posts: Sec-Fetch-Site must not be
-// cross-site and Origin, when sent, must match the Host.
-func sameOrigin(req *http.Request) bool {
-	if s := req.Header.Get("Sec-Fetch-Site"); s == "cross-site" || s == "same-site" {
-		return false
-	}
-	o := req.Header.Get("Origin")
-	if o == "" || o == "null" {
-		return o == ""
-	}
-	u, err := url.Parse(o)
-	return err == nil && strings.EqualFold(u.Host, req.Host)
-}
+// cross-site and Origin, when sent, must match the Host (api.SameOrigin,
+// shared with the JSON login).
+func sameOrigin(req *http.Request) bool { return api.SameOrigin(req, "") }
 
 func equal(a, b string) bool {
 	return a != "" && b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
@@ -427,12 +470,47 @@ func dedupe(in []string) []string {
 	return out
 }
 
-func renderLogin(w http.ResponseWriter, req *http.Request, a *app.App, ret, username, msg string, status int) {
+// finishLogin sets the session cookie after a successful sign-in and
+// continues to the authorization request, unless the account must first be
+// set up in the Web UI (password change, two-factor enrolment).
+func finishLogin(w http.ResponseWriter, req *http.Request, a *app.App, res *service.LoginResult, ret string) {
+	authapi.SetSessionCookie(w, req, a, res.Token, res.Session.HardExpiresAt)
+	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: "", Path: "/oauth/login", MaxAge: -1, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: authapi.SecureRequest(req, a)})
+	if len(res.Session.RequiredActions) > 0 {
+		renderAccountSetup(w, res.Session)
+		return
+	}
+	http.Redirect(w, req, ret, http.StatusSeeOther)
+}
+
+// renderAccountSetup tells a user who must change their password or set up
+// two-factor authentication to do that in the Web UI first.
+func renderAccountSetup(w http.ResponseWriter, sess *service.WebSession) {
+	msg := "You must change your password before connecting clients."
+	if sess.RequiredActions[0] == service.ActionEnroll2FA {
+		msg = "This server requires two-factor authentication. Set it up before connecting clients."
+	}
+	oauth.Render(w, http.StatusForbidden, "setup", oauth.MessagePage{Title: "Finish setting up your account", Message: msg})
+}
+
+// csrfPair sets a fresh double-submit CSRF cookie for the sign-in forms and
+// returns its value.
+func csrfPair(w http.ResponseWriter, req *http.Request, a *app.App) string {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	token := base64.RawURLEncoding.EncodeToString(b)
 	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: token, Path: "/oauth/login", MaxAge: 900, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: authapi.SecureRequest(req, a)})
+	return token
+}
+
+func renderSecondFactor(w http.ResponseWriter, req *http.Request, a *app.App, ret, mfaToken, msg string, status int) {
+	oauth.Render(w, status, "login_2fa", oauth.SecondFactorPage{Return: ret, CSRF: csrfPair(w, req, a), MFAToken: mfaToken, Error: msg})
+}
+
+func renderLogin(w http.ResponseWriter, req *http.Request, a *app.App, ret, username, msg string, status int) {
+	token := csrfPair(w, req, a)
 	data := oauth.LoginPage{Return: ret, CSRF: token, Error: msg, Username: username}
 	if u, err := url.Parse(ret); err == nil {
 		if id := u.Query().Get("client_id"); id != "" && !strings.HasPrefix(id, "https://") {

@@ -31,11 +31,43 @@ const (
 type SessionService struct {
 	base
 	users *UserService
+	mfa   *MFAService
 
 	mu     sync.RWMutex
 	idle   time.Duration
 	maxAge time.Duration
+
+	// Sign-ins waiting for their second factor, by token hash.
+	chMu       sync.Mutex
+	challenges map[string]*pendingLogin
 }
+
+// Second-factor challenge limits: how long the password step stays valid,
+// how many codes may be tried against one challenge, and how many
+// challenges are kept in memory at most.
+const (
+	MFAChallengeTTL       = 5 * time.Minute
+	mfaChallengeAttempts  = 5
+	maxPendingChallenges  = 10000
+	mfaChallengeTokenPref = "qm_"
+)
+
+type pendingLogin struct {
+	userID   string
+	expires  time.Time
+	attempts int
+}
+
+// Required actions of a session: until they are done, the session can only
+// reach the endpoints that complete them (see the auth API).
+const (
+	ActionChangePassword = "change_password"
+	ActionEnroll2FA      = "enroll_2fa"
+)
+
+// ErrMFAChallengeExpired means the second-factor step can no longer be
+// completed (expired, unknown or too many wrong codes): sign in again.
+var ErrMFAChallengeExpired = domain.Unauthenticatedf("the sign-in expired or had too many wrong codes; enter your password again")
 
 // Configure sets the idle timeout and absolute lifetime of new and renewed
 // sessions. Zero values keep the defaults.
@@ -76,6 +108,9 @@ type WebSession struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// HardExpiresAt is the absolute end of the session (cookie Max-Age).
 	HardExpiresAt time.Time `json:"hard_expires_at"`
+	// RequiredActions lists what the user must do before using the session
+	// for anything else (ActionChangePassword, ActionEnroll2FA).
+	RequiredActions []string `json:"required_actions,omitempty"`
 }
 
 // LoginMeta is recorded with a new session.
@@ -85,11 +120,21 @@ type LoginMeta struct {
 }
 
 // LoginResult is returned by Login. Token is the cookie value; it is shown
-// only here and only its hash is stored.
+// only here and only its hash is stored. When the user has two-factor
+// authentication, Login returns only Challenge (no session yet): complete
+// the sign-in with CompleteLogin.
 type LoginResult struct {
-	User    *domain.User
-	Session *WebSession
-	Token   string
+	User      *domain.User
+	Session   *WebSession
+	Token     string
+	Challenge *MFAChallenge
+}
+
+// MFAChallenge is a password sign-in waiting for its second factor.
+type MFAChallenge struct {
+	// Token identifies the challenge in CompleteLogin (shown only here).
+	Token     string
+	ExpiresAt time.Time
 }
 
 var errBadLogin = domain.Unauthenticatedf("invalid username or password")
@@ -128,6 +173,96 @@ func (s *SessionService) Login(ctx context.Context, username, password string, m
 			Action: "auth.login_failed", TargetType: "user", TargetID: u.ID, Meta: map[string]any{"ip": meta.IP}})
 		return nil, errBadLogin
 	}
+	if u.TOTPEnabled {
+		ch, err := s.newChallenge(u.ID)
+		if err != nil {
+			return nil, err
+		}
+		_ = s.st.InsertAudit(ctx, &store.AuditEntry{Actor: domain.Actor{Type: domain.ActorUser, ID: u.ID},
+			Action: "auth.2fa_challenge", TargetType: "user", TargetID: u.ID, Meta: map[string]any{"ip": meta.IP}})
+		return &LoginResult{User: u, Challenge: ch}, nil
+	}
+	return s.openSession(ctx, u, meta, nil)
+}
+
+// CompleteLogin finishes a sign-in that needs a second factor: token is the
+// challenge from Login and code a TOTP or recovery code. Wrong codes are
+// unauthenticated errors; after mfaChallengeAttempts of them, or once the
+// challenge expired, ErrMFAChallengeExpired. Too many failures for the user
+// across challenges are domain.ErrRateLimited.
+func (s *SessionService) CompleteLogin(ctx context.Context, token, code string, meta LoginMeta) (*LoginResult, error) {
+	if !strings.HasPrefix(token, mfaChallengeTokenPref) || len(token) > 128 {
+		return nil, ErrMFAChallengeExpired
+	}
+	key := hashToken(token)
+	s.chMu.Lock()
+	pl, ok := s.challenges[key]
+	if ok && !domain.Now().Before(pl.expires) {
+		delete(s.challenges, key)
+		ok = false
+	}
+	s.chMu.Unlock()
+	if !ok {
+		return nil, ErrMFAChallengeExpired
+	}
+	method, err := s.mfa.Verify(ctx, pl.userID, code)
+	if err != nil {
+		if errors.Is(err, domain.ErrUnauthenticated) {
+			s.chMu.Lock()
+			pl.attempts++
+			if pl.attempts >= mfaChallengeAttempts {
+				delete(s.challenges, key)
+			}
+			s.chMu.Unlock()
+		}
+		return nil, err
+	}
+	s.chMu.Lock()
+	_, still := s.challenges[key]
+	delete(s.challenges, key)
+	s.chMu.Unlock()
+	if !still {
+		// Completed concurrently by another request.
+		return nil, ErrMFAChallengeExpired
+	}
+	u, err := s.st.GetUser(ctx, pl.userID)
+	if err != nil {
+		return nil, err
+	}
+	if u.DisabledAt != nil {
+		return nil, errBadLogin
+	}
+	return s.openSession(ctx, u, meta, map[string]any{"mfa": method})
+}
+
+func (s *SessionService) newChallenge(userID string) (*MFAChallenge, error) {
+	token, err := randomToken(mfaChallengeTokenPref)
+	if err != nil {
+		return nil, err
+	}
+	now := domain.Now()
+	s.chMu.Lock()
+	defer s.chMu.Unlock()
+	if s.challenges == nil {
+		s.challenges = map[string]*pendingLogin{}
+	}
+	if len(s.challenges) >= maxPendingChallenges {
+		for k, pl := range s.challenges {
+			if !now.Before(pl.expires) {
+				delete(s.challenges, k)
+			}
+		}
+		if len(s.challenges) >= maxPendingChallenges {
+			return nil, domain.RateLimited(time.Minute, "too many sign-ins in progress; try again in a minute")
+		}
+	}
+	exp := now.Add(MFAChallengeTTL)
+	s.challenges[hashToken(token)] = &pendingLogin{userID: userID, expires: exp}
+	return &MFAChallenge{Token: token, ExpiresAt: exp}, nil
+}
+
+// openSession creates a Web session for an authenticated user.
+func (s *SessionService) openSession(ctx context.Context, u *domain.User, meta LoginMeta, extra map[string]any) (*LoginResult, error) {
 	token, err := randomToken(SessionTokenPrefix)
 	if err != nil {
 		return nil, err
@@ -149,16 +284,34 @@ func (s *SessionService) Login(ctx context.Context, username, password string, m
 		LastSeenAt: now,
 		ExpiresAt:  now.Add(idle),
 	}
+	auditMeta := map[string]any{"ip": meta.IP, "session_id": row.ID}
+	for k, v := range extra {
+		auditMeta[k] = v
+	}
 	err = s.st.InTx(ctx, func(q *store.Q) error {
 		if err := q.CreateWebSession(ctx, row); err != nil {
 			return err
 		}
-		return s.audit(ctx, q, PrincipalFor(u), "auth.login", "user", u.ID, "", map[string]any{"ip": meta.IP, "session_id": row.ID})
+		return s.audit(ctx, q, PrincipalFor(u), "auth.login", "user", u.ID, "", auditMeta)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &LoginResult{User: u, Session: sessionView(row, maxAge), Token: token}, nil
+	view := sessionView(row, maxAge)
+	view.RequiredActions = s.requiredActions(ctx, u)
+	return &LoginResult{User: u, Session: view, Token: token}, nil
+}
+
+// requiredActions lists what the user must do before using a session.
+func (s *SessionService) requiredActions(ctx context.Context, u *domain.User) []string {
+	var out []string
+	if u.MustChangePassword {
+		out = append(out, ActionChangePassword)
+	}
+	if !u.TOTPEnabled && s.mfa.Required(ctx) {
+		out = append(out, ActionEnroll2FA)
+	}
+	return out
 }
 
 // Authenticate resolves a session token (cookie value) to a user principal
@@ -200,7 +353,9 @@ func (s *SessionService) Authenticate(ctx context.Context, token string) (*domai
 			row.LastSeenAt, row.ExpiresAt = now, exp
 		}
 	}
-	return PrincipalFor(u), sessionView(row, maxAge), nil
+	view := sessionView(row, maxAge)
+	view.RequiredActions = s.requiredActions(ctx, u)
+	return PrincipalFor(u), view, nil
 }
 
 // Logout ends the session identified by token. Unknown tokens are ignored.
@@ -245,7 +400,16 @@ func (s *SessionService) ChangePassword(ctx context.Context, p *domain.Principal
 	if hash != "" && !VerifyPassword(hash, oldPassword) {
 		return domain.Forbiddenf("old password is incorrect")
 	}
-	return s.users.setPassword(ctx, p, p.UserID, newPassword, keepSessionID)
+	if hash != "" && newPassword == oldPassword {
+		return domain.InvalidFieldf("new_password", "the new password must differ from the current one")
+	}
+	err = s.users.setPassword(ctx, p, p.UserID, newPassword, keepSessionID, false)
+	if domain.FieldOf(err) == "password" {
+		var de *domain.Error
+		errors.As(err, &de)
+		err = domain.InvalidFieldf("new_password", "%s", de.Msg)
+	}
+	return err
 }
 
 func sessionView(row *store.WebSession, maxAge time.Duration) *WebSession {

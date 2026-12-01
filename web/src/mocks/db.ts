@@ -39,6 +39,11 @@ export interface MockDB {
   session: { loggedIn: boolean; csrf: string }
   password: string
   failedLogins: number
+  /** v1.1 two-factor state per user id (mock TOTP code: 123456). */
+  mfa: Record<string, { enabled: boolean; enabled_at?: string; recovery: string[] }>
+  require2fa: boolean
+  /** Pending second-factor sign-in. */
+  mfaChallenge: { token: string; userId: string } | null
   /** Set to make /v1/search report a keyword fallback notice. */
   searchNotice?: string
   user: User
@@ -220,6 +225,9 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     session: { loggedIn: opts.loggedIn ?? false, csrf: 'csrf-mock-token' },
     password: 'quipu',
     failedLogins: 0,
+    mfa: {},
+    require2fa: false,
+    mfaChallenge: null,
     user: undefined as unknown as User,
     projects: [],
     settings: {},

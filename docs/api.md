@@ -40,14 +40,22 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/auth/login` | 公开。`{"username","password"}` → 200 `{"user":User,"csrf_token":"...","expires_at":"..."}`，设置 Cookie。用户名不区分大小写；失败一律 401 `invalid username or password`。按客户端 IP（突发 20 次，约每 6 秒恢复 1 次）和用户名（突发 10 次，约每 30 秒恢复 1 次）限速失败次数，超限 429 |
+| POST | `/v1/auth/login` | 公开。`{"username","password"}` → 200 `{"user":User,"csrf_token":"...","expires_at":"...","required_actions?":["change_password","enroll_2fa"]}`，设置 Cookie。用户名不区分大小写；失败一律 401 `invalid username or password`。按客户端 IP（突发 20 次，约每 6 秒恢复 1 次）和用户名（突发 10 次，约每 30 秒恢复 1 次）限速失败次数，超限 429。**登录 CSRF（#39）**：请求体必须声明 `Content-Type: application/json`（否则 415），浏览器请求必须同源（`Origin` 为本站或 `server.public_url`，`Sec-Fetch-Site` 不是 cross-site/same-site，否则 403 `csrf_failed`）。**两步验证（v1.1）**：开启了 2FA 的用户密码正确时返回 **202** `{"mfa_required":true,"mfa_token":"qm_...","expires_at":"...","methods":["totp","recovery_code"]}`，不设 Cookie |
+| POST | `/v1/auth/login/2fa` | 公开，同源与 Content-Type 规则同上。`{"mfa_token","code"}`，`code` 是当前 6 位 TOTP 码（同一时间步只接受一次，防重放）或未用过的恢复码（用后作废）→ 200，响应与 Cookie 同 `/v1/auth/login`。错码 401 `unauthenticated`；同一 challenge 错 5 次或超过 5 分钟后 401 `mfa_challenge_expired`（重新输密码）；按用户跨 challenge 限速（突发 5 次，每分钟恢复 1 次，Web 登录、OAuth 登录页、关闭/重新生成共用），超限 429 + `Retry-After` |
 | POST | `/v1/auth/logout` | 公开（总能清掉失效的 Cookie）；会话仍有效时需要 `X-CSRF-Token`。删除会话并清 Cookie，204 |
-| GET | `/v1/auth/me` | `{"principal":Principal,"user?":User,"agent?":Agent,"csrf_token?":"...","session_expires_at?":"..."}`；`csrf_token` 只在 Cookie 认证时返回 |
-| POST | `/v1/auth/password` | 仅用户。`{"old_password","new_password"}` → 204。旧密码错 403；新密码至少 8 个字符、最多 256。成功后该用户的**其他**会话全部失效，当前会话保留 |
+| GET | `/v1/auth/me` | `{"principal":Principal,"user?":User,"agent?":Agent,"csrf_token?":"...","session_expires_at?":"...","required_actions?":[...]}`；`csrf_token`、`required_actions` 只在 Cookie 认证时返回 |
+| POST | `/v1/auth/password` | 仅用户。`{"old_password","new_password"}` → 204。旧密码错 403；新密码至少 8 个字符、最多 256，不能与旧密码相同、不能是用户名（含倒序）、不能是常见密码（400，`field=new_password`）。清除"首次登录须改密"标记。成功后该用户的**其他**会话全部失效，当前会话保留 |
+| GET | `/v1/auth/2fa` | 仅 Web 会话用户（agent 403）。`{"enabled","enabled_at?","pending?","recovery_codes_remaining","required"}` |
+| POST | `/v1/auth/2fa/setup` | `{"password"}`（错 400 `field=password`）→ `{"secret","otpauth_uri","issuer","account","algorithm":"SHA1","digits":6,"period":30}`，生成新密钥（覆盖未确认的）；已开启 409。密钥用实例主密钥（`secret.key` / `QUIPU_SECRET_KEY`，与 provider key 相同）AES-256-GCM 加密存储 |
+| POST | `/v1/auth/2fa/confirm` | `{"code"}` → `{"recovery_codes":[10 个 xxxx-xxxx-xxxx-xxxx]}`，开启 2FA；恢复码只显示这一次，库里只存 SHA-256。错码 400 `field=code` |
+| POST | `/v1/auth/2fa/disable` | `{"password","code"}`（code 可为 TOTP 或恢复码）→ 204。服务器要求 2FA 时 409 |
+| POST | `/v1/auth/2fa/recovery-codes` | `{"password","code"}` → `{"recovery_codes":[...]}`，旧恢复码作废 |
+
+**须先完成的操作（required actions）**：会话的用户需要改密（管理员/`quipu init` 设置的初始密码，`must_change_password`）或服务器要求 2FA 而用户未开启时，该 Cookie 会话只能访问 `GET /v1/auth/me`、`POST /v1/auth/password`、`/v1/auth/2fa`、`/v1/auth/2fa/setup`、`/v1/auth/2fa/confirm` 和登出，其他请求 403 `password_change_required` / `mfa_enrollment_required`。API key 与 OAuth access token（agent）不受 2FA 影响；`quipu login` 走 OAuth 登录页，因此同样需要第二因素，未完成上述操作的用户在登录页会被引导去 Web UI。所有 2FA 事件写审计日志：`auth.2fa_setup`、`auth.2fa_enable`、`auth.2fa_disable`、`auth.2fa_recovery_codes`、`auth.2fa_challenge`、`auth.2fa_failed`、`auth.2fa_recovery_code_used`、`user.2fa_reset`、`settings.security`；登录成功的 `auth.login` 带 `mfa`（`totp` / `recovery_code`）。
 
 会话：随机 token 只存 SHA-256；空闲超时 `auth.session_idle`（默认 7 天，每次请求滑动续期，最多每分钟写一次库），绝对有效期 `auth.session_max_age`（默认 30 天，Cookie 的 Max-Age 与之相同）。过期会话每小时清理一次。密码用 argon2id（m=19 MiB、t=2、p=1，PHC 格式，参数随哈希存储）。
 
-CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过），或用 `--password-stdin` 从标准输入第一行读取；`quipu user passwd [username] [--password-stdin]` 设置密码并注销该用户所有会话。
+CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过），或用 `--password-stdin` 从标准输入第一行读取；来自标准输入或 `QUIPU_ADMIN_PASSWORD(_FILE)` 的密码是初始密码，首次登录须修改（`--temporary-password=false` 或 `QUIPU_ADMIN_PASSWORD_TEMPORARY=false` 关闭；容器首次启动同样适用）。`quipu user passwd [username] [--password-stdin] [--temporary-password]` 设置密码并注销该用户所有会话；`quipu user add --password-stdin` 的密码默认须在首次登录时修改（`--temporary-password=false` 关闭）；`quipu user reset-2fa <username>` 直接改本地库，移除该用户的 2FA（找回最后一个管理员也可用），写审计。
 
 ## Project
 
@@ -331,7 +339,10 @@ v0.3 补充：
 | POST | `/v1/users` | 仅管理员。`{"username","display_name?","email?","is_admin?":false,"password?"}` → 201 User，同时创建默认个人 project |
 | GET | `/v1/users/{id}` | 可见范围同列表 |
 | PATCH | `/v1/users/{id}` | `{"display_name?","email?","is_admin?","disabled?"}` → User。本人只能改自己的 `display_name`、`email`；其余需管理员。管理员不能禁用或降级自己；最后一个启用的管理员不能被禁用或降级（409）。`disabled=true` 立即注销该用户全部 Web 会话，其 agent 的 key 全部失效 |
-| POST | `/v1/users/{id}/password` | 仅管理员。`{"password"}` → 204，并注销该用户全部会话。修改自己的密码用 `/v1/auth/password` |
+| POST | `/v1/users/{id}/password` | 仅管理员。`{"password","must_change_password?":true}` → 204，并注销该用户全部会话；默认对方下次登录须修改（对自己无效）。修改自己的密码用 `/v1/auth/password` |
+| DELETE | `/v1/users/{id}/2fa` | 仅管理员，且只能对**别人**（自己的用 `/v1/auth/2fa/disable`，否则 409）。移除对方的 TOTP 与恢复码（设备丢失），幂等，204；不注销会话。写审计 `user.2fa_reset` |
+| GET | `/v1/settings/security` | 仅管理员。`{"require_2fa":false}` |
+| PUT | `/v1/settings/security` | 仅管理员。`{"require_2fa":true}`：所有用户登录后必须先开启 2FA。管理员自己未开启时 409 |
 
 CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [--email]`、`quipu user list [--json]`、`quipu user disable|enable <username>`、`quipu team create|list|members|add|role|remove|invite|project ...`（`--user` 指定以谁的身份操作，默认第一个管理员）。
 

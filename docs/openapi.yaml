@@ -132,6 +132,18 @@ paths:
         `invalid username or password`. Failed attempts are rate limited per
         client IP (burst 20, one more every ~6 s) and per username (burst 10,
         one more every ~30 s); beyond that 429 with `Retry-After`.
+
+        Login CSRF protection: the body must be sent as `application/json`
+        (otherwise 415) and browser requests must be same-origin (`Origin`
+        equal to the server or `server.public_url`, `Sec-Fetch-Site` not
+        cross-site/same-site; otherwise 403 `csrf_failed`).
+
+        Users with two-factor authentication get 202 with a `LoginChallenge`
+        and no cookie; complete the sign-in with `POST /v1/auth/login/2fa`.
+        `required_actions` lists what a new session must do before anything
+        else (`change_password`, `enroll_2fa`); until then other requests
+        with the session answer 403 `password_change_required` or
+        `mfa_enrollment_required`.
       security: []
       requestBody:
         required: true
@@ -141,6 +153,37 @@ paths:
       responses:
         "200":
           description: Signed in.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LoginResponse"}
+        "202":
+          description: Password accepted; a second factor is required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LoginChallenge"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/login/2fa:
+    post:
+      tags: [auth]
+      operationId: loginSecondFactor
+      summary: Complete a sign-in with a second factor
+      description: |
+        Public; same Content-Type and same-origin rules as `POST /v1/auth/login`.
+        `code` is a current 6-digit TOTP code (each code is accepted once) or an
+        unused recovery code (used up). A wrong code is 401 `unauthenticated`;
+        after 5 wrong codes, or 5 minutes, the challenge ends: 401
+        `mfa_challenge_expired` (sign in with the password again). Failed codes
+        are also rate limited per user across challenges (burst 5, one more per
+        minute): 429 with `Retry-After`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LoginSecondFactor"}
+      responses:
+        "200":
+          description: Signed in; sets the session cookie.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/LoginResponse"}
@@ -173,7 +216,7 @@ paths:
       tags: [auth]
       operationId: changePassword
       summary: Change your own password
-      description: Users only. A wrong old password is 403; the new one needs 8–256 characters. All of the user's other sessions are signed out; the current one stays.
+      description: Users only. A wrong old password is 403; the new one needs 8–256 characters, must differ from the old one and from the username, and must not be a common password (400, `field=new_password`). Clears the forced password change. All of the user's other sessions are signed out; the current one stays.
       requestBody:
         required: true
         content:
@@ -181,6 +224,92 @@ paths:
             schema: {$ref: "#/components/schemas/PasswordChange"}
       responses:
         "204": {description: Changed.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/2fa:
+    get:
+      tags: [auth]
+      operationId: getTwoFactor
+      summary: Your two-factor authentication state
+      description: Signed-in users only (Web session); agents get 403.
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TwoFactorStatus"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/2fa/setup:
+    post:
+      tags: [auth]
+      operationId: setupTwoFactor
+      summary: Start two-factor enrolment
+      description: |
+        Checks your password (wrong: 400 `field=password`) and creates a new
+        TOTP secret (HMAC-SHA-1, 6 digits, 30 s), replacing an unconfirmed
+        one. Scan `otpauth_uri` as a QR code or type `secret`, then confirm
+        with a code. 409 when two-factor authentication is already enabled.
+        The secret is stored encrypted with the instance secret key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorSetupRequest"}
+      responses:
+        "200":
+          description: The new secret.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TwoFactorSetup"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/2fa/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmTwoFactor
+      summary: Finish two-factor enrolment
+      description: A current code from the authenticator app enables two-factor authentication and returns 10 one-time recovery codes, shown only this once. A wrong code is 400 `field=code`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorConfirm"}
+      responses:
+        "200":
+          description: Enabled.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RecoveryCodes"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/2fa/disable:
+    post:
+      tags: [auth]
+      operationId: disableTwoFactor
+      summary: Turn two-factor authentication off
+      description: Needs your password and a current code or a recovery code. 409 while the server requires two-factor authentication.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorVerify"}
+      responses:
+        "204": {description: Turned off.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/auth/2fa/recovery-codes:
+    post:
+      tags: [auth]
+      operationId: regenerateRecoveryCodes
+      summary: Replace your recovery codes
+      description: Needs your password and a current code or a recovery code. The old recovery codes stop working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorVerify"}
+      responses:
+        "200":
+          description: The new codes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RecoveryCodes"}
         default: {$ref: "#/components/responses/Error"}
 
   # ------------------------------------------------------------- projects
@@ -980,6 +1109,36 @@ paths:
         default: {$ref: "#/components/responses/Error"}
 
   # ------------------------------------------------------------- settings
+  /v1/settings/security:
+    get:
+      tags: [settings]
+      operationId: getSecuritySettings
+      summary: Security settings
+      description: Administrators only.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecuritySettings"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [settings]
+      operationId: updateSecuritySettings
+      summary: Change the security settings
+      description: Administrators only. `require_2fa` makes every user set up two-factor authentication right after signing in; you must have it enabled yourself first (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SecuritySettingsUpdate"}
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecuritySettings"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/settings/providers:
     get:
       tags: [settings]
@@ -1510,7 +1669,7 @@ paths:
       tags: [users]
       operationId: setUserPassword
       summary: Set a user's password
-      description: Administrators only; signs out all of the user's sessions. To change your own password use `POST /v1/auth/password`.
+      description: Administrators only; signs out all of the user's sessions. By default the user must change the password at their next sign-in (`must_change_password`). To change your own password use `POST /v1/auth/password`.
       requestBody:
         required: true
         content:
@@ -1518,6 +1677,16 @@ paths:
             schema: {$ref: "#/components/schemas/UserPassword"}
       responses:
         "204": {description: Set.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/users/{id}/2fa:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    delete:
+      tags: [users]
+      operationId: resetUserTwoFactor
+      summary: Reset a user's two-factor authentication
+      description: Administrators only, for another user (lost device); removes the authenticator and recovery codes. Your own is turned off with `POST /v1/auth/2fa/disable` (409 here). Idempotent. Audited as `user.2fa_reset`.
+      responses:
+        "204": {description: Reset.}
         default: {$ref: "#/components/responses/Error"}
 
   # ---------------------------------------------------------------- audit
@@ -2213,6 +2382,79 @@ components:
         user: {$ref: "#/components/schemas/User"}
         csrf_token: {type: string}
         expires_at: {$ref: "#/components/schemas/Timestamp"}
+        required_actions:
+          type: array
+          description: What the session must do before anything else.
+          items: {type: string, enum: [change_password, enroll_2fa]}
+    LoginChallenge:
+      type: object
+      required: [mfa_required, mfa_token, expires_at, methods]
+      properties:
+        mfa_required: {type: boolean, const: true}
+        mfa_token: {type: string, description: Pass to `POST /v1/auth/login/2fa`.}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        methods:
+          type: array
+          items: {type: string, enum: [totp, recovery_code]}
+    LoginSecondFactor:
+      type: object
+      required: [mfa_token, code]
+      properties:
+        mfa_token: {type: string}
+        code: {type: string, description: A 6-digit TOTP code or a recovery code (xxxx-xxxx-xxxx-xxxx).}
+    TwoFactorStatus:
+      type: object
+      required: [enabled, recovery_codes_remaining, required]
+      properties:
+        enabled: {type: boolean}
+        enabled_at: {$ref: "#/components/schemas/Timestamp"}
+        pending: {type: boolean, description: Set up but not confirmed yet.}
+        recovery_codes_remaining: {type: integer}
+        required: {type: boolean, description: The server requires two-factor authentication.}
+    TwoFactorSetupRequest:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string}
+    TwoFactorSetup:
+      type: object
+      required: [secret, otpauth_uri, issuer, account, algorithm, digits, period]
+      properties:
+        secret: {type: string, description: Base32 secret for typing in by hand.}
+        otpauth_uri: {type: string, description: The otpauth://totp key URI to show as a QR code.}
+        issuer: {type: string}
+        account: {type: string}
+        algorithm: {type: string, enum: [SHA1]}
+        digits: {type: integer}
+        period: {type: integer}
+    TwoFactorConfirm:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string}
+    TwoFactorVerify:
+      type: object
+      required: [password, code]
+      properties:
+        password: {type: string}
+        code: {type: string, description: A current TOTP code or a recovery code.}
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: {type: string}
+    SecuritySettings:
+      type: object
+      required: [require_2fa]
+      properties:
+        require_2fa: {type: boolean}
+    SecuritySettingsUpdate:
+      type: object
+      required: [require_2fa]
+      properties:
+        require_2fa: {type: boolean}
     Me:
       type: object
       required: [principal]
@@ -2222,6 +2464,10 @@ components:
         agent: {$ref: "#/components/schemas/Agent"}
         csrf_token: {type: string, description: Only for cookie authentication.}
         session_expires_at: {$ref: "#/components/schemas/Timestamp"}
+        required_actions:
+          type: array
+          description: Only for cookie authentication, when the session must change its password or enrol in two-factor authentication first.
+          items: {type: string, enum: [change_password, enroll_2fa]}
     PasswordChange:
       type: object
       required: [old_password, new_password]
@@ -3096,6 +3342,8 @@ components:
         created_at: {$ref: "#/components/schemas/Timestamp"}
         updated_at: {$ref: "#/components/schemas/Timestamp"}
         disabled_at: {$ref: "#/components/schemas/Timestamp"}
+        must_change_password: {type: boolean, description: The password was set by someone else and must be changed at the next sign-in. Administrators and the user only.}
+        totp_enabled: {type: boolean, description: Two-factor authentication is enabled. Administrators and the user only.}
     UserCreate:
       type: object
       required: [username]
@@ -3105,6 +3353,7 @@ components:
         email: {type: string}
         is_admin: {type: boolean, default: false}
         password: {type: string, description: Enables Web login right away.}
+        must_change_password: {type: boolean, default: true, description: The user must change `password` at their first sign-in.}
     UserUpdate:
       type: object
       properties:
@@ -3117,6 +3366,7 @@ components:
       required: [password]
       properties:
         password: {type: string}
+        must_change_password: {type: boolean, default: true, description: The user must change it at their next sign-in (ignored for your own account).}
     AuditEntry:
       type: object
       required: [id, actor, action, target_type, target_id, meta, created_at]

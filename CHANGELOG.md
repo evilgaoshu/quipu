@@ -19,6 +19,26 @@ GitHub Releases also carry a generated list of commits.
 - `quipu doctor` checks the Qdrant server, API key, and per embedding model the collection, its dimension, payload indexes and point count.
 - `deploy/docker-compose.yml` now runs Quipu with Qdrant (internal network, API key, health check); `deploy/docker-compose.sqlite.yml` is the variant without Qdrant. `docker-compose.qdrant.yml` is kept as an empty override.
 - CI runs the Qdrant integration tests against a real Qdrant; a scale evaluation (`evals/qdrantscale`, `evals/reports/qdrant-scale.md`) compares both backends at 10 000 and 100 000 vectors.
+- Two-factor authentication (TOTP, RFC 6238) for Web sign-in and the OAuth
+  sign-in page (so also `quipu login`): enrol from Settings with a QR code,
+  10 one-time recovery codes, replay protection, per-user rate limiting of
+  codes, secrets encrypted with the instance secret key. Administrators can
+  require it for every user (`PUT /v1/settings/security`) and reset another
+  user's (`DELETE /v1/users/{id}/2fa`, or `quipu user reset-2fa <user>` on
+  the server). Every event is audited. API keys and OAuth tokens of agents
+  are unaffected. (#62)
+- Forced password change: passwords set by someone else (`quipu init` from
+  standard input or `QUIPU_ADMIN_PASSWORD`, `quipu user add`, administrators)
+  must be changed at the first sign-in; `--temporary-password` and
+  `must_change_password` control it. Existing users are unaffected.
+- Password policy: new passwords must not be the username or a common
+  password.
+
+### Security
+
+- Login CSRF: `POST /v1/auth/login` requires `Content-Type: application/json`
+  (415 otherwise) and rejects cross-site browser requests (`Origin` /
+  `Sec-Fetch-Site`, 403 `csrf_failed`). (#39)
 
 ## [1.0.0] - 2026-12-01
 

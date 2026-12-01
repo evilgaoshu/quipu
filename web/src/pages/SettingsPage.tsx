@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { index as indexApi, settings as api } from '../api/endpoints'
-import { qk, useIndexStatus, useProviders } from '../api/queries'
+import { qk, useIndexStatus, useMe, useProviders } from '../api/queries'
 import {
   PROVIDERS,
   type EmbeddingProviderSettings,
@@ -19,6 +19,7 @@ import { Badge, ErrorState, Field, Loading, PageHeader, Section } from '../compo
 import { useI18n } from '../i18n'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
+import { PasswordCard, SecuritySettingsCard, TwoFactorCard } from './AccountSecurity'
 
 interface ProviderForm {
   provider: ProviderName
@@ -421,10 +422,24 @@ export function SettingsPage() {
   const { t } = useI18n()
   useTitle(t('settings.title'))
   const providers = useProviders()
+  const me = useMe()
+  const isUser = me.data?.principal.type === 'user'
   return (
     <>
       <PageHeader title={t('settings.title')} />
       <div className="stack-lg">
+        {isUser ? (
+          <>
+            <div>
+              <h2 className="section-title">{t('account.title')}</h2>
+            </div>
+            <div className="grid-2">
+              <TwoFactorCard />
+              <PasswordCard />
+            </div>
+            {me.data?.principal.is_admin ? <SecuritySettingsCard /> : null}
+          </>
+        ) : null}
         <div>
           <h2 className="section-title">{t('providers.title')}</h2>
           <p className="muted">{t('providers.help')}</p>

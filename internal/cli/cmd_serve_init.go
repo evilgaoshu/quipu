@@ -74,7 +74,7 @@ func initForServe(ctx context.Context, g *globalFlags, logger *slog.Logger) erro
 			", or run `quipu user passwd --password-stdin` in the container")
 		return nil
 	}
-	if err := a.Users.SetPassword(ctx, domain.SystemPrincipal(), res.User.ID, pw); err != nil {
+	if err := a.Users.SetPasswordWith(ctx, domain.SystemPrincipal(), res.User.ID, pw, adminPasswordTemporaryDefault()); err != nil {
 		return fmt.Errorf("set admin password: %w", err)
 	}
 	logger.Info("set the admin password from the environment", "username", res.User.Username)
