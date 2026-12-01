@@ -84,7 +84,12 @@ func Build(repo, out, version string) error {
 				return fmt.Errorf("%s: %w", p.Source, err)
 			}
 		}
-		all = append(all, built{Page: p, Body: template.HTML(r.HTML), Headings: r.Headings})
+		// The site sits behind Cloudflare, whose email obfuscation rewrites
+		// anything shaped like an address (git@github.com in examples) into a
+		// /cdn-cgi/ link. The markers turn that off for the page body; they
+		// must live in the body value because html/template drops comments
+		// written in the layout.
+		all = append(all, built{Page: p, Body: template.HTML("<!--email_off-->" + r.HTML + "<!--/email_off-->"), Headings: r.Headings})
 	}
 
 	var index []searchEntry
