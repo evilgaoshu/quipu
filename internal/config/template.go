@@ -67,6 +67,13 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 [inject]
 # max_chars = 6000             # hard cap per injection [QUIPU_INJECT_MAX_CHARS]
 # min_score = 0.66             # minimum similarity for prompt injection [QUIPU_INJECT_MIN_SCORE]
+
+# Scheduled SQLite snapshots while quipu serve is running (secret.key is never included).
+[backup]
+# schedule = ""                # "" / "off" | "daily" (03:00 UTC) | "hourly" | "HH:MM" | duration >= 1m [QUIPU_BACKUP_SCHEDULE]
+# dir = "backups"              # relative to the data directory [QUIPU_BACKUP_DIR]
+# keep = 7                     # scheduled snapshots to keep; 0 = keep all [QUIPU_BACKUP_KEEP]
+# compress = true              # gzip-compress scheduled snapshots [QUIPU_BACKUP_COMPRESS]
 `
 
 // EnsureHome creates the data directory with mode 0700 if it does not exist.

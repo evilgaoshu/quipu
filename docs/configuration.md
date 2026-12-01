@@ -10,7 +10,7 @@ Model provider settings saved in the **Web UI** (Settings → Providers) or by `
 
 `quipu init` writes a commented `config.toml` (mode 0600). Unknown keys are reported as warnings when the server starts, so typos do not go unnoticed. Durations are Go duration strings such as `"5s"`, `"30m"` or `"168h"`.
 
-`quipu doctor` prints the effective configuration's health: database, migrations, providers (with a live connectivity test), the vector index, hooks and the running server.
+`quipu doctor` prints the effective configuration's health: database, migrations, backups, providers (with a live connectivity test), the vector index, hooks and the running server.
 
 ## Data directory
 
@@ -19,12 +19,14 @@ Model provider settings saved in the **Web UI** (Settings → Providers) or by `
 | Location | `--home DIR`, else `$QUIPU_HOME`, else `~/.quipu` |
 | `config.toml` | this file (mode 0600) |
 | `quipu.db` (+ `-wal`, `-shm`) | SQLite database: memories, versions, users, agents, keys (hashed), grants, sessions, audit log, provider settings |
-| `secret.key` | master key that encrypts provider API keys stored in the database (generated on first use, mode 0600; or set `QUIPU_SECRET_KEY`) |
+| `secret.key` | master key that encrypts provider API keys and 2FA secrets stored in the database (generated on first use, mode 0600; or set `QUIPU_SECRET_KEY`) |
+| `backups/` | default directory (`[backup].dir`, mode 0700) for `quipu backup` and scheduled snapshots (mode 0600 files) |
+| `backup-status.json` | last backup attempt and outcome read by `quipu doctor` (mode 0600) |
 | `client.toml` | hook client settings written by `quipu install` (server URL and per-harness API keys, mode 0600) |
 | `hook.log` | hook client errors |
 | `install/*.json` | what `quipu install` changed, so that `quipu uninstall` removes exactly that |
 
-Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossless logical copy (see [deploy.md](deploy.md#backups-and-upgrades)). Without `secret.key` the stored provider API keys cannot be decrypted and have to be entered again.
+Use `quipu backup` (or scheduled snapshots under `[backup]`) for online-safe SQLite backups and back up `secret.key` (or `QUIPU_SECRET_KEY`) separately, or use `quipu export` for a portable JSONL copy (see [deploy.md](deploy.md#backups-and-upgrades)). Without `secret.key`, stored provider API keys and 2FA secrets cannot be decrypted and have to be set up again.
 
 ## Settings
 
@@ -153,6 +155,31 @@ Whether extraction stores memories directly, sends them to review or is off is a
 | `min_prompt_chars` | `QUIPU_INJECT_MIN_PROMPT_CHARS` | `4` | Skip prompt injection for very short prompts ("ok", "yes"). |
 
 Per-project injection budgets, review policies and memory decay are project settings, not `config.toml` keys: change them in the Web UI or with `PUT /v1/projects/{id}/settings` (see [api.md](api.md)). Decay (`decay = off | flag | demote`, `decay_days`, default `flag` after 90 days) marks `auto` memories that have not been used or edited for that long as *stale*; with `demote` a daily job switches stale agent-written memories to `manual` (versioned and restorable). Human-confirmed memories are never demoted automatically.
+
+### `[backup]`
+
+Automatic online-safe SQLite snapshots taken by `quipu serve`, and the default output directory for `quipu backup`. Scheduled snapshots use SQLite `VACUUM INTO` (safe while serving traffic) and **never** include `secret.key`.
+
+| Key | Type | Env | Default | Meaning |
+|---|---|---|---|---|
+| `schedule` | string | `QUIPU_BACKUP_SCHEDULE` | `""` | Snapshot schedule while `quipu serve` is running. Empty, `off` or `none` disables scheduled snapshots. Active values: `daily` (03:00 UTC), `hourly`, a 24-hour UTC clock time `HH:MM` (e.g. `02:30`), or a Go duration `>= 1m` (e.g. `12h`, `24h`). |
+| `dir` | string | `QUIPU_BACKUP_DIR` | `backups` | Directory where scheduled snapshots and `quipu backup` (without `--out`) write files. Relative paths are resolved against the data directory (`QUIPU_HOME`). Created with mode `0700`; snapshot files are written atomically with mode `0600`. |
+| `keep` | integer | `QUIPU_BACKUP_KEEP` | `7` | Number of scheduled snapshots (`quipu-scheduled-*.db` / `.db.gz`) kept after each successful run (`>= 0`). `0` keeps all snapshots. Manual backups and other files in `dir` are never pruned. |
+| `compress` | boolean | `QUIPU_BACKUP_COMPRESS` | `true` | Gzip-compress scheduled snapshots as `.db.gz`. Set `false` for uncompressed `.db` files. Manual `quipu backup` defaults to uncompressed unless `--gzip` is passed. |
+
+Each scheduled run writes its result to `<home>/backup-status.json` (read by `quipu doctor`), logs completion or errors to standard error (`component=backup`), and appends an audit log entry (`backup.scheduled_succeeded` or `backup.scheduled_failed`, actor `system/backup`).
+
+Example:
+
+```toml
+[backup]
+schedule = "daily"     # 03:00 UTC; or "02:30", "hourly", "12h", "off"
+dir = "backups"        # relative to QUIPU_HOME, or an absolute path
+keep = 7               # keep the 7 newest scheduled snapshots (0 = keep all)
+compress = true        # write .db.gz files
+```
+
+See [deploy.md](deploy.md#backups-and-upgrades) for manual `quipu backup` / `quipu restore`, `secret.key` handling, and systemd / container deployment examples.
 
 ### `[client]`
 

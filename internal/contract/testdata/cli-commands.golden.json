@@ -102,6 +102,37 @@
     ]
   },
   {
+    "path": "quipu backup",
+    "use": "backup",
+    "flags": [
+      {
+        "name": "gzip",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "include-secret-key",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "out",
+        "shorthand": "o",
+        "type": "string"
+      },
+      {
+        "name": "overwrite",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
     "path": "quipu doctor",
     "use": "doctor"
   },
@@ -423,6 +454,22 @@
       },
       {
         "name": "prune",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu restore",
+    "use": "restore \u003cfile\u003e",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "no-backup",
         "type": "bool",
         "default": "false"
       }

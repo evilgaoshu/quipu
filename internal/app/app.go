@@ -44,6 +44,7 @@ type App struct {
 	WebDeps
 	InsightsDeps
 	OAuthDeps
+	BackupDeps
 
 	mu         sync.Mutex
 	background []backgroundTask
@@ -83,6 +84,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, er
 		{"web", a.initWeb},
 		{"insights", a.initInsights},
 		{"oauth", a.initOAuth},
+		{"backup", a.initBackup},
 	}
 	for _, in := range inits {
 		if err := in.fn(ctx); err != nil {
