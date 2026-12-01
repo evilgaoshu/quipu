@@ -51,7 +51,7 @@ internal/buildinfo    版本信息（ldflags 注入）
 internal/contract     接口冻结测试（REST ↔ docs/openapi.yaml、MCP 工具与 CLI 命令树快照）
 site/docsgen          文档站生成器（quipumem.com/docs，独立 Go module）
 internal/totp         TOTP/HOTP（RFC 6238/4226）与 otpauth URI；2FA 业务在 internal/service/mfa.go，REST 在 internal/api/mfa
-internal/textseg      FTS 切分：CJK 连续串转重叠 bigram；查询必须用 textseg.MatchQuery（词之间 AND）
+internal/textseg      FTS/sparse 切分：CJK 连续串转重叠 bigram、停用词过滤、复合标识符短语提取；精确过滤用 textseg.MatchQuery（AND），混合检索/宽松回退用 textseg.MatchAnyQuery（OR），Qdrant sparse 复用 IndexTokens/QueryTerms/CompoundPhrases
 web/  site/  evals/  docs/  integrations/
 ```
 

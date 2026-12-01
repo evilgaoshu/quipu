@@ -155,6 +155,10 @@ type SearchConfig struct {
 	// VectorWeight and FTSWeight weight the vector and keyword legs.
 	VectorWeight float64 `toml:"vector_weight" env:"QUIPU_SEARCH_VECTOR_WEIGHT"`
 	FTSWeight    float64 `toml:"fts_weight" env:"QUIPU_SEARCH_FTS_WEIGHT"`
+	// FTSMode selects how the keyword leg matches terms in hybrid search:
+	// "or" (default, OR + BM25 with stopword filtering and compound phrases)
+	// or "and" (legacy v1.0 behavior, all terms must match).
+	FTSMode string `toml:"fts_mode" env:"QUIPU_SEARCH_FTS_MODE"`
 	// Candidates is the number of hits taken from each leg before fusion.
 	Candidates int `toml:"candidates" env:"QUIPU_SEARCH_CANDIDATES"`
 	// QueryTimeout bounds the query embedding call (then keyword only).
@@ -198,7 +202,7 @@ func Default(home string) *Config {
 			QdrantPrefix:         "quipu",
 			QdrantExactThreshold: DefaultQdrantExactThreshold,
 		},
-		Search:  SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
+		Search:  SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, FTSMode: "or", Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
 		Client:  ClientConfig{Timeout: Duration(2 * time.Second)},
 		Auth:    defaultAuth(),
 		Capture: defaultCapture(),
@@ -363,6 +367,7 @@ func (c *Config) normalize() {
 	c.Embedding.Provider = strings.ToLower(strings.TrimSpace(c.Embedding.Provider))
 	c.Log.Level = strings.ToLower(c.Log.Level)
 	c.Log.Format = strings.ToLower(c.Log.Format)
+	c.Search.FTSMode = strings.ToLower(strings.TrimSpace(c.Search.FTSMode))
 	if c.Embedding.Provider == ProviderGemini && c.Embedding.Dim == 0 {
 		c.Embedding.Dim = 768
 	}
@@ -403,6 +408,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Search.RRFK < 0 || c.Search.Candidates < 0 || c.Search.VectorWeight < 0 || c.Search.FTSWeight < 0 {
 		errs = append(errs, errors.New("search.rrf_k, candidates and weights must be >= 0"))
+	}
+	switch c.Search.FTSMode {
+	case "", "or", "and":
+	default:
+		errs = append(errs, fmt.Errorf("search.fts_mode %q: want or|and", c.Search.FTSMode))
 	}
 	switch c.Index.Backend {
 	case "sqlite":

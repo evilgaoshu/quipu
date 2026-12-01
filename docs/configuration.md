@@ -97,13 +97,14 @@ The embedding model used for semantic search and injection. Leave `provider` emp
 
 ### `[search]`
 
-Hybrid retrieval: keyword (FTS5) and vector results fused with reciprocal rank fusion.
+Hybrid retrieval: keyword (SQLite FTS5 OR+BM25, or Qdrant sparse vectors with IDF on sparse-enabled Qdrant collections) and dense vector results fused with score-aware reciprocal rank fusion.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
 | `rrf_k` | `QUIPU_SEARCH_RRF_K` | `60` | RRF constant. |
 | `vector_weight` | `QUIPU_SEARCH_VECTOR_WEIGHT` | `1` | Weight of the vector results. |
 | `fts_weight` | `QUIPU_SEARCH_FTS_WEIGHT` | `0.5` | Weight of the keyword results. |
+| `fts_mode` | `QUIPU_SEARCH_FTS_MODE` | `or` | Keyword matching mode in hybrid search: `or` (default, stopword-filtered OR+BM25 with compound identifier phrases; uses Qdrant sparse+IDF when available) or `and` (legacy v1.0 AND-only SQLite FTS5 behavior). |
 | `candidates` | `QUIPU_SEARCH_CANDIDATES` | `50` | Results taken from each side before fusion. |
 | `query_timeout` | `QUIPU_SEARCH_QUERY_TIMEOUT` | `5s` | Limit for embedding the query; on timeout the search uses keywords only. |
 

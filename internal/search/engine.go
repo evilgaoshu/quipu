@@ -46,15 +46,23 @@ const (
 	JobReindex     = "reindex"
 )
 
+// Hybrid keyword matching modes.
+const (
+	FTSModeOR  = "or"
+	FTSModeAND = "and"
+)
+
 // Options tune retrieval. Zero values use the defaults.
 type Options struct {
 	// RRFK is the RRF constant k (default 60).
 	RRFK int
-	// VectorWeight and FTSWeight weight the two RRF legs (defaults 1.0 and
-	// 0.5: docs/research/embedding.md recommends FTS <= 0.5 until the eval
-	// set covers identifier queries).
+	// VectorWeight and FTSWeight weight the two RRF legs (defaults 1.0 and 0.5).
 	VectorWeight float64
 	FTSWeight    float64
+	// FTSMode selects how the keyword leg matches terms in hybrid mode:
+	// FTSModeOR (default, OR + BM25 with stopword filtering and compound
+	// phrases) or FTSModeAND (legacy v1.0 AND-only behavior).
+	FTSMode string
 	// Candidates is the number of hits taken from each leg (default 50).
 	Candidates int
 	// QueryTimeout bounds the query embedding call; on timeout the search
@@ -76,6 +84,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.FTSWeight <= 0 {
 		o.FTSWeight = 0.5
+	}
+	if o.FTSMode == "" {
+		o.FTSMode = FTSModeOR
 	}
 	if o.Candidates <= 0 {
 		o.Candidates = 50

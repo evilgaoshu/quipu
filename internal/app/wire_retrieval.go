@@ -61,7 +61,7 @@ func (a *App) initRetrieval(ctx context.Context) error {
 	q := jobs.New(a.Store, a.Logger, jobs.Options{})
 	sc := a.Config.Search
 	eng, err := search.New(ctx, a.Store, a.Authz, idx, q, reg, a.Logger, search.Options{
-		RRFK: sc.RRFK, VectorWeight: sc.VectorWeight, FTSWeight: sc.FTSWeight,
+		RRFK: sc.RRFK, VectorWeight: sc.VectorWeight, FTSWeight: sc.FTSWeight, FTSMode: sc.FTSMode,
 		Candidates: sc.Candidates, QueryTimeout: sc.QueryTimeout.D(),
 	})
 	if err != nil {

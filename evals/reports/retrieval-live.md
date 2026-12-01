@@ -1,5 +1,7 @@
 # Retrieval eval (live)
 
+> Historical v1.0 baseline (AND-only FTS5, where 45/51 queries had 0 FTS hits so all 4 hybrid/dense rows were identical). For the updated OR+BM25 score-aware hybrid retrieval, the 400/150 hard suite, and Qdrant sparse+IDF results, see [`hybrid-retrieval.md`](hybrid-retrieval.md).
+
 Date: 2026-11-30. Embedding model: gemini-embedding-2, 768 dimensions. Dataset: 70 memories, 51 queries (synthetic, written by the Quipu authors; see docs/research/embedding.md).
 
 | config | mode | recall@5 | MRR | hit@1 | easy | hard | en-en | zh-zh | zh-en | en-zh | mixed | ident | p50 ms | not fully recalled |

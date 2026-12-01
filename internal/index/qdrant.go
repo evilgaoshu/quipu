@@ -34,9 +34,22 @@ import (
 // memory_embeddings keeps one bookkeeping row per stored vector (project,
 // content hash, an empty vector BLOB). Only the vectors live in Qdrant, one
 // collection per space named {prefix}__{provider_model slug}__{dim}
-// ("quipu__gemini_gemini_embedding_2__768"), cosine distance, payload
+// ("quipu__gemini_gemini_embedding_2__768"), unnamed cosine dense vector plus
+// a named "bm25" sparse vector (modifier: "idf", Qdrant >= 1.10) on newly
+// created collections, and payload
 // {memory_id, project_id, content_hash, kind, mode, trust} with keyword
 // indexes on the fields searches filter on (payloadIndexes).
+//
+// Backward compatibility with v1.0 dense-only collections: Qdrant does not
+// allow adding sparse_vectors to an existing collection in place. Reconcile
+// detects whether the collection has the "bm25" sparse vector slot; legacy
+// dense-only collections keep writing unnamed dense vectors and SearchHybrid
+// reports usedSparse=false so internal/search transparently falls back to
+// SQLite FTS5. Operators who want sparse search on an existing v1.0 collection
+// can opt in by recreating the collection (for example: switch to sqlite +
+// reindex to copy dense vectors back without re-embedding, delete the Qdrant
+// collection, switch back to qdrant + reindex, or change
+// index.qdrant_collection_prefix).
 //
 // Searches filter by project (and kind, mode, trust when asked) inside
 // Qdrant, so that the k candidates are all usable; the payload is a copy
@@ -64,6 +77,8 @@ type Qdrant struct {
 	// ready holds the collections reconciled by this process: their payload
 	// is complete, so searches may filter on kind, mode and trust there.
 	ready sync.Map
+	// sparse maps collection name -> bool (whether sparse_vectors.bm25 exists).
+	sparse sync.Map
 
 	// counts caches per-project vector counts per space (from SQLite
 	// bookkeeping rows) so Search can pick selectivity-aware Qdrant params
@@ -281,8 +296,19 @@ func isNotFound(err error) bool {
 
 type qPoint struct {
 	ID      string         `json:"id"`
-	Vector  []float32      `json:"vector,omitempty"`
+	Vector  any            `json:"vector,omitempty"`
 	Payload map[string]any `json:"payload,omitempty"`
+}
+
+func pointVector(dense []float32, content string, hasSparse bool) any {
+	if !hasSparse {
+		return dense
+	}
+	sv := buildDocSparse(content)
+	if sv.empty() {
+		return map[string]any{"": dense}
+	}
+	return map[string]any{"": dense, sparseVectorName: sv}
 }
 
 func (x *Qdrant) collectionExists(ctx context.Context, name string) (bool, error) {
@@ -295,7 +321,10 @@ func (x *Qdrant) collectionExists(ctx context.Context, name string) (bool, error
 
 func (x *Qdrant) createCollection(ctx context.Context, name string, dim int) error {
 	return x.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(name),
-		map[string]any{"vectors": map[string]any{"size": dim, "distance": "Cosine"}}, nil)
+		map[string]any{
+			"vectors":        map[string]any{"size": dim, "distance": "Cosine"},
+			"sparse_vectors": map[string]any{sparseVectorName: map[string]any{"modifier": "idf"}},
+		}, nil)
 }
 
 // ensurePayloadIndexes creates the missing keyword indexes.
@@ -324,6 +353,10 @@ type CollectionInfo struct {
 	Indexed int `json:"indexed"`
 	// PayloadIndexes are the indexed payload fields.
 	PayloadIndexes []string `json:"payload_indexes"`
+	// SparseVectors reports whether the collection has the "bm25" sparse
+	// vector slot for Qdrant-side keyword search (false on v1.0 dense-only
+	// collections, which fall back to SQLite FTS5).
+	SparseVectors bool `json:"sparse_vectors,omitempty"`
 }
 
 // MissingPayloadIndexes returns the payload indexes Quipu expects and the
@@ -346,7 +379,8 @@ func (x *Qdrant) collectionInfo(ctx context.Context, name string) (*CollectionIn
 		PayloadSchema map[string]json.RawMessage `json:"payload_schema"`
 		Config        struct {
 			Params struct {
-				Vectors json.RawMessage `json:"vectors"`
+				Vectors       json.RawMessage            `json:"vectors"`
+				SparseVectors map[string]json.RawMessage `json:"sparse_vectors"`
 			} `json:"params"`
 		} `json:"config"`
 	}
@@ -370,11 +404,26 @@ func (x *Qdrant) collectionInfo(ctx context.Context, name string) (*CollectionIn
 	if json.Unmarshal(res.Config.Params.Vectors, &v) == nil {
 		info.Dim = v.Size
 	}
+	if _, ok := res.Config.Params.SparseVectors[sparseVectorName]; ok {
+		info.SparseVectors = true
+	}
 	for f := range res.PayloadSchema {
 		info.PayloadIndexes = append(info.PayloadIndexes, f)
 	}
 	slices.Sort(info.PayloadIndexes)
 	return info, nil
+}
+
+func (x *Qdrant) collectionHasSparse(ctx context.Context, name string) bool {
+	if v, ok := x.sparse.Load(name); ok {
+		return v.(bool)
+	}
+	info, err := x.collectionInfo(ctx, name)
+	if err != nil || info == nil {
+		return false
+	}
+	x.sparse.Store(name, info.SparseVectors)
+	return info.SparseVectors
 }
 
 // Collection returns the collection of a model's space, or nil when it
@@ -476,18 +525,20 @@ type qVector struct {
 	Vector      []float32
 }
 
-// scrollVectors calls fn with every point's vector, in pages.
+// scrollVectors calls fn with every point's dense vector, in pages.
 func (x *Qdrant) scrollVectors(ctx context.Context, name string, fn func([]qVector) error) error {
 	var offset any
 	for {
-		req := map[string]any{"limit": 256, "with_payload": []string{"memory_id", "content_hash"}, "with_vector": true}
+		// Request only the unnamed default dense vector ("") so sparse
+		// vectors are not transferred during Qdrant -> SQLite migration.
+		req := map[string]any{"limit": 256, "with_payload": []string{"memory_id", "content_hash"}, "with_vector": []string{""}}
 		if offset != nil {
 			req["offset"] = offset
 		}
 		var res struct {
 			Points []struct {
-				Payload pointMeta `json:"payload"`
-				Vector  []float32 `json:"vector"`
+				Payload pointMeta       `json:"payload"`
+				Vector  json.RawMessage `json:"vector"`
 			} `json:"points"`
 			Next any `json:"next_page_offset"`
 		}
@@ -497,7 +548,7 @@ func (x *Qdrant) scrollVectors(ctx context.Context, name string, fn func([]qVect
 		batch := make([]qVector, 0, len(res.Points))
 		for _, p := range res.Points {
 			if p.Payload.MemoryID != "" {
-				batch = append(batch, qVector{MemoryID: p.Payload.MemoryID, ContentHash: p.Payload.ContentHash, Vector: p.Vector})
+				batch = append(batch, qVector{MemoryID: p.Payload.MemoryID, ContentHash: p.Payload.ContentHash, Vector: decodeDenseVector(p.Vector)})
 			}
 		}
 		if err := fn(batch); err != nil {
@@ -508,6 +559,27 @@ func (x *Qdrant) scrollVectors(ctx context.Context, name string, fn func([]qVect
 		}
 		offset = res.Next
 	}
+}
+
+// decodeDenseVector decodes either a flat dense array ([...]) or a named
+// vector map ({"": [...], "bm25": {...}}).
+func decodeDenseVector(raw json.RawMessage) []float32 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var flat []float32
+	if json.Unmarshal(raw, &flat) == nil {
+		return flat
+	}
+	var named map[string]json.RawMessage
+	if json.Unmarshal(raw, &named) == nil {
+		if def, ok := named[""]; ok {
+			if json.Unmarshal(def, &flat) == nil {
+				return flat
+			}
+		}
+	}
+	return nil
 }
 
 // setPayloads overwrites the metadata of existing points and returns the
@@ -639,18 +711,22 @@ func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 		if err := x.createCollection(ctx, name, s.Model.Dim); err != nil {
 			return fmt.Errorf("index: create qdrant collection %s: %w", name, err)
 		}
-		x.log.Info("index: created qdrant collection", "collection", name)
-		info = &CollectionInfo{Name: name, Dim: s.Model.Dim}
+		x.log.Info("index: created qdrant collection", "collection", name, "sparse_vectors", true)
+		info = &CollectionInfo{Name: name, Dim: s.Model.Dim, SparseVectors: true}
 	}
 	if info.Dim != 0 && info.Dim != s.Model.Dim {
 		return fmt.Errorf("index: qdrant collection %s has %d dimensions, the model has %d; delete it or use another index.qdrant_collection_prefix",
 			name, info.Dim, s.Model.Dim)
 	}
+	x.sparse.Store(name, info.SparseVectors)
+	if !info.SparseVectors {
+		x.log.Info("index: qdrant collection has no sparse vectors (v1.0 schema); keyword leg will use SQLite FTS5", "collection", name)
+	}
 	if err := x.ensurePayloadIndexes(ctx, name, info.PayloadIndexes); err != nil {
 		return err
 	}
 	// Vectors still in SQLite (previous sqlite backend): upload them.
-	moved, err := x.uploadSQLiteVectors(ctx, s, name)
+	moved, err := x.uploadSQLiteVectors(ctx, s, name, info.SparseVectors)
 	if err != nil {
 		return err
 	}
@@ -700,11 +776,11 @@ func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 	return nil
 }
 
-func (x *Qdrant) uploadSQLiteVectors(ctx context.Context, s *Space, name string) (int, error) {
+func (x *Qdrant) uploadSQLiteVectors(ctx context.Context, s *Space, name string, hasSparse bool) (int, error) {
 	total := 0
 	for {
 		rows, err := x.st.Query(ctx, `SELECT e.memory_id, e.project_id, e.content_hash, e.vector,
-				coalesce(m.kind, ''), coalesce(m.mode, ''), coalesce(m.trust, '')
+				coalesce(m.kind, ''), coalesce(m.mode, ''), coalesce(m.trust, ''), coalesce(m.content, '')
 			FROM memory_embeddings e LEFT JOIN memories m ON m.id = e.memory_id
 			WHERE e.space_id = ? AND length(e.vector) > 0 LIMIT 512`, s.ID)
 		if err != nil {
@@ -715,13 +791,14 @@ func (x *Qdrant) uploadSQLiteVectors(ctx context.Context, s *Space, name string)
 		for rows.Next() {
 			var m pointMeta
 			var blob []byte
-			if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &blob, &m.Kind, &m.Mode, &m.Trust); err != nil {
+			var content string
+			if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &blob, &m.Kind, &m.Mode, &m.Trust, &content); err != nil {
 				rows.Close()
 				return total, err
 			}
 			ids = append(ids, m.MemoryID)
 			if v, ok := decode(blob, s.Model.Dim); ok {
-				pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: v, Payload: m.payload()})
+				pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: pointVector(v, content, hasSparse), Payload: m.payload()})
 			}
 		}
 		if err := rows.Close(); err != nil {
@@ -796,7 +873,9 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 		byID[it.MemoryID] = it
 		args = append(args, it.MemoryID)
 	}
-	rows, err := x.st.Query(ctx, `SELECT id, project_id, content_hash, kind, mode, trust FROM memories WHERE status = 'active' AND id IN (`+
+	name := CollectionName(x.prefix, s.Model)
+	hasSparse := x.collectionHasSparse(ctx, name)
+	rows, err := x.st.Query(ctx, `SELECT id, project_id, content_hash, kind, mode, trust, content FROM memories WHERE status = 'active' AND id IN (`+
 		placeholders(len(args))+`)`, args...)
 	if err != nil {
 		return 0, err
@@ -805,7 +884,8 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 	var pts []qPoint
 	for rows.Next() {
 		var m pointMeta
-		if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &m.Kind, &m.Mode, &m.Trust); err != nil {
+		var content string
+		if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &m.Kind, &m.Mode, &m.Trust, &content); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -814,7 +894,7 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 			continue
 		}
 		project[m.MemoryID] = m.ProjectID
-		pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: it.Vector, Payload: m.payload()})
+		pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: pointVector(it.Vector, content, hasSparse), Payload: m.payload()})
 	}
 	if err := rows.Close(); err != nil {
 		return 0, err
@@ -822,7 +902,6 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 	if len(pts) == 0 {
 		return 0, nil
 	}
-	name := CollectionName(x.prefix, s.Model)
 	if err := x.upsertPoints(ctx, name, pts); err != nil {
 		return 0, fmt.Errorf("index: qdrant upsert: %w", err)
 	}
@@ -909,9 +988,58 @@ func (x *Qdrant) Prune(ctx context.Context) (int, int, error) {
 		if err := x.do(ctx, http.MethodDelete, "/collections/"+url.PathEscape(name), nil, nil); err != nil && !isNotFound(err) {
 			return 0, 0, fmt.Errorf("index: delete qdrant collection %s: %w", name, err)
 		}
+		x.ready.Delete(name)
+		x.sparse.Delete(name)
 	}
 	x.invalidateAllCounts()
 	return x.sqlite().Prune(ctx)
+}
+
+func (x *Qdrant) searchFilter(name string, f Filter) (map[string]any, bool) {
+	must := []any{matchAny("project_id", f.ProjectIDs)}
+	// Narrowing on the other fields needs a complete payload, which only a
+	// reconcile in this process guarantees (CLI processes skip it).
+	if _, ok := x.ready.Load(name); ok {
+		for _, c := range []struct {
+			key  string
+			vals []string
+		}{{"kind", f.Kinds}, {"mode", f.Modes}, {"trust", f.Trusts}} {
+			if len(c.vals) > 0 {
+				must = append(must, matchAny(c.key, c.vals))
+			}
+		}
+	}
+	return map[string]any{"must": must}, len(must) > 1
+}
+
+func (x *Qdrant) searchDense(ctx context.Context, spaceID int64, name string, vec []float32, f Filter, k int) ([]Hit, error) {
+	filter, hasExtra := x.searchFilter(name, f)
+	var res []struct {
+		Score   float32 `json:"score"`
+		Payload struct {
+			MemoryID string `json:"memory_id"`
+		} `json:"payload"`
+	}
+	req := map[string]any{
+		"vector":       vec,
+		"limit":        k,
+		"with_payload": []string{"memory_id"},
+		"filter":       filter,
+	}
+	if params := x.searchParams(ctx, spaceID, f, hasExtra, k); params != nil {
+		req["params"] = params
+	}
+	err := x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/search", req, &res)
+	if err != nil {
+		return nil, fmt.Errorf("index: qdrant search: %w", err)
+	}
+	out := make([]Hit, 0, len(res))
+	for _, r := range res {
+		if r.Payload.MemoryID != "" {
+			out = append(out, Hit{MemoryID: r.Payload.MemoryID, Score: r.Score})
+		}
+	}
+	return out, nil
 }
 
 // Search implements Index.
@@ -926,46 +1054,94 @@ func (x *Qdrant) Search(ctx context.Context, spaceID int64, vec []float32, f Fil
 	if len(vec) != s.Model.Dim {
 		return nil, fmt.Errorf("index: query has %d dimensions, space %d has %d", len(vec), spaceID, s.Model.Dim)
 	}
+	return x.searchDense(ctx, spaceID, CollectionName(x.prefix, s.Model), vec, f, k)
+}
+
+// HasSparse implements HybridSearcher.
+func (x *Qdrant) HasSparse(ctx context.Context, spaceID int64) bool {
+	s, err := x.space(ctx, spaceID)
+	if err != nil {
+		return false
+	}
+	return x.collectionHasSparse(ctx, CollectionName(x.prefix, s.Model))
+}
+
+// SearchHybrid implements HybridSearcher: when the space's Qdrant collection
+// has the "bm25" sparse vector slot, it queries both dense cosine and sparse
+// IDF-BM25 in a single POST /points/query/batch round trip, preserving separate
+// ranked lists and scores for client-side fusion and explainable Signals.
+// Legacy v1.0 dense-only collections run dense-only and return usedSparse=false
+// so callers fall back to SQLite FTS5.
+func (x *Qdrant) SearchHybrid(ctx context.Context, spaceID int64, vec []float32, query string, f Filter, k int) ([]Hit, []Hit, bool, error) {
+	if k <= 0 || len(f.ProjectIDs) == 0 || len(vec) == 0 {
+		return nil, nil, false, nil
+	}
+	s, err := x.space(ctx, spaceID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if len(vec) != s.Model.Dim {
+		return nil, nil, false, fmt.Errorf("index: query has %d dimensions, space %d has %d", len(vec), spaceID, s.Model.Dim)
+	}
 	name := CollectionName(x.prefix, s.Model)
-	must := []any{matchAny("project_id", f.ProjectIDs)}
-	// Narrowing on the other fields needs a complete payload, which only a
-	// reconcile in this process guarantees (CLI processes skip it).
-	if _, ok := x.ready.Load(name); ok {
-		for _, c := range []struct {
-			key  string
-			vals []string
-		}{{"kind", f.Kinds}, {"mode", f.Modes}, {"trust", f.Trusts}} {
-			if len(c.vals) > 0 {
-				must = append(must, matchAny(c.key, c.vals))
-			}
-		}
+	if !x.collectionHasSparse(ctx, name) {
+		dense, err := x.searchDense(ctx, spaceID, name, vec, f, k)
+		return dense, nil, false, err
 	}
-	var res []struct {
-		Score   float32 `json:"score"`
-		Payload struct {
-			MemoryID string `json:"memory_id"`
-		} `json:"payload"`
+	sv := buildQuerySparse(query)
+	if sv.empty() {
+		dense, err := x.searchDense(ctx, spaceID, name, vec, f, k)
+		return dense, nil, true, err
 	}
-	req := map[string]any{
-		"vector":       vec,
+	filter, hasExtra := x.searchFilter(name, f)
+	denseReq := map[string]any{
+		"query":        vec,
 		"limit":        k,
 		"with_payload": []string{"memory_id"},
-		"filter":       map[string]any{"must": must},
+		"filter":       filter,
 	}
-	if params := x.searchParams(ctx, spaceID, f, len(must) > 1, k); params != nil {
-		req["params"] = params
+	if params := x.searchParams(ctx, spaceID, f, hasExtra, k); params != nil {
+		denseReq["params"] = params
 	}
-	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/search", req, &res)
+	var res []struct {
+		Points []struct {
+			Score   float32 `json:"score"`
+			Payload struct {
+				MemoryID string `json:"memory_id"`
+			} `json:"payload"`
+		} `json:"points"`
+	}
+	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/query/batch", map[string]any{
+		"searches": []any{
+			denseReq,
+			map[string]any{
+				"using":        sparseVectorName,
+				"query":        sv,
+				"limit":        k,
+				"with_payload": []string{"memory_id"},
+				"filter":       filter,
+			},
+		},
+	}, &res)
 	if err != nil {
-		return nil, fmt.Errorf("index: qdrant search: %w", err)
+		return nil, nil, false, fmt.Errorf("index: qdrant hybrid search: %w", err)
 	}
-	out := make([]Hit, 0, len(res))
-	for _, r := range res {
+	if len(res) != 2 {
+		return nil, nil, false, fmt.Errorf("index: qdrant hybrid search: expected 2 batch results, got %d", len(res))
+	}
+	dense := make([]Hit, 0, len(res[0].Points))
+	for _, r := range res[0].Points {
 		if r.Payload.MemoryID != "" {
-			out = append(out, Hit{MemoryID: r.Payload.MemoryID, Score: r.Score})
+			dense = append(dense, Hit{MemoryID: r.Payload.MemoryID, Score: r.Score})
 		}
 	}
-	return out, nil
+	sparse := make([]Hit, 0, len(res[1].Points))
+	for _, r := range res[1].Points {
+		if r.Payload.MemoryID != "" {
+			sparse = append(sparse, Hit{MemoryID: r.Payload.MemoryID, Score: r.Score})
+		}
+	}
+	return dense, sparse, true, nil
 }
 
 // searchParams chooses Qdrant SearchParams for a query:
@@ -1104,4 +1280,7 @@ func (x *Qdrant) SyncMetadata(ctx context.Context, spaceID int64, memoryIDs []st
 	return err
 }
 
-var _ Index = (*Qdrant)(nil)
+var (
+	_ Index          = (*Qdrant)(nil)
+	_ HybridSearcher = (*Qdrant)(nil)
+)

@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,21 @@ import (
 	"github.com/evilgaoshu/quipu/internal/store"
 	"github.com/evilgaoshu/quipu/internal/textseg"
 )
+
+// hybridIndex is satisfied by index.Index backends that also implement
+// index.HybridSearcher (e.g. Qdrant sparse vectors via points/query/batch).
+type hybridIndex interface {
+	HasSparse(ctx context.Context, spaceID int64) bool
+	SearchHybrid(ctx context.Context, spaceID int64, vec []float32, query string, f index.Filter, k int) (dense []index.Hit, sparse []index.Hit, usedSparse bool, err error)
+}
+
+// keywordHit is a normalized keyword candidate from either SQLite FTS5 or an
+// index backend's sparse leg. bm25 is >= 0 (higher is better).
+type keywordHit struct {
+	id      string
+	bm25    float64
+	partial bool
+}
 
 // Modes of a search result.
 const (
@@ -138,43 +154,76 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	}
 
 	var (
-		wg               sync.WaitGroup
-		ftsHits          []store.KeywordHit
-		ftsErr           error
+		kwHits           []keywordHit
 		vecHits          []index.Hit
 		vecErr           error
 		vecRan           bool
 		_, serving       = e.bindings()
 		candidates       = e.opts.Candidates
 		vectorCandidates = candidates
+		legacyAND        = e.opts.FTSMode == FTSModeAND
+		activeOnly       = len(statuses) == 1 && statuses[0] == domain.StatusActive
 	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ftsHits, ftsErr = e.st.KeywordSearch(ctx, query, store.KeywordFilter{ProjectIDs: projects, Statuses: statuses, Limit: candidates})
-	}()
+
 	if serving != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		hi, hasHybridIdx := e.idx.(hybridIndex)
+		if hasHybridIdx && !legacyAND && activeOnly && hi.HasSparse(ctx, serving.space.ID) {
 			vec, err := e.queryVector(ctx, serving, query)
 			if err != nil {
 				vecErr = err
-				return
+			} else {
+				var sparseHits []index.Hit
+				var usedSparse bool
+				vecHits, sparseHits, usedSparse, vecErr = hi.SearchHybrid(ctx, serving.space.ID, vec, query, vectorFilter(projects, req), vectorCandidates)
+				if vecErr == nil {
+					vecRan = true
+					if usedSparse {
+						kwHits = sparseToKeywordHits(sparseHits)
+					} else {
+						// Legacy dense-only collection: fall back to SQLite FTS5 OR+BM25.
+						ftsHits, ftsErr := e.st.KeywordSearch(ctx, query, store.KeywordFilter{
+							ProjectIDs: projects, Statuses: statuses, Limit: candidates, Any: true,
+						})
+						if err := checkFTSErr(ftsErr); err != nil {
+							return nil, err
+						}
+						kwHits = ftsToKeywordHits(ftsHits, false)
+					}
+				}
 			}
-			vecHits, vecErr = e.idx.Search(ctx, serving.space.ID, vec, vectorFilter(projects, req), vectorCandidates)
-			vecRan = vecErr == nil
-		}()
-	}
-	wg.Wait()
-	if ftsErr != nil {
-		var de *domain.Error
-		if !errors.As(ftsErr, &de) {
-			return nil, ftsErr
+		} else {
+			var (
+				wg      sync.WaitGroup
+				ftsHits []store.KeywordHit
+				ftsErr  error
+			)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				ftsHits, ftsErr = e.st.KeywordSearch(ctx, query, store.KeywordFilter{
+					ProjectIDs: projects, Statuses: statuses, Limit: candidates, Any: !legacyAND,
+				})
+			}()
+			go func() {
+				defer wg.Done()
+				vec, err := e.queryVector(ctx, serving, query)
+				if err != nil {
+					vecErr = err
+					return
+				}
+				vecHits, vecErr = e.idx.Search(ctx, serving.space.ID, vec, vectorFilter(projects, req), vectorCandidates)
+				vecRan = vecErr == nil
+			}()
+			wg.Wait()
+			if err := checkFTSErr(ftsErr); err != nil {
+				return nil, err
+			}
+			if ftsErr == nil {
+				kwHits = ftsToKeywordHits(ftsHits, false)
+			}
 		}
-		// An unparseable FTS query only disables the keyword leg.
-		ftsHits = nil
 	}
+
 	if vecErr != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -184,25 +233,20 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 	}
 	if vecRan {
 		res.Mode = ModeHybrid
-	}
-
-	fused := e.fuse(ftsHits, vecHits)
-	// Keyword mode only: when the AND query finds too little, fall back to
-	// matching any term (bigram OR: recall 0.56 vs 0.12 for AND on the eval
-	// set without embeddings). Never used for fusion, where OR hurts.
-	if !vecRan && len(fused) < limit {
-		partial, err := e.keywordAny(ctx, query, projects, statuses, candidates, fused)
+	} else {
+		// Keyword-only mode (no embedder, or degraded from vector error):
+		// exact AND hits first (FTSPartial=false), then OR+BM25 fallback
+		// (FTSPartial=true) when AND returns fewer than limit hits.
+		var err error
+		kwHits, err = e.keywordSearchOnly(ctx, query, projects, statuses, candidates, limit)
 		if err != nil {
 			return nil, err
 		}
-		fused = append(fused, partial...)
 	}
-	if len(fused) == 0 {
+
+	ids := collectCandidateIDs(vecHits, kwHits)
+	if len(ids) == 0 {
 		return res, nil
-	}
-	ids := make([]string, len(fused))
-	for i, f := range fused {
-		ids[i] = f.id
 	}
 	// Re-check against SQLite: status, project and permissions may have
 	// changed since the index was written.
@@ -220,6 +264,20 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 		}
 		byID[m.ID] = m
 	}
+	if len(byID) == 0 {
+		return res, nil
+	}
+
+	var fused []fusedHit
+	switch {
+	case !vecRan:
+		fused = e.fuseKeywordOnly(kwHits, byID)
+	case legacyAND:
+		fused = e.fuseLegacy(kwHits, vecHits, byID)
+	default:
+		fused = e.fuseHybrid(query, kwHits, vecHits, byID)
+	}
+
 	var used []string
 	var items []Item
 	for _, f := range fused {
@@ -236,7 +294,16 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 		}
 		items = append(items, it)
 	}
-	sort.SliceStable(items, func(a, b int) bool { return items[a].Score > items[b].Score })
+	sort.SliceStable(items, func(a, b int) bool {
+		if items[a].Score != items[b].Score {
+			return items[a].Score > items[b].Score
+		}
+		ra, rb := rankOr(items[a].Signals.VectorRank), rankOr(items[b].Signals.VectorRank)
+		if ra != rb {
+			return ra < rb
+		}
+		return rankOr(items[a].Signals.FTSRank) < rankOr(items[b].Signals.FTSRank)
+	})
 	for _, it := range items {
 		res.Items = append(res.Items, it)
 		used = append(used, it.Memory.ID)
@@ -300,56 +367,90 @@ func (e *Engine) readableProjects(ctx context.Context, p *domain.Principal, requ
 	return out, nil
 }
 
-// keywordAny runs an FTS query matching any of the query's terms, ranked by
-// bm25, excluding hits already found.
-func (e *Engine) keywordAny(ctx context.Context, query string, projects []string, statuses []domain.MemoryStatus, limit int, have []fusedHit) ([]fusedHit, error) {
-	terms := textseg.Terms(query)
-	if len(terms) < 2 {
-		return nil, nil // a single term was already tried with AND
+func checkFTSErr(err error) error {
+	if err == nil {
+		return nil
 	}
-	quoted := make([]string, len(terms))
-	for i, t := range terms {
-		quoted[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
+	var de *domain.Error
+	if errors.As(err, &de) {
+		// An unparseable FTS query only disables the keyword leg.
+		return nil
 	}
-	args := []any{strings.Join(quoted, " OR ")}
-	for _, p := range projects {
-		args = append(args, p)
+	return err
+}
+
+func ftsToKeywordHits(hits []store.KeywordHit, partial bool) []keywordHit {
+	if len(hits) == 0 {
+		return nil
 	}
-	for _, st := range statuses {
-		args = append(args, string(st))
+	out := make([]keywordHit, len(hits))
+	for i, h := range hits {
+		out[i] = keywordHit{id: h.MemoryID, bm25: math.Max(0, -h.Score), partial: partial}
 	}
-	args = append(args, limit)
-	rows, err := e.st.Query(ctx, `SELECT m.id FROM memories_fts JOIN memories m ON m.seq = memories_fts.rowid
-		WHERE memories_fts MATCH ? AND m.project_id IN (`+placeholders(len(projects))+`)
-		  AND m.status IN (`+placeholders(len(statuses))+`)
-		ORDER BY bm25(memories_fts), m.updated_at DESC LIMIT ?`, args...)
-	if err != nil {
-		if strings.Contains(err.Error(), "fts5") {
-			return nil, nil
+	return out
+}
+
+func sparseToKeywordHits(hits []index.Hit) []keywordHit {
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]keywordHit, len(hits))
+	for i, h := range hits {
+		out[i] = keywordHit{id: h.MemoryID, bm25: math.Max(0, float64(h.Score))}
+	}
+	return out
+}
+
+func collectCandidateIDs(vec []index.Hit, kw []keywordHit) []string {
+	seen := make(map[string]bool, len(vec)+len(kw))
+	out := make([]string, 0, len(vec)+len(kw))
+	for _, h := range vec {
+		if !seen[h.MemoryID] {
+			seen[h.MemoryID] = true
+			out = append(out, h.MemoryID)
 		}
+	}
+	for _, h := range kw {
+		if !seen[h.id] {
+			seen[h.id] = true
+			out = append(out, h.id)
+		}
+	}
+	return out
+}
+
+// keywordSearchOnly runs keyword-only retrieval: exact AND matches first
+// (FTSPartial=false), followed by OR+BM25 partial matches (FTSPartial=true)
+// when exact matches are fewer than limit.
+func (e *Engine) keywordSearchOnly(ctx context.Context, query string, projects []string, statuses []domain.MemoryStatus, candidates, limit int) ([]keywordHit, error) {
+	exact, err := e.st.KeywordSearch(ctx, query, store.KeywordFilter{
+		ProjectIDs: projects, Statuses: statuses, Limit: candidates, Any: false,
+	})
+	if err := checkFTSErr(err); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	seen := make(map[string]bool, len(have))
-	for _, h := range have {
+	out := ftsToKeywordHits(exact, false)
+	if len(out) >= limit {
+		return out, nil
+	}
+	anyHits, err := e.st.KeywordSearch(ctx, query, store.KeywordFilter{
+		ProjectIDs: projects, Statuses: statuses, Limit: candidates, Any: true,
+	})
+	if err := checkFTSErr(err); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(out))
+	for _, h := range out {
 		seen[h.id] = true
 	}
-	k := float64(e.opts.RRFK)
-	var out []fusedHit
-	rank := len(have)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if seen[id] {
+	for _, h := range anyHits {
+		if seen[h.MemoryID] {
 			continue
 		}
-		rank++
-		out = append(out, fusedHit{id: id, score: e.opts.FTSWeight / (k + float64(rank)),
-			signals: Signals{FTSRank: rank, FTSPartial: true}})
+		seen[h.MemoryID] = true
+		out = append(out, keywordHit{id: h.MemoryID, bm25: math.Max(0, -h.Score), partial: true})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func trustIn(t domain.Trust, list []domain.Trust) bool {
@@ -385,34 +486,192 @@ type fusedHit struct {
 	signals Signals
 }
 
-// fuse merges the legs with weighted reciprocal rank fusion:
-// score = Σ w_leg / (k + rank_leg).
-func (e *Engine) fuse(fts []store.KeywordHit, vec []index.Hit) []fusedHit {
+// fuseKeywordOnly scores keyword-only hits in leg order (exact AND hits first,
+// then OR+BM25 partial hits).
+func (e *Engine) fuseKeywordOnly(kw []keywordHit, byID map[string]*domain.Memory) []fusedHit {
 	k := float64(e.opts.RRFK)
-	byID := map[string]*fusedHit{}
+	out := make([]fusedHit, 0, len(kw))
+	rank := 0
+	for _, h := range kw {
+		if _, ok := byID[h.id]; !ok {
+			continue
+		}
+		rank++
+		out = append(out, fusedHit{
+			id:      h.id,
+			score:   e.opts.FTSWeight / (k + float64(rank)),
+			signals: Signals{FTSRank: rank, FTSPartial: h.partial},
+		})
+	}
+	return out
+}
+
+// fuseLegacy merges the legs with unweighted reciprocal rank fusion:
+// score = Σ w_leg / (k + rank_leg) (legacy FTSModeAND behavior).
+func (e *Engine) fuseLegacy(kw []keywordHit, vec []index.Hit, byID map[string]*domain.Memory) []fusedHit {
+	k := float64(e.opts.RRFK)
+	byHit := map[string]*fusedHit{}
 	var order []string
 	get := func(id string) *fusedHit {
-		h := byID[id]
+		h := byHit[id]
 		if h == nil {
 			h = &fusedHit{id: id}
-			byID[id] = h
+			byHit[id] = h
 			order = append(order, id)
 		}
 		return h
 	}
 	for i, h := range vec {
+		if _, ok := byID[h.MemoryID]; !ok {
+			continue
+		}
 		f := get(h.MemoryID)
 		f.signals.VectorRank, f.signals.VectorScore = i+1, h.Score
 		f.score += e.opts.VectorWeight / (k + float64(i+1))
 	}
-	for i, h := range fts {
-		f := get(h.MemoryID)
+	for i, h := range kw {
+		if _, ok := byID[h.id]; !ok {
+			continue
+		}
+		f := get(h.id)
 		f.signals.FTSRank = i + 1
 		f.score += e.opts.FTSWeight / (k + float64(i+1))
 	}
+	return sortFused(byHit, order)
+}
+
+// fuseHybrid merges dense vectors and OR+BM25 keyword hits (from either SQLite
+// FTS5 or Qdrant sparse vectors) with score-aware reciprocal rank fusion:
+//
+//   - Vector leg: VectorWeight * (0.2 + 0.8*clamp(cos, 0, 1)) / (k + vecRank)
+//     Preserves dense cosine confidence margins so clear semantic winners
+//     (e.g. cross-lingual queries) are not dethroned by weak partial keyword
+//     hits, while near-miss dense ties remain easy for keywords to resolve.
+//   - Keyword leg: FTSWeight * quality / (k + kwRank)
+//     where quality = coverage * (bm25 / topBM25). Scale-invariant across
+//     SQLite FTS5 BM25 and Qdrant IDF-BM25; rewards exact compound identifier
+//     phrases and code tokens while attenuating stray single-word overlaps.
+func (e *Engine) fuseHybrid(query string, kw []keywordHit, vec []index.Hit, byID map[string]*domain.Memory) []fusedHit {
+	k := float64(e.opts.RRFK)
+	byHit := map[string]*fusedHit{}
+	var order []string
+	get := func(id string) *fusedHit {
+		h := byHit[id]
+		if h == nil {
+			h = &fusedHit{id: id}
+			byHit[id] = h
+			order = append(order, id)
+		}
+		return h
+	}
+	for i, h := range vec {
+		if _, ok := byID[h.MemoryID]; !ok {
+			continue
+		}
+		f := get(h.MemoryID)
+		f.signals.VectorRank, f.signals.VectorScore = i+1, h.Score
+		vs := clamp01(float64(h.Score))
+		f.score += e.opts.VectorWeight * (0.2 + 0.8*vs) / (k + float64(i+1))
+	}
+
+	if len(kw) == 0 {
+		return sortFused(byHit, order)
+	}
+	topBM25 := 0.0
+	for _, h := range kw {
+		if _, ok := byID[h.id]; !ok {
+			continue
+		}
+		if h.bm25 > topBM25 {
+			topBM25 = h.bm25
+		}
+	}
+	qTerms := textseg.QueryTerms(query)
+	qLower := make([]string, len(qTerms))
+	qIdent := make([]bool, len(qTerms))
+	for i, t := range qTerms {
+		qLower[i] = strings.ToLower(t)
+		qIdent[i] = textseg.IsIdentToken(t)
+	}
+	qPhrases := textseg.CompoundPhrases(query)
+	qPhrasesLower := make([]string, len(qPhrases))
+	for i, p := range qPhrases {
+		qPhrasesLower[i] = " " + strings.ToLower(p) + " "
+	}
+
+	for i, h := range kw {
+		m, ok := byID[h.id]
+		if !ok {
+			continue
+		}
+		f := get(h.id)
+		f.signals.FTSRank = i + 1
+
+		relBM25 := 1.0
+		if topBM25 > 0 {
+			relBM25 = h.bm25 / topBM25
+		}
+
+		docTokens := textseg.IndexTokens(m.Content)
+		docSet := make(map[string]bool, len(docTokens))
+		for _, dt := range docTokens {
+			docSet[dt] = true
+		}
+		matched := 0
+		identMatched := false
+		for j, qt := range qLower {
+			if docSet[qt] {
+				matched++
+				if qIdent[j] {
+					identMatched = true
+				}
+			}
+		}
+		phraseMatched := false
+		if len(qPhrasesLower) > 0 && len(docTokens) > 0 {
+			normDoc := " " + strings.Join(docTokens, " ") + " "
+			for _, lp := range qPhrasesLower {
+				if strings.Contains(normDoc, lp) {
+					phraseMatched = true
+					break
+				}
+			}
+		}
+
+		totalTerms := len(qLower)
+		if totalTerms == 0 {
+			totalTerms = 1
+		}
+		f.signals.FTSPartial = matched < len(qLower)
+
+		cov := float64(matched) / float64(totalTerms)
+		if matched == 0 && !phraseMatched {
+			// Diacritic-folded or fallback match: give a small non-zero floor.
+			cov = 1.0 / float64(totalTerms)
+			if totalTerms > 2 {
+				cov *= cov
+			}
+		} else if phraseMatched {
+			if cov < 0.9 {
+				cov = 0.9
+			}
+		} else if identMatched {
+			if cov < 0.7 {
+				cov = 0.7
+			}
+		} else if matched < 2 && cov < 0.5 {
+			cov *= cov
+		}
+
+		f.score += (e.opts.FTSWeight * cov * relBM25) / (k + float64(i+1))
+	}
+	return sortFused(byHit, order)
+}
+
+func sortFused(byHit map[string]*fusedHit, order []string) []fusedHit {
 	out := make([]fusedHit, 0, len(order))
 	for _, id := range order {
-		out = append(out, *byID[id])
+		out = append(out, *byHit[id])
 	}
 	sort.SliceStable(out, func(a, b int) bool {
 		if out[a].score != out[b].score {
@@ -426,6 +685,16 @@ func (e *Engine) fuse(fts []store.KeywordHit, vec []index.Hit) []fusedHit {
 		return rankOr(out[a].signals.FTSRank) < rankOr(out[b].signals.FTSRank)
 	})
 	return out
+}
+
+func clamp01(x float64) float64 {
+	if x < 0 {
+		return 0
+	}
+	if x > 1 {
+		return 1
+	}
+	return x
 }
 
 func rankOr(r int) int {
