@@ -65,6 +65,10 @@ func TestInjectionV03(t *testing.T) {
 	if m := list.Items[0].Memories[repl.ID]; m == nil || m["kind"] != "fact" || !strings.Contains(m["content"].(string), "release workflow") {
 		t.Errorf("memories = %v", list.Items[0].Memories)
 	}
+	// Dropped candidates are summarised too (#34), without a hit.
+	if m := list.Items[0].Memories[dropped]; m == nil || m["content"] != autos[dropped] || m["mode"] != "auto" || m["hit"] != nil {
+		t.Errorf("dropped memory not summarised: %v", list.Items[0].Memories)
+	}
 
 	// Prompt injection records min_score.
 	r := f.hook("UserPromptSubmit", map[string]any{"prompt": strings.TrimSuffix(autos[dropped], ".")}).Want(http.StatusOK)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,8 +116,14 @@ func TestAgentSupersedesHumanGoesToReview(t *testing.T) {
 	if prop["content"] != "Tests run with make test" || prop["supersedes"] == nil {
 		t.Errorf("proposed = %v", prop)
 	}
-	_, err = e.svc.Reviews.Approve(ctx, e.alice, res.Review.ID, ApproveInput{})
+	if rv.Supersede != nil {
+		t.Errorf("pending review has a supersede decision: %v", *rv.Supersede)
+	}
+	dec, err := e.svc.Reviews.Approve(ctx, e.alice, res.Review.ID, ApproveInput{})
 	e.must(err)
+	if dec.Review.Supersede == nil || !*dec.Review.Supersede {
+		t.Errorf("default approval: supersede = %v", dec.Review.Supersede)
+	}
 	got, _ := e.svc.Memories.Get(ctx, e.alice, human.ID)
 	if len(got.SupersededBy) != 1 || got.SupersededBy[0] != res.Memory.ID {
 		t.Errorf("after approve: %v", got.SupersededBy)
@@ -133,6 +140,28 @@ func TestAgentSupersedesHumanGoesToReview(t *testing.T) {
 	e.must(err)
 	if len(rels) != 1 || rels[0].Type != domain.RelRelated {
 		t.Errorf("supersede=false: %+v", rels)
+	}
+	// The decision is stored with the review (#34).
+	rv, err = e.svc.Reviews.Get(ctx, e.alice, res.Review.ID)
+	e.must(err)
+	if rv.Supersede == nil || *rv.Supersede {
+		t.Errorf("supersede=false not recorded: %v", rv.Supersede)
+	}
+	b, _ := json.Marshal(rv)
+	if !strings.Contains(string(b), `"supersede":false`) {
+		t.Errorf("ReviewView JSON lacks supersede:false: %s", b)
+	}
+	// Rejected reviews have none.
+	res, err = e.svc.Memories.Create(ctx, ag, CreateMemoryInput{ProjectID: e.proj.ID, Content: "Lint with staticcheck",
+		Kind: domain.KindProcedure, Supersedes: []string{other.ID}})
+	e.must(err)
+	dec, err = e.svc.Reviews.Reject(ctx, e.alice, res.Review.ID, "")
+	e.must(err)
+	if dec.Review.Supersede != nil {
+		t.Errorf("rejected review: supersede = %v", *dec.Review.Supersede)
+	}
+	if rv, err = e.svc.Reviews.Get(ctx, e.alice, res.Review.ID); err != nil || rv.Supersede != nil {
+		t.Errorf("rejected review (stored): %v %v", err, rv)
 	}
 	// Superseding an agent memory needs no review.
 	res, err = e.svc.Memories.Create(ctx, ag, CreateMemoryInput{ProjectID: e.proj.ID, Content: "agent fact v2",

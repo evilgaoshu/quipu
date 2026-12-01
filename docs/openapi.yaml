@@ -2518,6 +2518,7 @@ components:
         decided_at: {$ref: "#/components/schemas/Timestamp"}
         decision_note: {type: string}
         created_at: {$ref: "#/components/schemas/Timestamp"}
+        supersede: {type: boolean, description: "For an approved `add` review that proposed supersedes: true when they were recorded as supersedes, false when approved with `supersede: false` (recorded as related). Absent otherwise, and for approvals made before this field existed."}
     ReviewCount:
       type: object
       required: [pending, by_project]
@@ -2868,7 +2869,7 @@ components:
         created_at: {$ref: "#/components/schemas/Timestamp"}
         memories:
           type: object
-          description: Summaries of the injected memories the caller can still read, by memory id, taken at read time.
+          description: Summaries of the memories in memory_ids and details.dropped that the caller can still read, by memory id, taken at read time.
           additionalProperties: {$ref: "#/components/schemas/InjectedMemory"}
     InjectedMemory:
       type: object

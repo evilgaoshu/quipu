@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/evilgaoshu/quipu/internal/app"
 	"github.com/evilgaoshu/quipu/internal/domain"
@@ -12,9 +13,10 @@ import (
 // memory the caller can still read.
 type InjectionView struct {
 	*store.Injection
-	// Memories maps memory id -> summary. Memories the caller cannot read
-	// (or that were hard-deleted) are left out; their ids stay in
-	// memory_ids and details.
+	// Memories maps memory id -> summary, for the injected memories
+	// (memory_ids) and the candidates in details.dropped. Memories the
+	// caller cannot read (or that were hard-deleted) are left out; their
+	// ids stay in memory_ids and details.
 	Memories map[string]InjectedMemoryView `json:"memories"`
 }
 
@@ -49,9 +51,11 @@ func injectionViews(ctx context.Context, a *app.App, p *domain.Principal, rows [
 	}
 	seen := map[string]bool{}
 	var ids, injIDs []string
-	for _, r := range rows {
+	refs := make([][]string, len(rows))
+	for i, r := range rows {
 		injIDs = append(injIDs, r.ID)
-		for _, id := range r.MemoryIDs {
+		refs[i] = referencedMemoryIDs(r)
+		for _, id := range refs[i] {
 			if !seen[id] {
 				seen[id] = true
 				ids = append(ids, id)
@@ -77,9 +81,9 @@ func injectionViews(ctx context.Context, a *app.App, p *domain.Principal, rows [
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range rows {
+	for i, r := range rows {
 		v := InjectionView{Injection: r, Memories: map[string]InjectedMemoryView{}}
-		for _, id := range r.MemoryIDs {
+		for _, id := range refs[i] {
 			m := mems[id]
 			if m == nil {
 				continue
@@ -95,4 +99,35 @@ func injectionViews(ctx context.Context, a *app.App, p *domain.Principal, rows [
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// referencedMemoryIDs returns the injected memory ids followed by the ids in
+// details.dropped, without duplicates. Unparseable details are ignored.
+func referencedMemoryIDs(r *store.Injection) []string {
+	var d struct {
+		Dropped []struct {
+			ID string `json:"id"`
+		} `json:"dropped"`
+	}
+	if len(r.Details) > 0 {
+		_ = json.Unmarshal(r.Details, &d)
+	}
+	if len(d.Dropped) == 0 {
+		return r.MemoryIDs
+	}
+	seen := make(map[string]bool, len(r.MemoryIDs)+len(d.Dropped))
+	out := make([]string, 0, len(r.MemoryIDs)+len(d.Dropped))
+	for _, id := range r.MemoryIDs {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, dr := range d.Dropped {
+		if dr.ID != "" && !seen[dr.ID] {
+			seen[dr.ID] = true
+			out = append(out, dr.ID)
+		}
+	}
+	return out
 }

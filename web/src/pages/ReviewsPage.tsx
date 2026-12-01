@@ -136,7 +136,7 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
       ) : null}
 
       {supersedes.length || related.length ? (
-        <ProposedRelations supersedes={supersedes} related={related} linkOnly={linkOnly} decided={decided} />
+        <ProposedRelations supersedes={supersedes} related={related} linkOnly={linkOnly} decided={decided} supersede={review.status === 'approved' ? review.supersede : undefined} />
       ) : null}
 
       {decided ? (
@@ -208,8 +208,12 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   )
 }
 
-/** The relations an `add` review proposes (recorded when it is approved). */
-function ProposedRelations({ supersedes, related, linkOnly, decided }: { supersedes: string[]; related: string[]; linkOnly: boolean; decided: boolean }) {
+/**
+ * The relations an `add` review proposes (recorded when it is approved).
+ * For approved reviews, `supersede` is the recorded decision (undefined for
+ * approvals made before the server kept it).
+ */
+function ProposedRelations({ supersedes, related, linkOnly, decided, supersede }: { supersedes: string[]; related: string[]; linkOnly: boolean; decided: boolean; supersede?: boolean }) {
   const { t } = useI18n()
   const found = useMemoriesByIds([...supersedes, ...related])
   const byId = new Map<string, Memory>((found.data ?? []).map((m) => [m.id, m]))
@@ -221,13 +225,18 @@ function ProposedRelations({ supersedes, related, linkOnly, decided }: { superse
       </li>
     )
   }
-  const asRelated = linkOnly ? [...supersedes, ...related] : related
+  const known = decided && supersede !== undefined
+  const onlyLinked = decided ? supersede === false : linkOnly
+  const asRelated = onlyLinked ? [...supersedes, ...related] : related
+  const supersedesLabel = !decided ? 'review.supersedes' : known ? 'review.supersedesApplied' : 'review.supersedesDecided'
+  const relatedLabel = !decided ? 'review.related' : known ? 'review.relatedApplied' : 'review.relatedDecided'
   return (
     <div className="proposed-relations">
-      {supersedes.length && !linkOnly ? (
+      {supersedes.length && known && !supersede ? <p className="small muted" style={{ margin: 0 }}>{t('review.linkOnlyApplied')}</p> : null}
+      {supersedes.length && !onlyLinked ? (
         <div>
           <p className="small" style={{ margin: 0 }}>
-            <strong>{t(decided ? 'review.supersedesDecided' : 'review.supersedes')}</strong> <span className="muted">{t('review.supersedesHelp')}</span>
+            <strong>{t(supersedesLabel)}</strong> <span className="muted">{t('review.supersedesHelp')}</span>
           </p>
           <ul>{supersedes.map(item)}</ul>
         </div>
@@ -235,7 +244,7 @@ function ProposedRelations({ supersedes, related, linkOnly, decided }: { superse
       {asRelated.length ? (
         <div>
           <p className="small" style={{ margin: 0 }}>
-            <strong>{t(decided ? 'review.relatedDecided' : 'review.related')}</strong>
+            <strong>{t(relatedLabel)}</strong>
           </p>
           <ul>{asRelated.map(item)}</ul>
         </div>

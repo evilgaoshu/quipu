@@ -276,6 +276,10 @@ type Review struct {
 	DecidedAt    *time.Time      `json:"decided_at,omitempty"`
 	DecisionNote string          `json:"decision_note,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
+	// Supersede is how an approved add review with proposed supersedes was
+	// decided (true: recorded as supersedes, false: as related); nil
+	// otherwise. Shown in the ReviewView only.
+	Supersede *bool `json:"-"`
 }
 
 // NormalizeContent trims and validates memory content.

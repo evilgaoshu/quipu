@@ -47,6 +47,12 @@ type ReviewView struct {
 	DecidedAt     *time.Time `json:"decided_at,omitempty"`
 	DecisionNote  string     `json:"decision_note,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
+	// Supersede records how an approved add review that proposed
+	// supersedes relations was decided: true when they were recorded as
+	// supersedes, false when approved with "supersede": false (recorded as
+	// related). Absent for other reviews and for approvals made before
+	// the field existed.
+	Supersede *bool `json:"supersede,omitempty"`
 }
 
 // ListReviewsInput filters List.
@@ -195,7 +201,7 @@ func (s *ReviewService) view(ctx context.Context, q *store.Q, r *domain.Review, 
 		ID: r.ID, ProjectID: r.ProjectID, MemoryID: r.MemoryID, Action: r.Op, Proposed: r.Proposed,
 		BaseVersion: r.BaseVersion, ProposedBy: r.Proposer, SessionID: r.SessionID, Reason: r.Reason,
 		Status: r.Status, DecidedBy: r.DecidedBy, DecidedAt: r.DecidedAt, DecisionNote: r.DecisionNote,
-		CreatedAt: r.CreatedAt,
+		CreatedAt: r.CreatedAt, Supersede: r.Supersede,
 	}
 	if r.MemoryID != "" {
 		m, err := q.GetMemory(ctx, r.MemoryID)
@@ -320,6 +326,11 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 			w := writeRelations{supersedes: pr.Supersedes, related: pr.Related}
 			if in.Supersede != nil && !*in.Supersede {
 				w = writeRelations{related: append(append([]string{}, pr.Related...), pr.Supersedes...)}
+			}
+			if len(pr.Supersedes) > 0 {
+				// Recorded with the decision (decide passes it on).
+				sup := in.Supersede == nil || *in.Supersede
+				r.Supersede = &sup
 			}
 			relate = func() error {
 				return s.mem.insertWriteRelations(ctx, q, p, m, w, "approved in review "+r.ID)
@@ -468,7 +479,7 @@ func (s *ReviewService) decide(ctx context.Context, p *domain.Principal, id stri
 		if p.Type == domain.ActorSystem {
 			decider = ""
 		}
-		if err := q.DecideReview(ctx, r.ID, status, decider, note, now); err != nil {
+		if err := q.DecideReview(ctx, r.ID, status, decider, note, r.Supersede, now); err != nil {
 			return err
 		}
 		if op == domain.OpReject || op == domain.OpDelete {

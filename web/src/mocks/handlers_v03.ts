@@ -54,10 +54,10 @@ export function createV03Handlers({ db, route, me }: { db: MockDB; route: Route;
     }
   }
 
-  /** The injection log entry with memory summaries (memories, v0.3). */
+  /** The injection log entry with summaries of its injected and dropped memories (memories, v0.3). */
   function injectionView(inj: Injection): Injection {
     const memories: NonNullable<Injection['memories']> = {}
-    for (const id of inj.memory_ids) {
+    for (const id of [...inj.memory_ids, ...(inj.details.dropped ?? []).map((d) => d.id)]) {
       const m = findMemory(id)
       if (!m) continue
       const hit = db.hits[inj.id]?.[id]

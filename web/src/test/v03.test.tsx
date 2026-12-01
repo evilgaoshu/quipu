@@ -209,6 +209,14 @@ describe('reviews (v0.3)', () => {
     await user.click(within(card).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(bodies[0]).toEqual({ supersede: false }))
     await waitFor(() => expect(testDB.relations.filter((r) => r.from_id === m(8).id).map((r) => r.type)).toEqual(['related', 'related']))
+    // The handled item shows the recorded decision (#34).
+    await waitFor(() => expect(testDB.reviews[1]!.supersede).toBe(false))
+    await user.selectOptions(screen.getByLabelText('Status'), 'approved')
+    const handled = await waitFor(() => screen.getAllByRole('article').find((c) => within(c).queryByText(/make web/))!)
+    expect(within(handled).getByText('Approved without replacing: the older memories stay in use.')).toBeInTheDocument()
+    expect(within(handled).getByText('Linked as related:')).toBeInTheDocument()
+    expect(within(handled).queryByText('Replaced:')).toBeNull()
+    expect(within(handled).queryByText('Proposed to replace:')).toBeNull()
   })
 
   it('records the supersedes relation by default', async () => {
@@ -217,6 +225,21 @@ describe('reviews (v0.3)', () => {
     const card = cards.find((c) => within(c).queryByText(/make web/))!
     await user.click(within(card).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(testDB.relations.some((r) => r.from_id === m(8).id && r.to_id === m(14).id && r.type === 'supersedes')).toBe(true))
+    await user.selectOptions(screen.getByLabelText('Status'), 'approved')
+    const handled = await waitFor(() => screen.getAllByRole('article').find((c) => within(c).queryByText(/make web/))!)
+    expect(within(handled).getByText('Replaced:')).toBeInTheDocument()
+    expect(within(handled).queryByText('Approved without replacing: the older memories stay in use.')).toBeNull()
+  })
+
+  it('falls back to the proposal for approvals without a recorded decision', async () => {
+    const r = testDB.reviews[1]!
+    Object.assign(r, { status: 'approved', decided_by: testDB.user.id, decided_at: new Date().toISOString() })
+    delete r.supersede
+    const { user } = renderApp('/reviews')
+    await user.selectOptions(await screen.findByLabelText('Status'), 'approved')
+    const handled = await waitFor(() => screen.getAllByRole('article').find((c) => within(c).queryByText(/make web/))!)
+    expect(within(handled).getByText('Proposed to replace:')).toBeInTheDocument()
+    expect(within(handled).getByText('Proposed as related:')).toBeInTheDocument()
   })
 })
 
@@ -262,6 +285,7 @@ describe('memory list (v0.3)', () => {
 describe('injection log (v0.3)', () => {
   it('explains dropped candidates, the prompt threshold and hits, from the log itself', async () => {
     const memoryGets = captureQueries(`/v1/memories/${m(0).id}`)
+    const batchGets = captureQueries('/v1/memories')
     const { user } = renderApp(`/injections/${testDB.sessions[0]!.id}`)
     const section = await screen.findByRole('region', { name: 'Injections' })
     // Summaries come from injection.memories, not one request per memory.
@@ -271,6 +295,11 @@ describe('injection log (v0.3)', () => {
     expect(within(section).getByText("Over the project's limit on auto memories per injection.")).toBeInTheDocument()
     expect(within(section).getByText('Did not fit the remaining token budget (1,240 tokens).')).toBeInTheDocument()
     expect(await within(section).findByRole('link', { name: /by hand/ })).toBeInTheDocument()
+    // Dropped candidates are summarised in injection.memories too (#34):
+    // no batch request asks for them.
+    const dropped = (testDB.injections[0]!.details.dropped ?? []).map((d) => d.id)
+    expect(dropped).toHaveLength(2)
+    for (const q of batchGets) expect((q.get('ids') ?? '').split(',').filter((id) => dropped.includes(id))).toEqual([])
     expect(within(section).getAllByText(/at least 0\.55 \(55%\)/)).toHaveLength(2)
     expect(within(section).getByText('Used (MCP)')).toBeInTheDocument()
     expect(within(section).getByText('Used (transcript)')).toBeInTheDocument()

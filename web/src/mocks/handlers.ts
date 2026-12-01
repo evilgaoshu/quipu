@@ -446,6 +446,7 @@ export function createHandlers(ctx: Ctx) {
       if (r.action === 'add') {
         // v0.3: proposed relations are recorded on approval; supersede:false links instead.
         const note = `approved in review ${r.id}`
+        if (r.proposed.supersedes?.length) r.supersede = b.supersede !== false
         for (const to of r.proposed.supersedes ?? []) db.relations.push({ from_id: m.id, to_id: to, type: b.supersede === false ? 'related' : 'supersedes', created_by: me(), note, created_at: nowISO() })
         for (const to of r.proposed.related ?? []) db.relations.push({ from_id: m.id, to_id: to, type: 'related', created_by: me(), note, created_at: nowISO() })
       }

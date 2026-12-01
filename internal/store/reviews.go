@@ -11,17 +11,17 @@ import (
 )
 
 const reviewCols = `id, project_id, memory_id, op, proposed, base_version, proposer_type,
-	proposer_id, session_id, reason, status, decided_by, decided_at, decision_note, created_at`
+	proposer_id, session_id, reason, status, decided_by, decided_at, decision_note, created_at, supersede`
 
 func scanReview(sc interface{ Scan(...any) error }) (*domain.Review, error) {
 	var (
 		r                                       domain.Review
 		memoryID, sessionID, decidedBy, decided sql.NullString
-		base                                    sql.NullInt64
+		base, supersede                         sql.NullInt64
 		proposed, proposerType, status, created string
 	)
 	if err := sc.Scan(&r.ID, &r.ProjectID, &memoryID, &r.Op, &proposed, &base, &proposerType,
-		&r.Proposer.ID, &sessionID, &r.Reason, &status, &decidedBy, &decided, &r.DecisionNote, &created); err != nil {
+		&r.Proposer.ID, &sessionID, &r.Reason, &status, &decidedBy, &decided, &r.DecisionNote, &created, &supersede); err != nil {
 		return nil, err
 	}
 	r.MemoryID, r.SessionID, r.DecidedBy = memoryID.String, sessionID.String, decidedBy.String
@@ -29,6 +29,10 @@ func scanReview(sc interface{ Scan(...any) error }) (*domain.Review, error) {
 	r.Proposed = json.RawMessage(proposed)
 	r.Proposer.Type, r.Status = domain.ActorType(proposerType), domain.ReviewStatus(status)
 	r.DecidedAt, r.CreatedAt = parseNullTS(decided), parseTS(created)
+	if supersede.Valid {
+		b := supersede.Int64 != 0
+		r.Supersede = &b
+	}
 	return &r, nil
 }
 
@@ -89,11 +93,20 @@ func (q *Q) ListReviews(ctx context.Context, f ReviewFilter) ([]*domain.Review, 
 	return out, rows.Err()
 }
 
-// DecideReview records a decision on a pending review. It fails with
-// ErrConflict if the review is no longer pending.
-func (q *Q) DecideReview(ctx context.Context, id string, status domain.ReviewStatus, decidedBy, note string, at time.Time) error {
-	res, err := q.db.ExecContext(ctx, `UPDATE reviews SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?
-		WHERE id = ? AND status = 'pending'`, string(status), nullStr(decidedBy), ts(at), note, id)
+// DecideReview records a decision on a pending review. supersede is the
+// supersede decision of an approved add review that proposed supersedes
+// relations (nil otherwise). It fails with ErrConflict if the review is no
+// longer pending.
+func (q *Q) DecideReview(ctx context.Context, id string, status domain.ReviewStatus, decidedBy, note string, supersede *bool, at time.Time) error {
+	var sup any
+	if supersede != nil {
+		sup = 0
+		if *supersede {
+			sup = 1
+		}
+	}
+	res, err := q.db.ExecContext(ctx, `UPDATE reviews SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, supersede = ?
+		WHERE id = ? AND status = 'pending'`, string(status), nullStr(decidedBy), ts(at), note, sup, id)
 	if err != nil {
 		return mapErr(err, "review")
 	}

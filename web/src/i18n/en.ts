@@ -1086,6 +1086,9 @@ export const en = {
   'review.relatedDecided': 'Proposed as related:',
   'review.linkOnly': 'Do not replace; only link them as related',
   'review.linkOnlyHelp': 'The older memories stay in use; the new one is linked to them instead.',
+  'review.supersedesApplied': 'Replaced:',
+  'review.relatedApplied': 'Linked as related:',
+  'review.linkOnlyApplied': 'Approved without replacing: the older memories stay in use.',
 
   'inj.threshold': 'Vector matches needed a cosine similarity of at least {score} ({pct}%); keyword-only matches must contain every word.',
   'inj.dropScore': 'score {score}',

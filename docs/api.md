@@ -127,7 +127,7 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&session_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}`。`session_id` 是 hooks 会话 id（`sessions.id`，提炼产生的审核项带它） |
 | GET | `/v1/reviews/count` | `?project_id=`（可选）→ `{"pending":N,"by_project":{"<project_id>":n}}`，只统计调用者能审核的 project。导航栏角标用它，不要拉列表计数 |
 | GET | `/v1/reviews/{id}` | ReviewView |
-| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?","supersede?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。`action=add` 且提议了关系（`proposed.supersedes` / `proposed.related`）时，批准即记录这些关系（`created_by` 为审核人，note `approved in review <id>`）；`"supersede":false` 把提议的 supersedes 改记为 related（旧记忆继续使用）。已处理的审核 409 |
+| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?","supersede?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。`action=add` 且提议了关系（`proposed.supersedes` / `proposed.related`）时，批准即记录这些关系（`created_by` 为审核人，note `approved in review <id>`）；`"supersede":false` 把提议的 supersedes 改记为 related（旧记忆继续使用）。这个选择记在 ReviewView 的 `supersede` 上（`true` 记为 supersedes，`false` 记为 related；只有提议了 supersedes 的已批准 `add` 审核项才有，此前批准的没有）。已处理的审核 409 |
 | POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该待审核记忆被软删除（`op=reject`，属主可恢复）；其他动作记忆不变 |
 
 - **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|unarchive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_by_name?","decided_at?","decision_note?","created_at"}`。
@@ -278,7 +278,7 @@ v0.3 补充：
 
 - `details.dropped`：没放进去的候选（最多 20 条）`[{"id","mode","tokens","score","reason":"budget|limit|char_cap"}]`——`budget` 超出 token 预算（含 pinned 超预算），`limit` 超过 `auto_inject_limit`，`char_cap` 超过 `[inject] max_chars`。
 - `details.min_score`：prompt 注入当时的向量相似度阈值（`[inject] min_score`），会话开始的注入没有。
-- `memories`：`{"<memory id>":{"kind","mode","status","project_id","content"（当前正文，截断到 200 字符）,"hit?":{"at","via":"transcript|mcp"}}}`，读取时从记忆表取（不在注入日志里存正文，硬删除后就没有了）；调用者不可读的记忆不出现。`hit` 的定义见"统计"。
+- `memories`：`{"<memory id>":{"kind","mode","status","project_id","content"（当前正文，截断到 200 字符）,"hit?":{"at","via":"transcript|mcp"}}}`，覆盖 `memory_ids` 和 `details.dropped` 里的全部记忆（被丢弃的候选没有 `hit`），读取时从记忆表取（不在注入日志里存正文，硬删除后就没有了）；调用者不可读的记忆不出现。`hit` 的定义见"统计"。
 - 新增的记忆在被取代（`superseded_by` 非空）后不再注入。
 
 ### 记忆的秘钥标记

@@ -20,8 +20,9 @@ type MemoryLookup = Map<string, MemorySummary | 'missing' | 'loading'>
 
 /**
  * Summaries of every memory the session refers to. Injections carry their
- * own (`memories`, v0.3); extraction results, dropped candidates and older
- * log entries are filled in with one batch request.
+ * own, for injected and dropped memories alike (`memories`, v0.3);
+ * extraction results and older log entries are filled in with one batch
+ * request.
  */
 function useMemoryLookup(log: Injection[], runs: ExtractionRun[]): MemoryLookup {
   const { known, wanted } = useMemo(() => {
@@ -29,12 +30,13 @@ function useMemoryLookup(log: Injection[], runs: ExtractionRun[]): MemoryLookup 
     const wanted = new Set<string>()
     for (const inj of log) {
       const ms = inj.memories
-      for (const it of inj.details?.items ?? []) {
-        if (!ms) wanted.add(it.id)
-        else if (ms[it.id]) known.set(it.id, ms[it.id]!)
-        else if (!known.has(it.id)) known.set(it.id, 'missing')
+      const ids = [...(inj.details?.items ?? []), ...(inj.details?.dropped ?? [])].map((x) => x.id)
+      for (const id of ids) {
+        // Log entries without the map (pre-v0.3 mocks/servers) are fetched below.
+        if (!ms) wanted.add(id)
+        else if (ms[id]) known.set(id, ms[id]!)
+        else if (!known.has(id)) known.set(id, 'missing')
       }
-      for (const dr of inj.details?.dropped ?? []) wanted.add(dr.id)
     }
     for (const run of runs) for (const r of run.results ?? []) if (r.memory_id) wanted.add(r.memory_id)
     for (const id of known.keys()) if (known.get(id) !== 'missing') wanted.delete(id)

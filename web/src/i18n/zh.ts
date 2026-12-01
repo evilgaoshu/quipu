@@ -1086,6 +1086,9 @@ export const zh: Record<MessageKey, string> = {
   'review.relatedDecided': '提议关联：',
   'review.linkOnly': '不取代，只关联为相关',
   'review.linkOnlyHelp': '旧记忆继续使用；新记忆只与它们建立"相关"链接。',
+  'review.supersedesApplied': '已取代：',
+  'review.relatedApplied': '已关联为相关：',
+  'review.linkOnlyApplied': '批准时未取代：旧记忆继续使用。',
 
   'inj.threshold': '向量匹配要求余弦相似度至少 {score}（{pct}%）；只靠关键词匹配的必须包含提问里的每个词。',
   'inj.dropScore': '分数 {score}',

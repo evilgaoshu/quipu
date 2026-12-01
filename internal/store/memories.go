@@ -384,25 +384,11 @@ func (q *Q) InsertReview(ctx context.Context, r *domain.Review) error {
 
 // GetReview returns a review by id.
 func (q *Q) GetReview(ctx context.Context, id string) (*domain.Review, error) {
-	var (
-		r                                       domain.Review
-		memoryID, sessionID, decidedBy, decided sql.NullString
-		base                                    sql.NullInt64
-		proposed, proposerType, status, created string
-	)
-	err := q.db.QueryRowContext(ctx, `SELECT id, project_id, memory_id, op, proposed, base_version, proposer_type,
-		proposer_id, session_id, reason, status, decided_by, decided_at, decision_note, created_at
-		FROM reviews WHERE id = ?`, id).Scan(&r.ID, &r.ProjectID, &memoryID, &r.Op, &proposed, &base, &proposerType,
-		&r.Proposer.ID, &sessionID, &r.Reason, &status, &decidedBy, &decided, &r.DecisionNote, &created)
+	r, err := scanReview(q.db.QueryRowContext(ctx, `SELECT `+reviewCols+` FROM reviews WHERE id = ?`, id))
 	if err != nil {
 		return nil, mapErr(err, "review")
 	}
-	r.MemoryID, r.SessionID, r.DecidedBy = memoryID.String, sessionID.String, decidedBy.String
-	r.BaseVersion = int(base.Int64)
-	r.Proposed = json.RawMessage(proposed)
-	r.Proposer.Type, r.Status = domain.ActorType(proposerType), domain.ReviewStatus(status)
-	r.DecidedAt, r.CreatedAt = parseNullTS(decided), parseTS(created)
-	return &r, nil
+	return r, nil
 }
 
 // ---- audit ----

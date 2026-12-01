@@ -363,6 +363,12 @@ export interface Review {
   decided_at?: ISODate
   decision_note?: string
   created_at: ISODate
+  /**
+   * How an approved `add` review with proposed supersedes was decided:
+   * true = recorded as supersedes, false = approved with `supersede: false`
+   * (recorded as related). Absent otherwise and for older approvals.
+   */
+  supersede?: boolean
 }
 
 /** GET /v1/reviews/count */
