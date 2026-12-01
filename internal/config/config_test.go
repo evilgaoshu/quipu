@@ -343,3 +343,51 @@ func TestNextBackupTime(t *testing.T) {
 		t.Errorf("duration = %v, %v", next, err)
 	}
 }
+
+func TestLocalURLAndServerURL(t *testing.T) {
+	cases := []struct {
+		name   string
+		listen string
+		want   string
+	}{
+		{"empty falls back to default", "", "http://127.0.0.1:7737"},
+		{"empty host wildcard", ":8080", "http://127.0.0.1:8080"},
+		{"ipv4 wildcard", "0.0.0.0:8080", "http://127.0.0.1:8080"},
+		{"ipv6 wildcard bracketed", "[::]:8080", "http://[::1]:8080"},
+		{"ipv6 expanded wildcard", "[0:0:0:0:0:0:0:0]:8080", "http://[::1]:8080"},
+		{"ipv4-mapped wildcard", "[::ffff:0.0.0.0]:8080", "http://127.0.0.1:8080"},
+		{"explicit ipv4 loopback", "127.0.0.1:9090", "http://127.0.0.1:9090"},
+		{"explicit ipv6 loopback", "[::1]:9090", "http://[::1]:9090"},
+		{"explicit ipv4 host", "10.0.0.2:8080", "http://10.0.0.2:8080"},
+		{"explicit ipv6 host", "[2001:db8::1]:8080", "http://[2001:db8::1]:8080"},
+		{"hostname", "localhost:8080", "http://localhost:8080"},
+		{"bare ipv6 wildcard", "::", "http://[::1]"},
+		{"bare bracketed ipv6 wildcard", "[::]", "http://[::1]"},
+		{"bare ipv4 wildcard", "0.0.0.0", "http://127.0.0.1"},
+		{"whitespace trimmed", " 0.0.0.0:7737 ", "http://127.0.0.1:7737"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default(t.TempDir())
+			cfg.Server.Listen = tc.listen
+			cfg.Server.PublicURL = "https://memory.example.com"
+			cfg.Client.ServerURL = "https://client.example.com"
+
+			if got := cfg.LocalURL(); got != tc.want {
+				t.Errorf("LocalURL(%q) = %q, want %q", tc.listen, got, tc.want)
+			}
+			// ServerURL still honors Client.ServerURL > Server.PublicURL > LocalURL.
+			if got := cfg.ServerURL(); got != "https://client.example.com" {
+				t.Errorf("ServerURL with client url = %q", got)
+			}
+			cfg.Client.ServerURL = ""
+			if got := cfg.ServerURL(); got != "https://memory.example.com" {
+				t.Errorf("ServerURL with public url = %q", got)
+			}
+			cfg.Server.PublicURL = ""
+			if got := cfg.ServerURL(); got != tc.want {
+				t.Errorf("ServerURL fallback(%q) = %q, want %q", tc.listen, got, tc.want)
+			}
+		})
+	}
+}

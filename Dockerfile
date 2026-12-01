@@ -55,6 +55,7 @@ ENV QUIPU_HOME=/data \
 VOLUME ["/data"]
 EXPOSE 7737
 USER nonroot:nonroot
+# Probes the local listen address (QUIPU_LISTEN), not QUIPU_PUBLIC_URL.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/usr/local/bin/quipu", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/quipu"]
