@@ -29,6 +29,11 @@ By default only memories whose vector is missing or stale are embedded;
 filled first and then activated atomically; the previous model's vectors
 are kept (so switching back is cheap) until --prune deletes them.
 
+The index is reconciled with its backend first. After switching
+index.backend, vectors are moved instead of re-embedded: to Qdrant from the
+database, or back from Qdrant while index.qdrant_url is still set. With
+Qdrant, missing collections, points and payload indexes are restored too.
+
 If a server is running it does the work (so its in-memory index stays
 current) and this command waits for it; otherwise the rebuild runs here.`,
 		Args: cobra.NoArgs,

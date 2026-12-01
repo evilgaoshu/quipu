@@ -297,3 +297,30 @@ func TestOpenBackends(t *testing.T) {
 		t.Error("qdrant without qdrant_url must be refused")
 	}
 }
+
+func TestSQLiteSyncMetadata(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s, _ := e.idx.EnsureSpace(ctx, modelA)
+	m := e.insert(t, "a", "moving")
+	if _, err := e.idx.Upsert(ctx, s.ID, []index.Item{{MemoryID: m.ID, ContentHash: m.ContentHash, Vector: unit(1, 0, 0)}}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := e.idx.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); len(hits) != 1 {
+		t.Fatalf("before move: %+v", hits)
+	}
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET project_id = ? WHERE id = ?`, e.projB, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.idx.SyncMetadata(ctx, s.ID, []string{m.ID, "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []*index.SQLite{e.idx, index.NewSQLite(e.st, nil)} { // loaded and reloaded
+		if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); len(hits) != 0 {
+			t.Errorf("old project still matches: %+v", hits)
+		}
+		if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projB}}, 10); len(hits) != 1 || hits[0].MemoryID != m.ID {
+			t.Errorf("new project: %+v", hits)
+		}
+	}
+}

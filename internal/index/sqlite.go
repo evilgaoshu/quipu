@@ -26,6 +26,9 @@ type SQLite struct {
 	// mu serialises writes (DB + memory) and lazy loads.
 	mu     sync.Mutex
 	loaded map[int64]*memSpace
+	// remote, when set, holds vectors left in Qdrant by the qdrant backend:
+	// EnsureSpace copies them back (see Open).
+	remote *Qdrant
 }
 
 // NewSQLite returns the SQLite-backed index.
@@ -110,11 +113,19 @@ func (x *SQLite) Lookup(ctx context.Context, m provider.EmbeddingModel) (*Space,
 	return x.getSpace(ctx, x.st.Q, `provider = ? AND model = ? AND dim = ?`, m.Provider, m.Model, m.Dim)
 }
 
-// EnsureSpace implements Index.
+// EnsureSpace implements Index. Vectors still stored in Qdrant (after
+// switching back from the qdrant backend) are copied first.
 func (x *SQLite) EnsureSpace(ctx context.Context, m provider.EmbeddingModel) (*Space, error) {
 	if m.Provider == "" || m.Model == "" || m.Dim <= 0 {
 		return nil, fmt.Errorf("index: invalid embedding model %v", m)
 	}
+	if err := x.pullFromQdrant(ctx); err != nil {
+		return nil, err
+	}
+	return x.ensureSpace(ctx, m)
+}
+
+func (x *SQLite) ensureSpace(ctx context.Context, m provider.EmbeddingModel) (*Space, error) {
 	var out *Space
 	err := x.st.InTx(ctx, func(q *store.Q) error {
 		active, err := x.getSpace(ctx, q, `status = 'active'`)
@@ -350,6 +361,146 @@ func (x *SQLite) Hashes(ctx context.Context, spaceID int64, memoryIDs []string) 
 		}
 	}
 	return out, nil
+}
+
+// SyncMetadata implements Index: the SQLite backend stores only the project
+// next to each vector.
+func (x *SQLite) SyncMetadata(ctx context.Context, spaceID int64, memoryIDs []string) error {
+	if len(memoryIDs) == 0 {
+		return nil
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	moved := map[string]string{}
+	for start := 0; start < len(memoryIDs); start += 500 {
+		chunk := memoryIDs[start:min(start+500, len(memoryIDs))]
+		args := []any{spaceID}
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		// Read first: almost always nothing changed, and then no write
+		// transaction is needed.
+		rows, err := x.st.Query(ctx, `SELECT e.memory_id, m.project_id FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id
+			WHERE e.space_id = ? AND e.memory_id IN (`+placeholders(len(chunk))+`) AND e.project_id <> m.project_id`, args...)
+		if err != nil {
+			return fmt.Errorf("index: sync metadata: %w", err)
+		}
+		for rows.Next() {
+			var id, project string
+			if err := rows.Scan(&id, &project); err != nil {
+				rows.Close()
+				return err
+			}
+			moved[id] = project
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	if len(moved) > 0 {
+		err := x.st.InTx(ctx, func(q *store.Q) error {
+			for id, project := range moved {
+				if _, err := q.Exec(ctx, `UPDATE memory_embeddings SET project_id = ? WHERE space_id = ? AND memory_id = ?`,
+					project, spaceID, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("index: sync metadata: %w", err)
+		}
+	}
+	if ms := x.loaded[spaceID]; ms != nil && len(moved) > 0 {
+		ms.mu.Lock()
+		for id, project := range moved {
+			ms.setProject(id, project)
+		}
+		ms.mu.Unlock()
+	}
+	return nil
+}
+
+// pullFromQdrant copies the vectors that the qdrant backend left in Qdrant
+// (bookkeeping rows with an empty vector) into SQLite. Rows whose point is
+// missing or stale are dropped so that reindexing embeds them again. When
+// Qdrant cannot be read nothing is dropped and the error says what to do.
+func (x *SQLite) pullFromQdrant(ctx context.Context) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.remote == nil {
+		return nil
+	}
+	rows, err := x.st.Query(ctx, `SELECT DISTINCT space_id FROM memory_embeddings WHERE length(vector) = 0`)
+	if err != nil {
+		return fmt.Errorf("index: %w", err)
+	}
+	var spaceIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		spaceIDs = append(spaceIDs, id)
+	}
+	rows.Close()
+	for _, id := range spaceIDs {
+		s, err := x.getSpace(ctx, x.st.Q, `id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if s == nil {
+			continue
+		}
+		copied, dropped, err := x.pullSpace(ctx, s)
+		if err != nil {
+			return fmt.Errorf("index: copy vectors back from qdrant (%s): %w; start Qdrant, or unset index.qdrant_url to re-embed them instead", x.remote.base, err)
+		}
+		delete(x.loaded, s.ID)
+		x.log.Info("index: copied vectors from qdrant to SQLite", "space", s.ID, "model", s.Model.String(),
+			"copied", copied, "missing", dropped)
+	}
+	x.remote = nil
+	return nil
+}
+
+func (x *SQLite) pullSpace(ctx context.Context, s *Space) (copied, dropped int, err error) {
+	name := CollectionName(x.remote.prefix, s.Model)
+	exists, err := x.remote.collectionExists(ctx, name)
+	if err != nil {
+		return 0, 0, err
+	}
+	if exists {
+		err = x.remote.scrollVectors(ctx, name, func(batch []qVector) error {
+			return x.st.InTx(ctx, func(q *store.Q) error {
+				for _, v := range batch {
+					if len(v.Vector) != s.Model.Dim {
+						continue
+					}
+					res, err := q.Exec(ctx, `UPDATE memory_embeddings SET vector = ?
+						WHERE space_id = ? AND memory_id = ? AND content_hash = ? AND length(vector) = 0`,
+						encode(v.Vector), s.ID, v.MemoryID, v.ContentHash)
+					if err != nil {
+						return err
+					}
+					n, _ := res.RowsAffected()
+					copied += int(n)
+				}
+				return nil
+			})
+		})
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	res, err := x.st.Exec(ctx, `DELETE FROM memory_embeddings WHERE space_id = ? AND length(vector) = 0`, s.ID)
+	if err != nil {
+		return 0, 0, err
+	}
+	n, _ := res.RowsAffected()
+	return copied, int(n), nil
 }
 
 // Search implements Index.

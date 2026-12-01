@@ -12,6 +12,14 @@ GitHub Releases also carry a generated list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **Qdrant as the recommended server backend** (#59). Searches filter by project, kind, mode and trust inside Qdrant (keyword payload indexes, created on start-up for existing collections too); results are still re-checked against SQLite. Memory changes keep the payload in sync through the index jobs; outdated payloads are fixed on start-up and by `quipu reindex`.
+- Moving vectors back from Qdrant to SQLite without re-embedding: with `index.backend = sqlite` and `index.qdrant_url` still set, the next start (or `quipu reindex`) copies them.
+- `quipu doctor` checks the Qdrant server, API key, and per embedding model the collection, its dimension, payload indexes and point count.
+- `deploy/docker-compose.yml` now runs Quipu with Qdrant (internal network, API key, health check); `deploy/docker-compose.sqlite.yml` is the variant without Qdrant. `docker-compose.qdrant.yml` is kept as an empty override.
+- CI runs the Qdrant integration tests against a real Qdrant; a scale evaluation (`evals/qdrantscale`, `evals/reports/qdrant-scale.md`) compares both backends at 10 000 and 100 000 vectors.
+
 ## [1.0.0] - 2026-12-01
 
 The first stable release. Everything planned for 0.2 (team workflows in the

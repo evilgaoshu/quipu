@@ -1,13 +1,21 @@
-# Quipu with Docker Compose: one service, data in a named volume, the port
-# bound to loopback so that only the reverse proxy on the same host can
-# reach it (see Caddyfile / nginx.conf next to this file and docs/deploy.md).
+# Quipu with Docker Compose, the recommended server setup: Quipu plus Qdrant
+# as the vector backend. Data in named volumes; Quipu's port bound to
+# loopback so that only the reverse proxy on the same host can reach it (see
+# Caddyfile / nginx.conf next to this file and docs/deploy.md); Qdrant on an
+# internal network only, with an API key.
 #
 #   cd deploy
-#   cp env.example .env     # set QUIPU_ADMIN_PASSWORD and QUIPU_PUBLIC_URL
+#   cp env.example .env     # set QUIPU_ADMIN_PASSWORD, QUIPU_PUBLIC_URL and
+#                           # QUIPU_QDRANT_API_KEY (openssl rand -hex 32)
 #   docker compose up -d --build
 #
-# Vectors live in the SQLite database. To store them in Qdrant instead, add
-# docker-compose.qdrant.yml (see that file and docs/deploy.md).
+# Without Qdrant (vectors in the SQLite database, fine up to about 100 000
+# memories): docker compose -f docker-compose.sqlite.yml up -d --build
+#
+# SQLite stays the source of truth either way: if the Qdrant volume is lost,
+# Quipu notices the missing vectors at start-up and re-embeds them. Moving an
+# existing instance to this file uploads the vectors already in SQLite to
+# Qdrant on the first start, without re-embedding (docs/deploy.md#qdrant).
 
 name: quipu
 
@@ -42,8 +50,18 @@ services:
       QUIPU_LLM_BASE_URL: ${QUIPU_LLM_BASE_URL:-}
       QUIPU_LLM_API_KEY: ${QUIPU_LLM_API_KEY:-}
       QUIPU_LLM_MODEL: ${QUIPU_LLM_MODEL:-}
+      # Vector index in Qdrant. Setting QUIPU_INDEX_BACKEND=sqlite here
+      # (Qdrant still running) copies the vectors back into SQLite on the
+      # next start; then docker-compose.sqlite.yml can take over.
+      QUIPU_INDEX_BACKEND: ${QUIPU_INDEX_BACKEND:-qdrant}
+      QUIPU_QDRANT_URL: http://qdrant:6333
+      QUIPU_QDRANT_API_KEY: ${QUIPU_QDRANT_API_KEY:?set QUIPU_QDRANT_API_KEY in deploy/.env}
     volumes:
       - quipu-data:/data
+    networks: [default, vectors]
+    depends_on:
+      qdrant:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/quipu", "healthcheck"]
       interval: 30s
@@ -57,5 +75,40 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
+  qdrant:
+    # Pin the version and upgrade deliberately: Qdrant supports upgrading
+    # its storage one minor version at a time (docs/deploy.md#qdrant).
+    image: qdrant/qdrant:v1.20.2
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QUIPU_QDRANT_API_KEY:?set QUIPU_QDRANT_API_KEY in deploy/.env}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant-data:/qdrant/storage
+      - qdrant-snapshots:/qdrant/snapshots
+    # Internal network only: no published port, no route out.
+    networks: [vectors]
+    healthcheck:
+      # The image has bash but no curl; /readyz needs no API key.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Read-only root: Qdrant logs a harmless warning that it cannot write
+    # its `.qdrant-initialized` marker (used by Kubernetes probes only).
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+networks:
+  vectors:
+    internal: true
+
 volumes:
   quipu-data:
+  qdrant-data:
+  qdrant-snapshots:

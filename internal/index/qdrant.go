@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,13 +35,21 @@ import (
 // content hash, an empty vector BLOB). Only the vectors live in Qdrant, one
 // collection per space named {prefix}__{provider_model slug}__{dim}
 // ("quipu__gemini_gemini_embedding_2__768"), cosine distance, payload
-// {memory_id, project_id, content_hash} with a keyword index on project_id.
+// {memory_id, project_id, content_hash, kind, mode, trust} with keyword
+// indexes on the fields searches filter on (payloadIndexes).
+//
+// Searches filter by project (and kind, mode, trust when asked) inside
+// Qdrant, so that the k candidates are all usable; the payload is a copy
+// kept in sync by index jobs (SyncMetadata) and is never trusted: the search
+// engine re-checks every hit against SQLite (status, project, permissions).
 //
 // EnsureSpace reconciles a space with its collection: a missing collection
-// is created; vectors still stored in SQLite (switching from the sqlite
-// backend) are uploaded instead of re-embedded; bookkeeping rows whose point
-// is missing in Qdrant (e.g. a wiped Qdrant volume) are dropped so the
-// reindex that follows re-embeds exactly those memories.
+// is created and missing payload indexes are added; vectors still stored in
+// SQLite (switching from the sqlite backend) are uploaded instead of
+// re-embedded; bookkeeping rows whose point is missing in Qdrant (e.g. a
+// wiped Qdrant volume) are dropped so the reindex that follows re-embeds
+// exactly those memories; points whose payload is out of date (written by an
+// older version, or a missed update) are corrected.
 type Qdrant struct {
 	st     *store.Store
 	log    *slog.Logger
@@ -50,6 +59,28 @@ type Qdrant struct {
 	http   *http.Client
 
 	mu sync.Mutex // serialises writes
+	// ready holds the collections reconciled by this process: their payload
+	// is complete, so searches may filter on kind, mode and trust there.
+	ready sync.Map
+}
+
+// payloadIndexes are the payload fields with a keyword index: the fields
+// that searches filter on.
+var payloadIndexes = []string{"project_id", "kind", "mode", "trust"}
+
+// pointMeta is the memory metadata stored in a point's payload.
+type pointMeta struct {
+	MemoryID    string `json:"memory_id"`
+	ProjectID   string `json:"project_id"`
+	ContentHash string `json:"content_hash"`
+	Kind        string `json:"kind"`
+	Mode        string `json:"mode"`
+	Trust       string `json:"trust"`
+}
+
+func (m pointMeta) payload() map[string]any {
+	return map[string]any{"memory_id": m.MemoryID, "project_id": m.ProjectID, "content_hash": m.ContentHash,
+		"kind": m.Kind, "mode": m.Mode, "trust": m.Trust}
 }
 
 // QdrantOptions configures NewQdrant.
@@ -214,13 +245,125 @@ func (x *Qdrant) collectionExists(ctx context.Context, name string) (bool, error
 }
 
 func (x *Qdrant) createCollection(ctx context.Context, name string, dim int) error {
-	if err := x.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(name),
-		map[string]any{"vectors": map[string]any{"size": dim, "distance": "Cosine"}}, nil); err != nil {
-		return err
-	}
-	return x.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(name)+"/index?wait=true",
-		map[string]any{"field_name": "project_id", "field_schema": "keyword"}, nil)
+	return x.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(name),
+		map[string]any{"vectors": map[string]any{"size": dim, "distance": "Cosine"}}, nil)
 }
+
+// ensurePayloadIndexes creates the missing keyword indexes.
+func (x *Qdrant) ensurePayloadIndexes(ctx context.Context, name string, have []string) error {
+	for _, f := range payloadIndexes {
+		if slices.Contains(have, f) {
+			continue
+		}
+		if err := x.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(name)+"/index?wait=true",
+			map[string]any{"field_name": f, "field_schema": "keyword"}, nil); err != nil {
+			return fmt.Errorf("index: qdrant payload index %s.%s: %w", name, f, err)
+		}
+	}
+	return nil
+}
+
+// CollectionInfo describes a Qdrant collection (quipu doctor).
+type CollectionInfo struct {
+	Name string `json:"name"`
+	// Status is Qdrant's: green, yellow (optimizing), grey or red.
+	Status string `json:"status"`
+	Dim    int    `json:"dim"`
+	Points int    `json:"points"`
+	// Indexed is the number of vectors in the HNSW index; small segments
+	// are searched exhaustively and do not count.
+	Indexed int `json:"indexed"`
+	// PayloadIndexes are the indexed payload fields.
+	PayloadIndexes []string `json:"payload_indexes"`
+}
+
+// MissingPayloadIndexes returns the payload indexes Quipu expects and the
+// collection lacks.
+func (c *CollectionInfo) MissingPayloadIndexes() []string {
+	var out []string
+	for _, f := range payloadIndexes {
+		if !slices.Contains(c.PayloadIndexes, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (x *Qdrant) collectionInfo(ctx context.Context, name string) (*CollectionInfo, error) {
+	var res struct {
+		Status        string                     `json:"status"`
+		PointsCount   *int                       `json:"points_count"`
+		IndexedVecs   *int                       `json:"indexed_vectors_count"`
+		PayloadSchema map[string]json.RawMessage `json:"payload_schema"`
+		Config        struct {
+			Params struct {
+				Vectors json.RawMessage `json:"vectors"`
+			} `json:"params"`
+		} `json:"config"`
+	}
+	err := x.do(ctx, http.MethodGet, "/collections/"+url.PathEscape(name), nil, &res)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	info := &CollectionInfo{Name: name, Status: res.Status}
+	if res.PointsCount != nil {
+		info.Points = *res.PointsCount
+	}
+	if res.IndexedVecs != nil {
+		info.Indexed = *res.IndexedVecs
+	}
+	var v struct {
+		Size int `json:"size"`
+	}
+	if json.Unmarshal(res.Config.Params.Vectors, &v) == nil {
+		info.Dim = v.Size
+	}
+	for f := range res.PayloadSchema {
+		info.PayloadIndexes = append(info.PayloadIndexes, f)
+	}
+	slices.Sort(info.PayloadIndexes)
+	return info, nil
+}
+
+// Collection returns the collection of a model's space, or nil when it
+// does not exist.
+func (x *Qdrant) Collection(ctx context.Context, m provider.EmbeddingModel) (*CollectionInfo, error) {
+	return x.collectionInfo(ctx, CollectionName(x.prefix, m))
+}
+
+// Version checks that the server answers with the configured API key and
+// returns its version.
+func (x *Qdrant) Version(ctx context.Context) (string, error) {
+	var root struct {
+		Version string `json:"version"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, x.base+"/", nil)
+	if err != nil {
+		return "", err
+	}
+	if x.key != "" {
+		req.Header.Set("api-key", x.key)
+	}
+	resp, err := x.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("qdrant: %w", err)
+	}
+	if resp.StatusCode/100 == 2 {
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&root)
+	}
+	resp.Body.Close()
+	// The root may be public: an authenticated call proves the key.
+	if err := x.do(ctx, http.MethodGet, "/collections", nil, &json.RawMessage{}); err != nil {
+		return root.Version, err
+	}
+	return root.Version, nil
+}
+
+// URL returns the server URL.
+func (x *Qdrant) URL() string { return x.base }
 
 func (x *Qdrant) upsertPoints(ctx context.Context, name string, pts []qPoint) error {
 	for start := 0; start < len(pts); start += 256 {
@@ -249,21 +392,18 @@ func (x *Qdrant) deletePoints(ctx context.Context, name string, memoryIDs []stri
 	return nil
 }
 
-// scrollIDs returns memory id -> content hash of every point.
-func (x *Qdrant) scrollIDs(ctx context.Context, name string) (map[string]string, error) {
-	out := map[string]string{}
+// scrollMeta returns the payload of every point by memory id.
+func (x *Qdrant) scrollMeta(ctx context.Context, name string) (map[string]pointMeta, error) {
+	out := map[string]pointMeta{}
 	var offset any
 	for {
-		req := map[string]any{"limit": 1000, "with_payload": []string{"memory_id", "content_hash"}, "with_vector": false}
+		req := map[string]any{"limit": 1000, "with_payload": []string{"memory_id", "project_id", "content_hash", "kind", "mode", "trust"}, "with_vector": false}
 		if offset != nil {
 			req["offset"] = offset
 		}
 		var res struct {
 			Points []struct {
-				Payload struct {
-					MemoryID    string `json:"memory_id"`
-					ContentHash string `json:"content_hash"`
-				} `json:"payload"`
+				Payload pointMeta `json:"payload"`
 			} `json:"points"`
 			Next any `json:"next_page_offset"`
 		}
@@ -271,13 +411,127 @@ func (x *Qdrant) scrollIDs(ctx context.Context, name string) (map[string]string,
 			return nil, err
 		}
 		for _, p := range res.Points {
-			out[p.Payload.MemoryID] = p.Payload.ContentHash
+			out[p.Payload.MemoryID] = p.Payload
 		}
 		if res.Next == nil || len(res.Points) == 0 {
 			return out, nil
 		}
 		offset = res.Next
 	}
+}
+
+// qVector is a point read back with its vector.
+type qVector struct {
+	MemoryID    string
+	ContentHash string
+	Vector      []float32
+}
+
+// scrollVectors calls fn with every point's vector, in pages.
+func (x *Qdrant) scrollVectors(ctx context.Context, name string, fn func([]qVector) error) error {
+	var offset any
+	for {
+		req := map[string]any{"limit": 256, "with_payload": []string{"memory_id", "content_hash"}, "with_vector": true}
+		if offset != nil {
+			req["offset"] = offset
+		}
+		var res struct {
+			Points []struct {
+				Payload pointMeta `json:"payload"`
+				Vector  []float32 `json:"vector"`
+			} `json:"points"`
+			Next any `json:"next_page_offset"`
+		}
+		if err := x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/scroll", req, &res); err != nil {
+			return err
+		}
+		batch := make([]qVector, 0, len(res.Points))
+		for _, p := range res.Points {
+			if p.Payload.MemoryID != "" {
+				batch = append(batch, qVector{MemoryID: p.Payload.MemoryID, ContentHash: p.Payload.ContentHash, Vector: p.Vector})
+			}
+		}
+		if err := fn(batch); err != nil {
+			return err
+		}
+		if res.Next == nil || len(res.Points) == 0 {
+			return nil
+		}
+		offset = res.Next
+	}
+}
+
+// setPayloads overwrites the metadata of existing points and returns the
+// memory ids whose point does not exist.
+func (x *Qdrant) setPayloads(ctx context.Context, name string, metas []pointMeta) (missing []string, err error) {
+	op := func(m pointMeta) map[string]any {
+		return map[string]any{"set_payload": map[string]any{"payload": m.payload(), "points": []string{pointID(m.MemoryID)}}}
+	}
+	path := "/collections/" + url.PathEscape(name) + "/points/batch?wait=true"
+	for start := 0; start < len(metas); start += 256 {
+		chunk := metas[start:min(start+256, len(metas))]
+		ops := make([]any, len(chunk))
+		for i, m := range chunk {
+			ops[i] = op(m)
+		}
+		err := x.do(ctx, http.MethodPost, path, map[string]any{"operations": ops}, nil)
+		if err == nil {
+			continue
+		}
+		if !isNotFound(err) {
+			return nil, err
+		}
+		// A point is missing (the batch stops there): one by one.
+		for _, m := range chunk {
+			err := x.do(ctx, http.MethodPost, path, map[string]any{"operations": []any{op(m)}}, nil)
+			switch {
+			case isNotFound(err):
+				missing = append(missing, m.MemoryID)
+			case err != nil:
+				return nil, err
+			}
+		}
+	}
+	return missing, nil
+}
+
+// currentMeta returns the metadata the payload should hold for a space's
+// bookkeeping rows whose vector is current, restricted to memoryIDs unless
+// nil.
+func (x *Qdrant) currentMeta(ctx context.Context, spaceID int64, memoryIDs []string) (map[string]pointMeta, error) {
+	out := map[string]pointMeta{}
+	const base = `SELECT e.memory_id, m.project_id, e.content_hash, m.kind, m.mode, m.trust
+		FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id
+		WHERE e.space_id = ? AND m.status = 'active' AND m.content_hash = e.content_hash`
+	scan := func(query string, args ...any) error {
+		rows, err := x.st.Query(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("index: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m pointMeta
+			if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &m.Kind, &m.Mode, &m.Trust); err != nil {
+				return err
+			}
+			out[m.MemoryID] = m
+		}
+		return rows.Err()
+	}
+	if memoryIDs == nil {
+		return out, scan(base, spaceID)
+	}
+	for start := 0; start < len(memoryIDs); start += 500 {
+		chunk := memoryIDs[start:min(start+500, len(memoryIDs))]
+		args := []any{spaceID}
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		if err := scan(base+` AND e.memory_id IN (`+placeholders(len(chunk))+`)`, args...); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ---- Index ----
@@ -328,15 +582,23 @@ func (x *Qdrant) EnsureSpace(ctx context.Context, m provider.EmbeddingModel) (*S
 
 func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 	name := CollectionName(x.prefix, s.Model)
-	exists, err := x.collectionExists(ctx, name)
+	info, err := x.collectionInfo(ctx, name)
 	if err != nil {
 		return fmt.Errorf("index: qdrant collection %s: %w", name, err)
 	}
-	if !exists {
+	if info == nil {
 		if err := x.createCollection(ctx, name, s.Model.Dim); err != nil {
 			return fmt.Errorf("index: create qdrant collection %s: %w", name, err)
 		}
 		x.log.Info("index: created qdrant collection", "collection", name)
+		info = &CollectionInfo{Name: name, Dim: s.Model.Dim}
+	}
+	if info.Dim != 0 && info.Dim != s.Model.Dim {
+		return fmt.Errorf("index: qdrant collection %s has %d dimensions, the model has %d; delete it or use another index.qdrant_collection_prefix",
+			name, info.Dim, s.Model.Dim)
+	}
+	if err := x.ensurePayloadIndexes(ctx, name, info.PayloadIndexes); err != nil {
+		return err
 	}
 	// Vectors still in SQLite (previous sqlite backend): upload them.
 	moved, err := x.uploadSQLiteVectors(ctx, s, name)
@@ -346,18 +608,18 @@ func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 	if moved > 0 {
 		x.log.Info("index: moved vectors from SQLite to qdrant", "collection", name, "vectors", moved)
 	}
-	// Bookkeeping rows without a point are dropped so reindex refills them.
-	have, err := x.scrollIDs(ctx, name)
+	have, err := x.scrollMeta(ctx, name)
 	if err != nil {
 		return fmt.Errorf("index: list qdrant points: %w", err)
 	}
+	// Bookkeeping rows without a point are dropped so reindex refills them.
 	book, err := x.sqlite().Hashes(ctx, s.ID, nil)
 	if err != nil {
 		return err
 	}
 	var missing []string
 	for id, h := range book {
-		if have[id] != h {
+		if p, ok := have[id]; !ok || p.ContentHash != h {
 			missing = append(missing, id)
 		}
 	}
@@ -367,30 +629,49 @@ func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 			return err
 		}
 	}
+	// Out-of-date payloads (older versions stored only the project).
+	want, err := x.currentMeta(ctx, s.ID, nil)
+	if err != nil {
+		return err
+	}
+	var stale []pointMeta
+	for id, m := range want {
+		if p, ok := have[id]; ok && p != m {
+			stale = append(stale, m)
+		}
+	}
+	if len(stale) > 0 {
+		if _, err := x.setPayloads(ctx, name, stale); err != nil {
+			return fmt.Errorf("index: update qdrant payloads: %w", err)
+		}
+		x.log.Info("index: updated qdrant payloads", "collection", name, "points", len(stale))
+	}
+	x.ready.Store(name, true)
 	return nil
 }
 
 func (x *Qdrant) uploadSQLiteVectors(ctx context.Context, s *Space, name string) (int, error) {
 	total := 0
 	for {
-		rows, err := x.st.Query(ctx, `SELECT memory_id, project_id, content_hash, vector FROM memory_embeddings
-			WHERE space_id = ? AND length(vector) > 0 LIMIT 512`, s.ID)
+		rows, err := x.st.Query(ctx, `SELECT e.memory_id, e.project_id, e.content_hash, e.vector,
+				coalesce(m.kind, ''), coalesce(m.mode, ''), coalesce(m.trust, '')
+			FROM memory_embeddings e LEFT JOIN memories m ON m.id = e.memory_id
+			WHERE e.space_id = ? AND length(e.vector) > 0 LIMIT 512`, s.ID)
 		if err != nil {
 			return total, err
 		}
 		var pts []qPoint
 		var ids []string
 		for rows.Next() {
-			var id, project, hash string
+			var m pointMeta
 			var blob []byte
-			if err := rows.Scan(&id, &project, &hash, &blob); err != nil {
+			if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &blob, &m.Kind, &m.Mode, &m.Trust); err != nil {
 				rows.Close()
 				return total, err
 			}
-			ids = append(ids, id)
+			ids = append(ids, m.MemoryID)
 			if v, ok := decode(blob, s.Model.Dim); ok {
-				pts = append(pts, qPoint{ID: pointID(id), Vector: v,
-					Payload: map[string]any{"memory_id": id, "project_id": project, "content_hash": hash}})
+				pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: v, Payload: m.payload()})
 			}
 		}
 		if err := rows.Close(); err != nil {
@@ -465,7 +746,7 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 		byID[it.MemoryID] = it
 		args = append(args, it.MemoryID)
 	}
-	rows, err := x.st.Query(ctx, `SELECT id, project_id, content_hash FROM memories WHERE status = 'active' AND id IN (`+
+	rows, err := x.st.Query(ctx, `SELECT id, project_id, content_hash, kind, mode, trust FROM memories WHERE status = 'active' AND id IN (`+
 		placeholders(len(args))+`)`, args...)
 	if err != nil {
 		return 0, err
@@ -473,18 +754,17 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 	project := map[string]string{}
 	var pts []qPoint
 	for rows.Next() {
-		var id, pid, hash string
-		if err := rows.Scan(&id, &pid, &hash); err != nil {
+		var m pointMeta
+		if err := rows.Scan(&m.MemoryID, &m.ProjectID, &m.ContentHash, &m.Kind, &m.Mode, &m.Trust); err != nil {
 			rows.Close()
 			return 0, err
 		}
-		it := byID[id]
-		if hash != it.ContentHash {
+		it := byID[m.MemoryID]
+		if m.ContentHash != it.ContentHash {
 			continue
 		}
-		project[id] = pid
-		pts = append(pts, qPoint{ID: pointID(id), Vector: it.Vector,
-			Payload: map[string]any{"memory_id": id, "project_id": pid, "content_hash": hash}})
+		project[m.MemoryID] = m.ProjectID
+		pts = append(pts, qPoint{ID: pointID(m.MemoryID), Vector: it.Vector, Payload: m.payload()})
 	}
 	if err := rows.Close(); err != nil {
 		return 0, err
@@ -591,17 +871,31 @@ func (x *Qdrant) Search(ctx context.Context, spaceID int64, vec []float32, f Fil
 	if len(vec) != s.Model.Dim {
 		return nil, fmt.Errorf("index: query has %d dimensions, space %d has %d", len(vec), spaceID, s.Model.Dim)
 	}
+	name := CollectionName(x.prefix, s.Model)
+	must := []any{matchAny("project_id", f.ProjectIDs)}
+	// Narrowing on the other fields needs a complete payload, which only a
+	// reconcile in this process guarantees (CLI processes skip it).
+	if _, ok := x.ready.Load(name); ok {
+		for _, c := range []struct {
+			key  string
+			vals []string
+		}{{"kind", f.Kinds}, {"mode", f.Modes}, {"trust", f.Trusts}} {
+			if len(c.vals) > 0 {
+				must = append(must, matchAny(c.key, c.vals))
+			}
+		}
+	}
 	var res []struct {
 		Score   float32 `json:"score"`
 		Payload struct {
 			MemoryID string `json:"memory_id"`
 		} `json:"payload"`
 	}
-	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(CollectionName(x.prefix, s.Model))+"/points/search", map[string]any{
+	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/search", map[string]any{
 		"vector":       vec,
 		"limit":        k,
 		"with_payload": []string{"memory_id"},
-		"filter":       map[string]any{"must": []any{map[string]any{"key": "project_id", "match": map[string]any{"any": f.ProjectIDs}}}},
+		"filter":       map[string]any{"must": must},
 	}, &res)
 	if err != nil {
 		return nil, fmt.Errorf("index: qdrant search: %w", err)
@@ -613,6 +907,46 @@ func (x *Qdrant) Search(ctx context.Context, spaceID int64, vec []float32, f Fil
 		}
 	}
 	return out, nil
+}
+
+func matchAny(key string, vals []string) map[string]any {
+	return map[string]any{"key": key, "match": map[string]any{"any": vals}}
+}
+
+// SyncMetadata implements Index: it rewrites the payload of the memories'
+// current points (project, kind, mode, trust). Points found missing lose
+// their bookkeeping row, so the memory is embedded again.
+func (x *Qdrant) SyncMetadata(ctx context.Context, spaceID int64, memoryIDs []string) error {
+	if len(memoryIDs) == 0 {
+		return nil
+	}
+	s, err := x.space(ctx, spaceID)
+	if err != nil {
+		return err
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	want, err := x.currentMeta(ctx, spaceID, memoryIDs)
+	if err != nil || len(want) == 0 {
+		return err
+	}
+	metas := make([]pointMeta, 0, len(want))
+	for _, m := range want {
+		metas = append(metas, m)
+	}
+	name := CollectionName(x.prefix, s.Model)
+	missing, err := x.setPayloads(ctx, name, metas)
+	if err != nil {
+		return fmt.Errorf("index: qdrant payload: %w", err)
+	}
+	if len(missing) > 0 {
+		x.log.Warn("index: vectors missing in qdrant; they will be re-embedded", "collection", name, "count", len(missing))
+		if err := x.deleteRows(ctx, spaceID, missing); err != nil {
+			return err
+		}
+	}
+	// The bookkeeping row follows the project too.
+	return x.sqlite().SyncMetadata(ctx, spaceID, memoryIDs)
 }
 
 var _ Index = (*Qdrant)(nil)

@@ -4,14 +4,19 @@ package search_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/index"
 	"github.com/evilgaoshu/quipu/internal/search"
+	"github.com/evilgaoshu/quipu/internal/service"
 )
 
 // TestQdrantEndToEnd runs indexing, hybrid search, archive/purge and a
@@ -45,6 +50,27 @@ func TestQdrantEndToEnd(t *testing.T) {
 	if st.Indexed != 2 {
 		t.Errorf("status = %+v", st)
 	}
+	// A kind change reaches the Qdrant payload through the index job, and
+	// the kind filter is applied inside Qdrant (the vector leg still ranks
+	// the memory first).
+	decision := domain.KindDecision
+	if _, err := f.a.Memories.Update(ctx, f.user, locked.ID, service.UpdateMemoryInput{Kind: &decision}); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, f.a)
+	res, err = f.a.Search.Search(ctx, f.user, search.Request{Query: "sqlite tests concurrently single writer", Kinds: []domain.MemoryKind{domain.KindDecision}})
+	if err != nil || len(res.Items) != 1 || res.Items[0].Memory.ID != locked.ID || res.Items[0].Signals.VectorRank != 1 {
+		t.Fatalf("kind filter via qdrant: %v %+v", err, res)
+	}
+	res, _ = f.a.Search.Search(ctx, f.user, search.Request{Query: "sqlite tests concurrently single writer", Kinds: []domain.MemoryKind{domain.KindFact}})
+	if contains(res, locked.Content) {
+		t.Error("memory found under its old kind")
+	}
+	if spaces, _ := f.a.Index.Spaces(ctx); len(spaces) == 1 {
+		if n := qdrantKindCount(t, url, prefix, spaces[0], "decision"); n != 1 {
+			t.Errorf("qdrant points with kind=decision: %d", n)
+		}
+	}
 	if _, err := f.a.Memories.Archive(ctx, f.user, locked.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -76,4 +102,28 @@ func TestQdrantEndToEnd(t *testing.T) {
 	if _, _, err := idx.Prune(ctx); err != nil {
 		t.Errorf("prune: %v", err)
 	}
+}
+
+// qdrantKindCount counts the points of a space's collection whose payload
+// has the given kind.
+func qdrantKindCount(t *testing.T, url, prefix string, s index.Space, kind string) int {
+	t.Helper()
+	body := fmt.Sprintf(`{"exact":true,"filter":{"must":[{"key":"kind","match":{"value":%q}}]}}`, kind)
+	req, _ := http.NewRequest(http.MethodPost, url+"/collections/"+index.CollectionName(prefix, s.Model)+"/points/count", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("api-key", os.Getenv("QUIPU_TEST_QDRANT_API_KEY"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Result struct {
+			Count int `json:"count"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Result.Count
 }

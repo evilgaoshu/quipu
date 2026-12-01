@@ -84,12 +84,12 @@ The embedding model used for semantic search and injection. Leave `provider` emp
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `backend` | `QUIPU_INDEX_BACKEND` | `sqlite` | Vector index. `sqlite` stores float32 vectors in the database and searches them in process (target: up to about 100 000 memories). `qdrant` stores them in a Qdrant server; the database stays the source of truth (see [deploy.md](deploy.md#qdrant-optional)). |
-| `qdrant_url` | `QUIPU_QDRANT_URL` | | Qdrant REST URL, e.g. `http://127.0.0.1:6333`. Required with `backend = "qdrant"`. |
+| `backend` | `QUIPU_INDEX_BACKEND` | `sqlite` | Vector index. `sqlite` stores float32 vectors in the database and searches them in process (target: up to about 100 000 memories). `qdrant` stores them in a Qdrant server; the database stays the source of truth (see [deploy.md](deploy.md#qdrant)). |
+| `qdrant_url` | `QUIPU_QDRANT_URL` | | Qdrant REST URL, e.g. `http://127.0.0.1:6333`. Required with `backend = "qdrant"`. With `backend = "sqlite"` it is only read to copy vectors back from Qdrant. |
 | `qdrant_api_key` | `QUIPU_QDRANT_API_KEY` | | Sent as the `api-key` header. Prefer the environment variable. |
 | `qdrant_collection_prefix` | `QUIPU_QDRANT_COLLECTION_PREFIX` | `quipu` | Collections are named `<prefix>__<provider>_<model>__<dim>`, one per embedding model. Use different prefixes for instances sharing one Qdrant. |
 
-Switching from `sqlite` to `qdrant` uploads the vectors already stored in the database; switching back re-embeds them in the background. Vectors missing in Qdrant (lost volume) are detected at start-up and re-embedded.
+`sqlite` stays the default; `qdrant` is the recommended backend for team and server deployments (the default Compose file uses it). Switching from `sqlite` to `qdrant` uploads the vectors already stored in the database. Switching back copies them from Qdrant into the database as long as `qdrant_url` is still set; without it they are re-embedded in the background. Neither direction re-embeds vectors that exist (see [moving vectors](deploy.md#moving-vectors-between-sqlite-and-qdrant)). Vectors missing in Qdrant (lost volume) are detected at start-up and re-embedded. `quipu doctor` checks the Qdrant server and collections.
 
 ### `[search]`
 

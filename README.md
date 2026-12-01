@@ -16,7 +16,7 @@ Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/do
 - **Per-agent permissions and trust.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`), intersected with its owner's role. Memories are `trust=human` or `trust=agent`: agents cannot silently overwrite human-confirmed memories, their changes go to a review queue.
 - **Explainable injection.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
 - **Team governance.** Personal projects and team projects with owner/admin/member/viewer roles, invitations, a review queue, an audit log of every state change, and promotion of personal memories into a team project.
-- **Scalable retrieval.** SQLite FTS5 (with CJK bigrams) plus vector search, fused with RRF. Vectors are kept in SQLite and searched in process by default (sized for about 100 000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant-optional) is the recommended vector backend, while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
+- **Scalable retrieval.** SQLite FTS5 (with CJK bigrams) plus vector search, fused with RRF. Vectors are kept in SQLite and searched in process by default (sized for about 100 000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant) is the recommended vector backend, while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
 - **Harness-native.** `quipu install claude-code` (or `codex`, `gemini-cli`, `antigravity`; `cursor` and other MCP clients get the MCP server only) adds hooks and the MCP server to the harness. Relevant memories are injected at session start and per prompt within a token budget; sessions are reported and durable knowledge is extracted after they end. The agent can also search and edit memories through six MCP tools.
 - **OAuth for MCP.** A built-in OAuth 2.1 authorization server (MCP Authorization specification): MCP clients such as Claude Code and Codex can connect by URL alone and sign in through a consent page where you pick the agent, projects and permissions. API keys keep working.
 - **Several machines, one server.** `quipu login https://quipu.example.com` signs a machine in from the browser and stores its own agent key in a profile; `quipu profile`, `quipu logout`. Each machine is a separate, revocable agent.
@@ -25,7 +25,7 @@ Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/do
 - **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings.
 - **Web console**: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
 - **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run.
-- **Installation.** Release binaries for Linux, macOS and Windows (amd64 and arm64) through the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files (including a Qdrant override) for servers. The database is SQLite in WAL mode, the source of truth with either vector backend.
+- **Installation.** Release binaries for Linux, macOS and Windows (amd64 and arm64) through the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files for servers (Quipu plus Qdrant, or Quipu alone). The database is SQLite in WAL mode, the source of truth with either vector backend.
 - **Safe upgrades.** Migrations only move forward, and Quipu backs up the database before applying them; `quipu migrate --dry-run` shows what an upgrade will do.
 
 ## Quickstart
@@ -48,7 +48,7 @@ go install github.com/evilgaoshu/quipu/cmd/quipu@latest
 
 `go install` builds without the Web UI (the console shows a placeholder page; the REST API, MCP and hooks are complete). Use a release binary for the Web UI, or build from source with `make web build`.
 
-For a server shared by a team or by several of your machines, build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy: see [docs/deploy.md](docs/deploy.md).
+For a server shared by a team or by several of your machines, build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy: see [docs/deploy.md](docs/deploy.md). The default Compose file includes Qdrant, the recommended vector backend for servers.
 
 **2. Initialise**
 

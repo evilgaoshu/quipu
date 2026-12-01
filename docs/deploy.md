@@ -25,7 +25,7 @@ Docker Compose, Qdrant, Caddy and nginx.
   `config.toml` and, if you do not set `QUIPU_SECRET_KEY`, the generated
   `secret.key` that encrypts provider API keys saved from the Web UI.
 - Vectors are stored in SQLite as well unless you use the Qdrant backend,
-  which is recommended for team servers (see [Qdrant](#qdrant-optional) below).
+  which is recommended for team servers (see [Qdrant](#qdrant) below).
 - Quipu runs a single process; do not start two containers on the same
   volume.
 
@@ -67,16 +67,24 @@ printf '%s\n' 'new-password' | docker exec -i quipu quipu user passwd --password
 
 ## Docker Compose
 
-`deploy/docker-compose.yml` runs one hardened service (read-only root file
-system, no capabilities, `no-new-privileges`) bound to `127.0.0.1` so that
-only the reverse proxy on the same host can reach it.
+`deploy/docker-compose.yml` is the recommended server setup: Quipu plus
+[Qdrant](#qdrant) as the vector backend. Both services are hardened
+(read-only root file system, no capabilities, `no-new-privileges`); Quipu is
+bound to `127.0.0.1` so that only the reverse proxy on the same host can
+reach it, and Qdrant sits on an internal network with no published port and
+no route out, behind an API key.
 
 ```bash
 cd deploy
-cp env.example .env       # edit: QUIPU_ADMIN_PASSWORD, QUIPU_PUBLIC_URL, ...
+cp env.example .env       # edit: QUIPU_ADMIN_PASSWORD, QUIPU_PUBLIC_URL, QUIPU_QDRANT_API_KEY, ...
 docker compose up -d --build
-docker compose ps         # STATUS shows (healthy) after ~10 s
+docker compose ps         # both services show (healthy) after ~20 s
 ```
+
+For a small instance without Qdrant (vectors in the SQLite database), use
+`deploy/docker-compose.sqlite.yml` instead:
+`docker compose -f docker-compose.sqlite.yml up -d --build`. Both files use
+the same project name and data volume.
 
 `.env` is ignored by git; keep it that way. Variables:
 
@@ -85,11 +93,13 @@ docker compose ps         # STATUS shows (healthy) after ~10 s
 | `QUIPU_PUBLIC_URL` | The URL users and agents use, e.g. `https://memory.example.com`. Used for invitation links and secure cookies. |
 | `QUIPU_ADMIN_USER`, `QUIPU_ADMIN_PASSWORD` | First admin account (password only applied on first start). |
 | `QUIPU_SECRET_KEY` | Optional master key (32 bytes, base64 or hex) for provider API keys saved in the database. Without it `secret.key` is generated in the volume: back up the volume, or the stored keys become unreadable. |
+| `QUIPU_QDRANT_API_KEY` | Qdrant API key, given to both services (e.g. `openssl rand -hex 32`). Required by `docker-compose.yml`. |
 | `QUIPU_PORT` | Host port on 127.0.0.1 (default 7737). |
 | `QUIPU_EMBEDDING_*`, `QUIPU_LLM_*` | Optional providers from the environment; they can also be set in the Web UI (Settings). |
 
 Health: the image's `HEALTHCHECK` runs `quipu healthcheck`, which calls
-`GET /healthz`.
+`GET /healthz`; Qdrant's health check calls its `/readyz`, and Quipu starts
+once Qdrant is ready.
 
 Administrative commands run inside the container:
 
@@ -97,25 +107,23 @@ Administrative commands run inside the container:
 docker compose exec quipu quipu user add alice --password-stdin < alice-password.txt
 docker compose exec quipu quipu team create backend --user alice
 docker compose exec quipu quipu agent create ci-codex --user alice
+docker compose exec quipu quipu doctor        # includes the Qdrant checks
 ```
 
-## Qdrant (optional)
+## Qdrant
 
-The built-in vector index (float32 vectors in SQLite, brute-force search in
-process) is sized for about 100 000 memories. For more, or to keep vectors
-out of the database file, store them in [Qdrant](https://qdrant.tech):
+Qdrant is the recommended vector backend for team and server deployments.
+The built-in index (float32 vectors in SQLite, exact brute-force search in
+process) stays the default of the binary and is fine for a personal
+instance or a small team, up to about 100 000 memories. With Qdrant the
+vectors leave the database file and the Quipu process (no index held in
+memory, no load at start-up), and searches are filtered inside Qdrant. See
+[`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md)
+for latency and recall at 10 000 and 100 000 vectors.
 
-```bash
-cd deploy
-docker compose -f docker-compose.yml -f docker-compose.qdrant.yml up -d --build
-```
-
-`docker-compose.qdrant.yml` adds a `qdrant` service (no published port,
-data in the `qdrant-data` volume) and sets `QUIPU_INDEX_BACKEND=qdrant`,
-`QUIPU_QDRANT_URL=http://qdrant:6333`. It requires `QUIPU_QDRANT_API_KEY`
-in `deploy/.env` (e.g. `openssl rand -hex 32`), which is passed to both
-services.
-Without Compose, set the same keys in `config.toml`:
+`deploy/docker-compose.yml` sets it up (`QUIPU_INDEX_BACKEND=qdrant`,
+`QUIPU_QDRANT_URL=http://qdrant:6333`, `QUIPU_QDRANT_API_KEY`). Without
+Compose, set the same keys in `config.toml`:
 
 ```toml
 [index]
@@ -128,20 +136,67 @@ qdrant_url = "http://127.0.0.1:6333"
 How it behaves:
 
 - SQLite remains the source of truth: memories, permissions and the list of
-  embedding spaces stay in the database, and every search result is still
-  re-checked there. Qdrant only holds the vectors, one collection per
-  embedding model, named `quipu__<provider>_<model>__<dim>` (for example
-  `quipu__gemini_gemini_embedding_2__768`).
-- Switching an existing instance from `sqlite` to `qdrant` uploads the
-  vectors already in the database on the next start; nothing is re-embedded.
-  Switching back re-embeds in the background.
+  embedding spaces stay in the database. Qdrant holds the vectors, one
+  collection per embedding model, named `quipu__<provider>_<model>__<dim>`
+  (for example `quipu__gemini_gemini_embedding_2__768`), with a payload of
+  `project_id`, `kind`, `mode` and `trust` (each with a keyword index).
+- Searches are filtered in Qdrant by the projects the caller may read (and
+  by kind, mode or trust when the request asks), so every candidate it
+  returns is usable. The payload is only a copy: every result is still
+  re-checked against SQLite (status, project, permissions) before it is
+  returned, so a stale payload can at worst hide a memory from the semantic
+  half of a search for a moment, never show one that should not be seen.
+  Memory changes update the payload through the same background index jobs
+  that embed new content.
 - If the Qdrant data is lost, Quipu finds the missing vectors at start-up
   and re-embeds them; `quipu reindex` (or **Rebuild index** in the Web UI)
-  does the same on demand. Changing the embedding model creates a new
+  does the same on demand, and also recreates missing payload indexes and
+  fixes outdated payloads. Changing the embedding model creates a new
   collection; `quipu reindex --prune` deletes the collections of retired
   models.
 - Keyword search keeps working if Qdrant is unreachable; semantic search
   returns a notice until it is back.
+- `quipu doctor` checks the server (reachable, API key accepted, version)
+  and, for each embedding model in use, that its collection exists, has the
+  model's dimension and payload indexes, and holds as many points as SQLite
+  expects.
+
+### Moving vectors between SQLite and Qdrant
+
+Nothing is re-embedded when you switch backends, as long as the vectors
+exist:
+
+- **SQLite to Qdrant**: set `index.backend = "qdrant"` and `qdrant_url`
+  (with Compose: move from `docker-compose.sqlite.yml` to
+  `docker-compose.yml`). The next `quipu serve` start, or `quipu reindex`
+  when no server is running, uploads the vectors stored in the database and
+  removes them from it.
+- **Qdrant to SQLite**: set `index.backend = "sqlite"` but keep
+  `qdrant_url` (and the API key) while Qdrant is still running (with
+  Compose: `QUIPU_INDEX_BACKEND=sqlite` in `.env`, then
+  `docker compose up -d`). The next start, or `quipu reindex`, copies the
+  vectors back into the database. If Qdrant cannot be reached, nothing is
+  dropped and the error says so; start Qdrant and try again. Once copied,
+  `qdrant_url` can go (with Compose: switch to `docker-compose.sqlite.yml`).
+  With `backend = "sqlite"` and no `qdrant_url`, vectors that were in
+  Qdrant are re-embedded in the background instead.
+
+`quipu doctor` shows where the vectors are and what the next start will do.
+
+### Upgrading Qdrant
+
+Qdrant upgrades its storage one minor version at a time. Earlier versions
+of this setup (`docker-compose.qdrant.yml`, now an empty override kept for
+old command lines) used Qdrant 1.12; to jump to the pinned version without
+stepping through every release, park the vectors in SQLite first:
+
+1. `QUIPU_INDEX_BACKEND=sqlite` in `.env`, `docker compose up -d`: Quipu
+   copies the vectors into SQLite (check with
+   `docker compose exec quipu quipu doctor`).
+2. `docker compose down`, `docker volume rm quipu_qdrant-data`, pull the new
+   file, remove `QUIPU_INDEX_BACKEND` from `.env`.
+3. `docker compose up -d`: the new Qdrant starts empty and Quipu uploads the
+   vectors again.
 
 ## Reverse proxy and TLS
 

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,7 +20,8 @@ import (
 )
 
 // fakeQdrant implements the subset of the Qdrant REST API the backend uses,
-// in memory (cosine distance, payload filter on project_id).
+// in memory (cosine distance, "must" filters of "match any" conditions,
+// set_payload batches that fail with 404 on a missing point like Qdrant).
 type fakeQdrant struct {
 	mu   sync.Mutex
 	key  string
@@ -27,8 +29,9 @@ type fakeQdrant struct {
 }
 
 type fakeCollection struct {
-	dim    int
-	points map[string]fakePoint
+	dim     int
+	points  map[string]fakePoint
+	indexes map[string]bool
 }
 
 type fakePoint struct {
@@ -61,6 +64,15 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if r.URL.Path == "/" {
+		// Not wrapped in "result", like Qdrant.
+		json.NewEncoder(w).Encode(map[string]any{"title": "fake qdrant", "version": "0.0.0-fake"})
+		return
+	}
+	if r.URL.Path == "/collections" {
+		f.reply(w, 200, map[string]any{"collections": []any{}})
+		return
+	}
 	if len(parts) < 2 || parts[0] != "collections" {
 		f.reply(w, 404, "no route")
 		return
@@ -76,18 +88,61 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
-		f.reply(w, 200, map[string]any{"status": "green", "points_count": len(col.points)})
+		schema := map[string]any{}
+		for k := range col.indexes {
+			schema[k] = map[string]any{"data_type": "keyword"}
+		}
+		f.reply(w, 200, map[string]any{"status": "green", "points_count": len(col.points), "indexed_vectors_count": 0,
+			"payload_schema": schema, "config": map[string]any{"params": map[string]any{"vectors": map[string]any{"size": col.dim, "distance": "Cosine"}}}})
 	case rest == "" && r.Method == http.MethodPut:
 		var v struct {
 			Size int `json:"size"`
 		}
 		json.Unmarshal(body["vectors"], &v)
-		f.cols[name] = &fakeCollection{dim: v.Size, points: map[string]fakePoint{}}
+		f.cols[name] = &fakeCollection{dim: v.Size, points: map[string]fakePoint{}, indexes: map[string]bool{}}
 		f.reply(w, 200, true)
 	case rest == "" && r.Method == http.MethodDelete:
 		delete(f.cols, name)
 		f.reply(w, 200, true)
 	case rest == "index":
+		var field string
+		json.Unmarshal(body["field_name"], &field)
+		col.indexes[field] = true
+		f.reply(w, 200, map[string]any{"status": "completed"})
+	case strings.HasPrefix(rest, "index/") && r.Method == http.MethodDelete:
+		delete(col.indexes, strings.TrimPrefix(rest, "index/"))
+		f.reply(w, 200, map[string]any{"status": "completed"})
+	case rest == "points/payload" && r.Method == http.MethodPut: // overwrite
+		var ids []string
+		var payload map[string]any
+		json.Unmarshal(body["points"], &ids)
+		json.Unmarshal(body["payload"], &payload)
+		for _, id := range ids {
+			p := col.points[id]
+			p.payload = payload
+			col.points[id] = p
+		}
+		f.reply(w, 200, map[string]any{"status": "completed"})
+	case rest == "points/batch":
+		var ops []struct {
+			SetPayload struct {
+				Payload map[string]any `json:"payload"`
+				Points  []string       `json:"points"`
+			} `json:"set_payload"`
+		}
+		json.Unmarshal(body["operations"], &ops)
+		for _, op := range ops {
+			for _, id := range op.SetPayload.Points {
+				p, ok := col.points[id]
+				if !ok {
+					f.reply(w, 404, "Not found: No point with id "+id+" found")
+					return
+				}
+				for k, v := range op.SetPayload.Payload {
+					p.payload[k] = v
+				}
+			}
+		}
 		f.reply(w, 200, map[string]any{"status": "completed"})
 	case rest == "points" && r.Method == http.MethodPut:
 		var pts []struct {
@@ -118,8 +173,14 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
+		var withVector bool
+		json.Unmarshal(body["with_vector"], &withVector)
 		for _, id := range ids {
-			out = append(out, map[string]any{"id": id, "payload": col.points[id].payload})
+			pt := map[string]any{"id": id, "payload": col.points[id].payload}
+			if withVector {
+				pt["vector"] = col.points[id].vec
+			}
+			out = append(out, pt)
 		}
 		f.reply(w, 200, map[string]any{"points": out, "next_page_offset": nil})
 	case rest == "points/search":
@@ -129,17 +190,20 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(body["limit"], &limit)
 		var filter struct {
 			Must []struct {
+				Key   string `json:"key"`
 				Match struct {
 					Any []string `json:"any"`
 				} `json:"match"`
 			} `json:"must"`
 		}
 		json.Unmarshal(body["filter"], &filter)
-		allowed := map[string]bool{}
-		for _, m := range filter.Must {
-			for _, p := range m.Match.Any {
-				allowed[p] = true
+		matches := func(p fakePoint) bool {
+			for _, m := range filter.Must {
+				if !slices.Contains(m.Match.Any, fmt.Sprint(p.payload[m.Key])) {
+					return false
+				}
 			}
+			return true
 		}
 		q := provider.Normalize(append([]float32(nil), vec...))
 		type hit struct {
@@ -148,7 +212,7 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var hits []hit
 		for id, p := range col.points {
-			if !allowed[fmt.Sprint(p.payload["project_id"])] {
+			if !matches(p) {
 				continue
 			}
 			var d float32
@@ -169,6 +233,29 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.reply(w, 200, out)
 	default:
 		f.reply(w, 404, "no route "+r.Method+" "+r.URL.Path)
+	}
+}
+
+// qdrantCall sends a raw request to the Qdrant REST API.
+func qdrantCall(t *testing.T, url, key, method, path string, body any) {
+	t.Helper()
+	var rd *strings.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	} else {
+		rd = strings.NewReader("")
+	}
+	req, _ := http.NewRequest(method, url+path, rd)
+	req.Header.Set("api-key", key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("%s %s: HTTP %d", method, path, resp.StatusCode)
 	}
 }
 
@@ -252,6 +339,59 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{}, 10); len(hits) != 0 {
 		t.Error("empty filter must match nothing")
 	}
+	both := []string{e.projA, e.projB}
+
+	// Payload filters narrow inside Qdrant; metadata changes (kind, project)
+	// reach the payload through SyncMetadata, without re-embedding.
+	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: both, Kinds: []string{"decision"}}, 10); len(hits) != 0 {
+		t.Errorf("kind filter before update: %+v", hits)
+	}
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET kind = 'decision', project_id = ? WHERE id = ?`, e.projB, m2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SyncMetadata(ctx, s.ID, []string{m1.ID, m2.ID, m3.ID, "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: both, Kinds: []string{"decision"}}, 10); len(hits) != 1 || hits[0].MemoryID != m2.ID {
+		t.Errorf("kind filter after update: %+v", hits)
+	}
+	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); len(hits) != 1 || hits[0].MemoryID != m1.ID {
+		t.Errorf("project filter after move: %+v", hits)
+	}
+	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: both, Modes: []string{"auto"}, Trusts: []string{"agent"}}, 10); len(hits) != 0 {
+		t.Errorf("trust filter: %+v", hits)
+	}
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET kind = 'fact', project_id = ? WHERE id = ?`, e.projA, m2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SyncMetadata(ctx, s.ID, []string{m2.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Collections written by older versions (payload without kind, mode,
+	// trust; only the project_id index) are completed on reconcile.
+	col := index.CollectionName(prefix, modelA)
+	qdrantCall(t, url, key, http.MethodPut, "/collections/"+col+"/points/payload?wait=true", map[string]any{
+		"points":  []string{index.PointID(m3.ID)},
+		"payload": map[string]any{"memory_id": m3.ID, "project_id": e.projB, "content_hash": m3.ContentHash},
+	})
+	for _, f := range []string{"kind", "mode", "trust"} {
+		qdrantCall(t, url, key, http.MethodDelete, "/collections/"+col+"/index/"+f+"?wait=true", nil)
+	}
+	x = open()
+	if _, err := x.EnsureSpace(ctx, modelA); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projB}, Kinds: []string{"fact"}}, 10); len(hits) != 1 || hits[0].MemoryID != m3.ID {
+		t.Errorf("payload not backfilled: %+v", hits)
+	}
+	info, err := x.(*index.Qdrant).Collection(ctx, modelA)
+	if err != nil || info == nil || info.Dim != 3 || info.Points != 3 || len(info.MissingPayloadIndexes()) != 0 {
+		t.Errorf("collection info = %+v %v", info, err)
+	}
+	if v, err := x.(*index.Qdrant).Version(ctx); err != nil || v == "" {
+		t.Errorf("version = %q %v", v, err)
+	}
 	if err := x.Delete(ctx, []string{m1.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -302,10 +442,48 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 		t.Errorf("hashes after wipe = %v", h)
 	}
 
-	// Back to the sqlite backend: rows without vectors are dropped.
+	// Back to the sqlite backend with qdrant_url still set: the vectors are
+	// copied back, nothing is re-embedded. While Qdrant is unreachable
+	// nothing is dropped.
 	if _, err := x.Upsert(ctx, b.ID, []index.Item{{MemoryID: m2.ID, ContentHash: m2.ContentHash, Vector: unit(0, 1, 0)}}); err != nil {
 		t.Fatal(err)
 	}
+	down, err := index.Open(e.st, config.IndexConfig{Backend: "sqlite", QdrantURL: "http://127.0.0.1:1", QdrantPrefix: prefix}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := down.EnsureSpace(ctx, modelB); err == nil {
+		t.Error("unreachable qdrant: EnsureSpace succeeded")
+	}
+	if h, _ := down.Hashes(ctx, b.ID, nil); len(h) != 1 {
+		t.Errorf("unreachable qdrant dropped rows: %v", h)
+	}
+	back, err := index.Open(e.st, config.IndexConfig{Backend: "sqlite", QdrantURL: url, QdrantKey: key, QdrantPrefix: prefix}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := back.EnsureSpace(ctx, modelB); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := back.Hashes(ctx, b.ID, nil); len(h) != 1 || h[m2.ID] != m2.ContentHash {
+		t.Errorf("copied back: %v", h)
+	}
+	if hits, _ := back.Search(ctx, b.ID, unit(0, 1, 0), index.Filter{ProjectIDs: both}, 10); len(hits) != 1 || hits[0].MemoryID != m2.ID || hits[0].Score < 0.99 {
+		t.Errorf("search after copy back: %+v", hits)
+	}
+	// And forward again: the qdrant backend moves them to Qdrant.
+	x = open()
+	if _, err := x.EnsureSpace(ctx, modelB); err != nil {
+		t.Fatal(err)
+	}
+	var inSQLite int
+	_ = e.st.QueryRow(ctx, `SELECT count(*) FROM memory_embeddings WHERE length(vector) > 0`).Scan(&inSQLite)
+	if inSQLite != 0 {
+		t.Errorf("%d vectors left in SQLite", inSQLite)
+	}
+
+	// Back to the sqlite backend without qdrant_url: rows without vectors
+	// are dropped (re-embedded).
 	sq, err := index.Open(e.st, config.IndexConfig{Backend: "sqlite"}, log)
 	if err != nil {
 		t.Fatal(err)

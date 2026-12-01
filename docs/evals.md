@@ -9,6 +9,7 @@ All datasets are **synthetic and written by the Quipu authors** (coding-session 
 | Retrieval | recall@5, MRR, hit@1 of `internal/search` on 70 memories and 51 queries (6 query types: en, zh, cross-lingual, mixed, identifiers) | `TestRetrievalRegression`: committed gemini-embedding-2 vectors (768 d) served by a fake provider; hybrid and keyword mode | `TestRetrievalEval`: five configurations against the gateway; `TestRecordRetrievalFixture` re-records the vectors |
 | Extraction | what the real pipeline stores from 10 scripted sessions: matched expected memories, forbidden content, secret leaks, conflicts, pinned suggestions, tokens | `TestExtractionRegression`: recorded gemini-4-hydrogen replies replayed through the real hook endpoint, capture, job queue and policy engine | `TestExtractionLive`: real LLM and embeddings; writes `evals/reports/extraction-live.md`, re-records the fixture with `QUIPU_EVAL_RECORD=1` |
 | Hook latency | p50 / p95 of each hook path (session start, new and repeated prompt, turn end with a transcript increment, session end) | `TestHookLatency` (target p95 < 300 ms) and `Benchmark*` | — |
+| Vector backends at scale | latency p50 / p95 and recall against the exact answer of the SQLite and Qdrant backends on 10 000 and 100 000 synthetic 768-d vectors, with project and kind filters | — | `TestQdrantScale` (build tag `qdrant`, needs a Qdrant server, no model): [`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md) |
 
 ## Running
 

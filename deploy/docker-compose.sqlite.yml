@@ -1,0 +1,64 @@
+# Quipu with Docker Compose, without Qdrant: one service, vectors in the
+# SQLite database (searched in process; fine up to about 100 000 memories),
+# data in a named volume, the port bound to loopback so that only the
+# reverse proxy on the same host can reach it (see Caddyfile / nginx.conf
+# next to this file and docs/deploy.md).
+#
+#   cd deploy
+#   cp env.example .env     # set QUIPU_ADMIN_PASSWORD and QUIPU_PUBLIC_URL
+#   docker compose -f docker-compose.sqlite.yml up -d --build
+#
+# For a team server prefer docker-compose.yml (Quipu plus Qdrant). Both
+# files use the same project name and data volume, so switching keeps the
+# data; see docs/deploy.md#qdrant for moving the vectors.
+
+name: quipu
+
+services:
+  quipu:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: quipu:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${QUIPU_PORT:-7737}:7737"
+    environment:
+      # Externally visible URL (https://memory.example.com); used for
+      # invitation links and secure cookies.
+      QUIPU_PUBLIC_URL: ${QUIPU_PUBLIC_URL:-}
+      # Admin account created on first start. The password is only applied
+      # while the admin has none; change it later in the Web UI.
+      QUIPU_ADMIN_USER: ${QUIPU_ADMIN_USER:-admin}
+      QUIPU_ADMIN_PASSWORD: ${QUIPU_ADMIN_PASSWORD:?set QUIPU_ADMIN_PASSWORD in deploy/.env}
+      QUIPU_LOG_LEVEL: ${QUIPU_LOG_LEVEL:-info}
+      # Master key for provider API keys stored from the Web UI (32 bytes,
+      # base64 or hex). Without it a key file is generated in the volume.
+      QUIPU_SECRET_KEY: ${QUIPU_SECRET_KEY:-}
+      # Optional: embedding / LLM providers from the environment (they can
+      # also be configured in the Web UI under Settings).
+      QUIPU_EMBEDDING_PROVIDER: ${QUIPU_EMBEDDING_PROVIDER:-}
+      QUIPU_EMBEDDING_BASE_URL: ${QUIPU_EMBEDDING_BASE_URL:-}
+      QUIPU_EMBEDDING_API_KEY: ${QUIPU_EMBEDDING_API_KEY:-}
+      QUIPU_EMBEDDING_MODEL: ${QUIPU_EMBEDDING_MODEL:-}
+      QUIPU_LLM_PROVIDER: ${QUIPU_LLM_PROVIDER:-}
+      QUIPU_LLM_BASE_URL: ${QUIPU_LLM_BASE_URL:-}
+      QUIPU_LLM_API_KEY: ${QUIPU_LLM_API_KEY:-}
+      QUIPU_LLM_MODEL: ${QUIPU_LLM_MODEL:-}
+    volumes:
+      - quipu-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/quipu", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  quipu-data:

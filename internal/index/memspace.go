@@ -48,6 +48,13 @@ func (m *memSpace) put(id, project string, v []float32) {
 	m.vecs = append(m.vecs, v...)
 }
 
+// setProject changes a vector's project. Caller holds the write lock.
+func (m *memSpace) setProject(id, project string) {
+	if i, ok := m.pos[id]; ok {
+		m.projects[i] = m.project(project)
+	}
+}
+
 // remove deletes a vector by swapping in the last one. Caller holds the
 // write lock.
 func (m *memSpace) remove(id string) {

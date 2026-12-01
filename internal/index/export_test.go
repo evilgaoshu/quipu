@@ -7,3 +7,6 @@ func SetChunkSize(n int) func() {
 	chunkSize = n
 	return func() { chunkSize = old }
 }
+
+// PointID exposes the memory id -> Qdrant point id mapping.
+func PointID(memoryID string) string { return pointID(memoryID) }

@@ -162,7 +162,7 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 				vecErr = err
 				return
 			}
-			vecHits, vecErr = e.idx.Search(ctx, serving.space.ID, vec, index.Filter{ProjectIDs: projects}, vectorCandidates)
+			vecHits, vecErr = e.idx.Search(ctx, serving.space.ID, vec, vectorFilter(projects, req), vectorCandidates)
 			vecRan = vecErr == nil
 		}()
 	}
@@ -250,6 +250,22 @@ func (e *Engine) Search(ctx context.Context, p *domain.Principal, req Request) (
 		}
 	}
 	return res, nil
+}
+
+// vectorFilter narrows the vector leg like the SQLite re-check below will,
+// so that its candidates are not spent on memories dropped anyway.
+func vectorFilter(projects []string, req Request) index.Filter {
+	f := index.Filter{ProjectIDs: projects}
+	for _, k := range req.Kinds {
+		f.Kinds = append(f.Kinds, string(k))
+	}
+	for _, m := range req.Modes {
+		f.Modes = append(f.Modes, string(m))
+	}
+	for _, t := range req.Trusts {
+		f.Trusts = append(f.Trusts, string(t))
+	}
+	return f
 }
 
 // readableProjects returns the ids of the projects to search: requested

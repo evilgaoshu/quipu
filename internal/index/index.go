@@ -16,13 +16,20 @@
 //
 // The Qdrant backend (NewQdrant, index.backend = "qdrant") keeps the same
 // spaces and bookkeeping in SQLite and stores the vectors in one Qdrant
-// collection per space.
+// collection per space, with the memory metadata that searches filter on
+// (project, kind, mode, trust) as indexed payload.
+//
+// Vectors move between the backends without re-embedding: the Qdrant
+// backend uploads vectors still stored in SQLite when it reconciles a
+// space, and the SQLite backend copies vectors back from Qdrant when
+// index.qdrant_url is still configured (see Open).
 package index
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/config"
@@ -70,8 +77,17 @@ type Hit struct {
 
 // Filter restricts a search. ProjectIDs is required: an empty list matches
 // nothing.
+//
+// Kinds, Modes and Trusts are optional narrowing hints (empty: any). A
+// backend may apply them before ranking (Qdrant payload filter) so that the
+// k candidates are not spent on memories the caller drops anyway, or ignore
+// them (SQLite). Either way the index is never trusted for filtering or
+// authorization: callers re-check every hit against SQLite.
 type Filter struct {
 	ProjectIDs []string
+	Kinds      []string
+	Modes      []string
+	Trusts     []string
 }
 
 // Index stores and searches memory vectors.
@@ -103,25 +119,51 @@ type Index interface {
 	Hashes(ctx context.Context, spaceID int64, memoryIDs []string) (map[string]string, error)
 	// Search returns the k nearest vectors in a space.
 	Search(ctx context.Context, spaceID int64, vec []float32, f Filter, k int) ([]Hit, error)
+	// SyncMetadata refreshes the metadata stored with the current vectors
+	// of memories in a space (project; for Qdrant also kind, mode and trust
+	// in the payload) after a change that did not alter the content. Index
+	// jobs call it for every changed memory (outbox), so the index follows
+	// updates without re-embedding. Vectors found missing are forgotten so
+	// that they are embedded again.
+	SyncMetadata(ctx context.Context, spaceID int64, memoryIDs []string) error
 }
 
 // Open returns the index backend selected by cfg.
 func Open(st *store.Store, cfg config.IndexConfig, log *slog.Logger) (Index, error) {
 	switch cfg.Backend {
 	case "", "sqlite":
-		if st != nil {
-			// Bookkeeping rows left by the qdrant backend have no vector
-			// here: drop them so that the next reindex embeds those
-			// memories again.
-			res, err := st.Exec(context.Background(), `DELETE FROM memory_embeddings WHERE length(vector) = 0`)
-			if err != nil {
-				return nil, fmt.Errorf("index: %w", err)
-			}
-			if n, _ := res.RowsAffected(); n > 0 && log != nil {
-				log.Warn("index: vectors were stored in qdrant; they will be re-embedded", "count", n)
-			}
+		x := NewSQLite(st, log)
+		if st == nil {
+			return x, nil
 		}
-		return NewSQLite(st, log), nil
+		// Bookkeeping rows left by the qdrant backend have no vector here.
+		var n int
+		if err := st.QueryRow(context.Background(), `SELECT count(*) FROM memory_embeddings WHERE length(vector) = 0`).Scan(&n); err != nil {
+			return nil, fmt.Errorf("index: %w", err)
+		}
+		if n == 0 {
+			return x, nil
+		}
+		if strings.TrimSpace(cfg.QdrantURL) != "" {
+			// Qdrant is still configured: EnsureSpace copies the vectors
+			// back instead of re-embedding them.
+			remote, err := NewQdrant(st, QdrantOptions{URL: cfg.QdrantURL, APIKey: cfg.QdrantKey, Prefix: cfg.QdrantPrefix}, log)
+			if err != nil {
+				return nil, err
+			}
+			x.remote = remote
+			return x, nil
+		}
+		// Otherwise drop them so that the next reindex embeds those
+		// memories again.
+		res, err := st.Exec(context.Background(), `DELETE FROM memory_embeddings WHERE length(vector) = 0`)
+		if err != nil {
+			return nil, fmt.Errorf("index: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 && log != nil {
+			log.Warn("index: vectors were stored in qdrant and index.qdrant_url is not set; they will be re-embedded", "count", n)
+		}
+		return x, nil
 	case "qdrant":
 		if cfg.QdrantURL == "" {
 			return nil, fmt.Errorf("index.backend = \"qdrant\" needs index.qdrant_url")

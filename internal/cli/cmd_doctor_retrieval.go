@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/config"
@@ -71,6 +72,80 @@ func checkRetrieval(ctx context.Context, cfg *config.Config, d *doctor) {
 
 	if st != nil {
 		checkIndex(ctx, st, reg, d)
+		checkVectorBackend(ctx, cfg.Index, st, d)
+	}
+}
+
+// checkVectorBackend checks where the vectors are: with the qdrant backend
+// the server's health and, for each space in use, its collection (exists,
+// dimension, payload indexes, point count against the bookkeeping rows in
+// SQLite); with the sqlite backend, vectors left behind in Qdrant.
+func checkVectorBackend(ctx context.Context, cfg config.IndexConfig, st *store.Store, d *doctor) {
+	spaces, err := index.NewSQLite(st, nil).Spaces(ctx)
+	if err != nil {
+		return // reported by checkIndex
+	}
+	var inQdrant int
+	_ = st.QueryRow(ctx, `SELECT count(*) FROM memory_embeddings WHERE length(vector) = 0`).Scan(&inQdrant)
+	if cfg.Backend != "qdrant" {
+		if inQdrant > 0 {
+			if strings.TrimSpace(cfg.QdrantURL) != "" {
+				d.report(levelWarn, "qdrant", "%d vectors are still in Qdrant; the next start (or `quipu reindex`) copies them back to SQLite", inQdrant)
+			} else {
+				d.report(levelWarn, "qdrant", "%d vectors are in Qdrant but index.backend is sqlite without index.qdrant_url: they will be re-embedded (set qdrant_url to copy them instead)", inQdrant)
+			}
+		}
+		return
+	}
+	q, err := index.NewQdrant(st, index.QdrantOptions{URL: cfg.QdrantURL, APIKey: cfg.QdrantKey, Prefix: cfg.QdrantPrefix, Timeout: 10 * time.Second}, nil)
+	if err != nil {
+		d.report(levelFail, "qdrant", "%v", err)
+		return
+	}
+	tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	start := time.Now()
+	version, err := q.Version(tctx)
+	if err != nil {
+		d.report(levelFail, "qdrant", "%s: %v (semantic search is unavailable; keyword search still works)", q.URL(), err)
+		return
+	}
+	d.report(levelOK, "qdrant", "%s: Qdrant %s reachable in %d ms", q.URL(), version, time.Since(start).Milliseconds())
+	for _, s := range spaces {
+		if s.Status == index.SpaceRetired {
+			continue
+		}
+		c, err := q.Collection(tctx, s.Model)
+		if err != nil {
+			d.report(levelFail, "qdrant", "collection for %s: %v", s.Model, err)
+			continue
+		}
+		if c == nil {
+			d.report(levelWarn, "qdrant", "no collection for the %s space of %s; the server creates it at start-up (or `quipu reindex`) and re-embeds",
+				s.Status, s.Model)
+			continue
+		}
+		if c.Dim != s.Model.Dim {
+			d.report(levelFail, "qdrant", "collection %s has %d dimensions, the model %s has %d", c.Name, c.Dim, s.Model, s.Model.Dim)
+			continue
+		}
+		lvl := levelOK
+		msg := fmt.Sprintf("collection %s (%s): %d points, %d in SQLite bookkeeping, status %s", c.Name, s.Status, c.Points, s.Vectors, c.Status)
+		if c.Points != s.Vectors {
+			lvl = levelWarn
+			msg += "; counts differ: the server reconciles at start-up, or run `quipu reindex`"
+		}
+		if missing := c.MissingPayloadIndexes(); len(missing) > 0 {
+			lvl = levelWarn
+			msg += fmt.Sprintf("; payload indexes missing: %s (created at the next start or `quipu reindex`)", strings.Join(missing, ", "))
+		}
+		d.report(lvl, "qdrant", "%s", msg)
+	}
+	var inSQLite int
+	_ = st.QueryRow(ctx, `SELECT count(*) FROM memory_embeddings e JOIN embedding_spaces s ON s.id = e.space_id
+		WHERE length(e.vector) > 0 AND s.status <> 'retired'`).Scan(&inSQLite)
+	if inSQLite > 0 {
+		d.report(levelInfo, "qdrant", "%d vectors are still stored in SQLite; the next start (or `quipu reindex`) moves them to Qdrant", inSQLite)
 	}
 }
 

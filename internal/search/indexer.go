@@ -56,7 +56,16 @@ func (e *Engine) handleIndex(ctx context.Context, js []*jobs.Job) ([]error, erro
 	if err := e.idx.Delete(ctx, gone); err != nil {
 		return nil, err
 	}
+	activeIDs := make([]string, len(active))
+	for i, r := range active {
+		activeIDs[i] = r.ID
+	}
 	for _, b := range e.writeBindings() {
+		// Changes that keep the content (kind, mode, trust, project) only
+		// refresh the metadata stored with the vector.
+		if err := e.idx.SyncMetadata(ctx, b.space.ID, activeIDs); err != nil {
+			return nil, err
+		}
 		failed, err := e.embedInto(ctx, b, active, false)
 		if err != nil {
 			return nil, err
@@ -239,6 +248,12 @@ func (e *Engine) reindexSpace(ctx context.Context, b *binding, force bool, onPro
 	start := time.Now()
 	e.progress.running.Store(true)
 	defer e.progress.running.Store(false)
+	// Reconcile the space with its storage first (Qdrant: missing
+	// collection or points, outdated payloads; vectors left in the other
+	// backend are moved instead of re-embedded).
+	if _, err := e.idx.EnsureSpace(ctx, b.model()); err != nil {
+		return nil, err
+	}
 	var total int64
 	if err := e.st.QueryRow(ctx, `SELECT count(*) FROM memories`).Scan(&total); err != nil {
 		return nil, err
