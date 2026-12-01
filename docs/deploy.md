@@ -99,9 +99,12 @@ the same project name and data volume.
 | `QUIPU_PORT` | Host port on 127.0.0.1 (default 7737). |
 | `QUIPU_EMBEDDING_*`, `QUIPU_LLM_*` | Optional providers from the environment; they can also be set in the Web UI (Settings). |
 
-Health: the image's `HEALTHCHECK` runs `quipu healthcheck`, which calls
-`GET /healthz`; Qdrant's health check calls its `/readyz`, and Quipu starts
-once Qdrant is ready.
+Health: the image's `HEALTHCHECK` runs `quipu healthcheck`, which probes
+`GET /healthz` on the local listen address (`QUIPU_LISTEN` / `server.listen`,
+rewriting wildcard hosts to loopback) rather than `QUIPU_PUBLIC_URL` (pass
+`--public` to probe `QUIPU_PUBLIC_URL`, or `--url` for an explicit base URL);
+Qdrant's health check calls its `/readyz`, and Quipu starts once Qdrant is
+ready.
 
 Administrative commands run inside the container:
 

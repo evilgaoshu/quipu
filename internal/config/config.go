@@ -15,6 +15,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -305,6 +306,47 @@ func (c *Config) ConfigPath() string {
 	return filepath.Join(c.Home, FileName)
 }
 
+// LocalURL returns the local HTTP base URL derived from Server.Listen.
+// Wildcard bind hosts (empty, 0.0.0.0, ::) are rewritten to loopback
+// (127.0.0.1 for empty/IPv4, ::1 for IPv6).
+func (c *Config) LocalURL() string {
+	return listenToLocalURL(c.Server.Listen)
+}
+
+func listenToLocalURL(listen string) string {
+	addr := strings.TrimSpace(listen)
+	if addr == "" {
+		addr = DefaultListen
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		trimmed := strings.TrimPrefix(strings.TrimSuffix(addr, "]"), "[")
+		if ip := net.ParseIP(trimmed); ip != nil {
+			if ip.IsUnspecified() {
+				if ip.To4() != nil {
+					return "http://127.0.0.1"
+				}
+				return "http://[::1]"
+			}
+			if ip.To4() == nil {
+				return "http://[" + trimmed + "]"
+			}
+			return "http://" + trimmed
+		}
+		return "http://" + addr
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		if ip.To4() != nil {
+			host = "127.0.0.1"
+		} else {
+			host = "::1"
+		}
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
 // ServerURL is the base URL clients use to reach the server.
 func (c *Config) ServerURL() string {
 	if c.Client.ServerURL != "" {
@@ -313,11 +355,7 @@ func (c *Config) ServerURL() string {
 	if c.Server.PublicURL != "" {
 		return strings.TrimRight(c.Server.PublicURL, "/")
 	}
-	host := c.Server.Listen
-	if strings.HasPrefix(host, ":") || strings.HasPrefix(host, "0.0.0.0:") {
-		host = "127.0.0.1" + host[strings.LastIndex(host, ":"):]
-	}
-	return "http://" + host
+	return c.LocalURL()
 }
 
 func (c *Config) normalize() {

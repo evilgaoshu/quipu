@@ -171,6 +171,11 @@
     "use": "healthcheck",
     "flags": [
       {
+        "name": "public",
+        "type": "bool",
+        "default": "false"
+      },
+      {
         "name": "timeout",
         "type": "duration",
         "default": "3s"

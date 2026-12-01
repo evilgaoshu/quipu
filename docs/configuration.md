@@ -34,7 +34,7 @@ Use `quipu backup` (or scheduled snapshots under `[backup]`) for online-safe SQL
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. |
+| `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. Also the default target for `quipu healthcheck` (wildcard hosts rewrite to loopback; pass `--public` to probe `public_url`). |
 | `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, to mark session cookies `Secure` when it is `https`, and as the OAuth issuer and MCP resource identifier (`<public_url>/mcp`); set it on any server reached through a proxy or a public name. |
 | `shutdown_timeout` | `QUIPU_SHUTDOWN_TIMEOUT` | `10s` | Grace period for in-flight requests and background jobs on shutdown. |
 | `trusted_proxies` | `QUIPU_TRUSTED_PROXIES` (comma-separated) | `[]` | Reverse proxies (CIDR prefixes or addresses, e.g. `["127.0.0.1", "::1"]`) whose forwarding header is believed. Only when the TCP peer is one of them is the client address taken from `client_ip_header`, read right to left and skipping trusted proxies. Used by the login, OAuth token and client registration rate limits and the audit log. Empty: forwarding headers are ignored and the peer is the client. See [deploy.md](deploy.md#reverse-proxy-and-tls). |
