@@ -1,0 +1,150 @@
+{"id": "hq001", "type": "en-en", "category": "near_miss", "hard": true, "query": "What are the maintenance window and max_connections for shard-eu-04?", "relevant": ["h092"], "avoid": ["h091", "h093", "h098"]}
+{"id": "hq002", "type": "en-en", "category": "near_miss", "hard": true, "query": "Which availability zones and tenant cohort belong to shard-eu-02?", "relevant": ["h090"], "avoid": ["h089", "h091", "h096"]}
+{"id": "hq003", "type": "en-en", "category": "near_miss", "hard": true, "query": "What is the maintenance schedule and connection cap on shard-us-05?", "relevant": ["h099"], "avoid": ["h098", "h100", "h093"]}
+{"id": "hq004", "type": "en-en", "category": "near_miss", "hard": true, "query": "Which primary region and standby zone host shard-us-01?", "relevant": ["h095"], "avoid": ["h096", "h089"]}
+{"id": "hq005", "type": "en-en", "category": "near_miss", "hard": true, "query": "What are the Redis eviction policy and Kafka retention in env-stg-eu?", "relevant": ["h106"], "avoid": ["h105", "h109", "h107"]}
+{"id": "hq006", "type": "en-en", "category": "near_miss", "hard": true, "query": "What Postgres pool cap and Redis maxmemory are configured in env-prod-eu?", "relevant": ["h109"], "avoid": ["h108", "h110", "h106"]}
+{"id": "hq007", "type": "en-en", "category": "near_miss", "hard": true, "query": "What Kafka partition count and Redis eviction policy does env-can-eu use?", "relevant": ["h107"], "avoid": ["h106", "h109"]}
+{"id": "hq008", "type": "en-en", "category": "near_miss", "hard": true, "query": "What are the Redis maxmemory and Prometheus scrape interval in env-qa-2?", "relevant": ["h104"], "avoid": ["h103", "h102"]}
+{"id": "hq009", "type": "en-en", "category": "near_miss", "hard": true, "query": "What Kafka retention and Postgres pool limit apply in env-prod-ap?", "relevant": ["h110"], "avoid": ["h108", "h109"]}
+{"id": "hq010", "type": "en-en", "category": "near_miss", "hard": true, "query": "What database engine and connection pool config does harrier-svc use?", "relevant": ["h123"], "avoid": ["h111", "h115", "h119"]}
+{"id": "hq011", "type": "en-en", "category": "near_miss", "hard": true, "query": "What is the retry backoff and circuit breaker threshold for osprey-svc?", "relevant": ["h120"], "avoid": ["h112", "h116", "h124"]}
+{"id": "hq012", "type": "en-en", "category": "near_miss", "hard": true, "query": "What is the retry policy and circuit breaker rule for condor-svc?", "relevant": ["h132"], "avoid": ["h128", "h140"]}
+{"id": "hq013", "type": "en-en", "category": "near_miss", "hard": true, "query": "Which topic, consumer group, and DLQ does merlin-svc use?", "relevant": ["h129"], "avoid": ["h113", "h117", "h141"]}
+{"id": "hq014", "type": "en-en", "category": "near_miss", "hard": true, "query": "What port, memory limit, and graceful drain timeout does falcon-svc run with?", "relevant": ["h118"], "avoid": ["h114", "h122", "h134"]}
+{"id": "hq015", "type": "en-en", "category": "near_miss", "hard": true, "query": "What port, CPU limit, and drain window are set for swift-svc?", "relevant": ["h142"], "avoid": ["h138", "h130"]}
+{"id": "hq016", "type": "en-en", "category": "near_miss", "hard": true, "query": "What database pool setup does kestrel-svc use?", "relevant": ["h111"], "avoid": ["h115", "h119"]}
+{"id": "hq017", "type": "en-en", "category": "near_miss", "hard": true, "query": "What API rate limit and shard assignment apply to tenant-ovr-104?", "relevant": ["h176"], "avoid": ["h175", "h177"]}
+{"id": "hq018", "type": "en-en", "category": "near_miss", "hard": true, "query": "What burst cap and special rule are configured on tenant-ovr-107?", "relevant": ["h179"], "avoid": ["h178", "h180"]}
+{"id": "hq019", "type": "en-en", "category": "near_miss", "hard": true, "query": "What API cap and concurrent export limit does tenant-ovr-102 have?", "relevant": ["h174"], "avoid": ["h173", "h175"]}
+{"id": "hq020", "type": "en-en", "category": "near_miss", "hard": true, "query": "What custom override is active on tenant-ovr-109?", "relevant": ["h181"], "avoid": ["h180", "h182"]}
+{"id": "hq021", "type": "en-en", "category": "near_miss", "hard": true, "query": "How is the invoice_lines table partitioned and indexed?", "relevant": ["h184"], "avoid": ["h183", "h185"]}
+{"id": "hq022", "type": "en-en", "category": "near_miss", "hard": true, "query": "How is the notify_deliveries table partitioned and retained?", "relevant": ["h188"], "avoid": ["h189", "h190"]}
+{"id": "hq023", "type": "en-en", "category": "near_miss", "hard": true, "query": "What lifecycle transition and KMS key apply to meridian-artifacts-eu?", "relevant": ["h194"], "avoid": ["h193", "h195"]}
+{"id": "hq024", "type": "en-en", "category": "near_miss", "hard": true, "query": "What object expiry and access rules apply to meridian-exports-eu?", "relevant": ["h197"], "avoid": ["h196", "h198"]}
+{"id": "hq025", "type": "en-en", "category": "near_miss", "hard": true, "query": "What WAL archive retention and lock mode does meridian-wal-eu enforce?", "relevant": ["h200"], "avoid": ["h199"]}
+{"id": "hq026", "type": "en-en", "category": "near_miss", "hard": true, "query": "What retry and circuit breaker policy does petrel-svc use?", "relevant": ["h136"], "avoid": ["h124", "h112"]}
+{"id": "hq027", "type": "mixed", "category": "near_miss", "hard": true, "query": "env-prod-eu 和 env-prod-us 的 Redis 淘汰策略与 Kafka 保留时间分别是什么？", "relevant": ["h109", "h108"], "avoid": ["h110", "h106"]}
+{"id": "hq028", "type": "mixed", "category": "near_miss", "hard": true, "query": "deploy/helm/cn-bj-02.yaml 里的副本范围和节点池配置是什么？", "relevant": ["h226"], "avoid": ["h225", "h227"]}
+{"id": "hq029", "type": "mixed", "category": "near_miss", "hard": true, "query": "deploy/helm/ap-tk-01.yaml 的副本范围和集群定位是什么？", "relevant": ["h232"], "avoid": ["h231", "h229"]}
+{"id": "hq030", "type": "mixed", "category": "near_miss", "hard": true, "query": "交易状态码 ST_ORD_13 的含义和超时告警阈值是什么？", "relevant": ["h203"], "avoid": ["h201", "h202", "h204"]}
+{"id": "hq031", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does ledger-core error E-4107 mean and how do we recover from it?", "relevant": ["h007"], "avoid": ["h006", "h008", "h001"]}
+{"id": "hq032", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "Why did our journal batch fail with error E-4109?", "relevant": ["h009"], "avoid": ["h008", "h010", "h004"]}
+{"id": "hq033", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "How should on-call handle ledger-core error E-4105?", "relevant": ["h005"], "avoid": ["h004", "h006", "h011"]}
+{"id": "hq034", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What triggers pipeline diagnostic ERR_SYNC_7306 during checkpointing?", "relevant": ["h018"], "avoid": ["h017", "h019", "h013"]}
+{"id": "hq035", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "How do we resolve ERR_SYNC_7303 in the ingest pipeline?", "relevant": ["h015"], "avoid": ["h014", "h016"]}
+{"id": "hq036", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What causes pipeline error ERR_SYNC_7308?", "relevant": ["h020"], "avoid": ["h019", "h021"]}
+{"id": "hq037", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "Why did gateway-edge return edge proxy fault GW-5017?", "relevant": ["h029"], "avoid": ["h028", "h030", "h024"]}
+{"id": "hq038", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does edge fault GW-5013 indicate and what is the fix?", "relevant": ["h025"], "avoid": ["h024", "h026", "h031"]}
+{"id": "hq039", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What causes gateway-edge error GW-5016?", "relevant": ["h028"], "avoid": ["h027", "h029"]}
+{"id": "hq040", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What architectural decision was documented in ADR-047?", "relevant": ["h047"], "avoid": ["h046", "h048", "h045"]}
+{"id": "hq041", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What did platform-core decide in ADR-043?", "relevant": ["h043"], "avoid": ["h042", "h044"]}
+{"id": "hq042", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What is the scope of ADR-051?", "relevant": ["h051"], "avoid": ["h050", "h052"]}
+{"id": "hq043", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What was the root cause and remediation of incident INC-2849?", "relevant": ["h061"], "avoid": ["h060", "h062", "h053"]}
+{"id": "hq044", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What happened during incident INC-2844 and how was it fixed?", "relevant": ["h056"], "avoid": ["h055", "h057"]}
+{"id": "hq045", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "Summarize the cause and fix for incident INC-2851.", "relevant": ["h063"], "avoid": ["h062", "h064"]}
+{"id": "hq046", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does CFG_W7_WATERMARK control in the ingestion worker?", "relevant": ["h079"], "avoid": ["h077", "h078", "h080"]}
+{"id": "hq047", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "How should CFG_W7_CODEC_LVL be configured?", "relevant": ["h080"], "avoid": ["h077", "h079"]}
+{"id": "hq048", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What is the responsibility of ReplayWindowV4 in pkg/reconcile/epoch_v4.go?", "relevant": ["h083"], "avoid": ["h081", "h082", "h084"]}
+{"id": "hq049", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does PruneWindowV4 do during reconciliation maintenance?", "relevant": ["h084"], "avoid": ["h081", "h082", "h083"]}
+{"id": "hq050", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does schemactl verify --rule=R106 check in CI?", "relevant": ["h087"], "avoid": ["h085", "h086", "h088"]}
+{"id": "hq051", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What migration constraint does schemactl verify --rule=R107 enforce?", "relevant": ["h088"], "avoid": ["h085", "h086", "h087"]}
+{"id": "hq052", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What behavior does feature gate ff.v2.gate_06 enable?", "relevant": ["h148"], "avoid": ["h147", "h149"]}
+{"id": "hq053", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does feature gate ff.v2.gate_04 control?", "relevant": ["h146"], "avoid": ["h145", "h147"]}
+{"id": "hq054", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What threshold and escalation target are defined in ALRT-306?", "relevant": ["h158"], "avoid": ["h157", "h159"]}
+{"id": "hq055", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "When does alert rule ALRT-303 fire and who gets paged?", "relevant": ["h155"], "avoid": ["h154", "h156"]}
+{"id": "hq056", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What does meridianctl sync --profile=p203 run?", "relevant": ["h165"], "avoid": ["h164", "h166"]}
+{"id": "hq057", "type": "en-en", "category": "keyword_adv", "hard": true, "query": "What operation does meridianctl sync --profile=p207 perform?", "relevant": ["h169"], "avoid": ["h168", "h170"]}
+{"id": "hq058", "type": "ident", "category": "keyword_adv", "hard": false, "query": "E-4111", "relevant": ["h011"], "avoid": ["h010", "h012"]}
+{"id": "hq059", "type": "ident", "category": "keyword_adv", "hard": false, "query": "ALRT-309", "relevant": ["h161"], "avoid": ["h160", "h162"]}
+{"id": "hq060", "type": "ident", "category": "keyword_adv", "hard": false, "query": "ff.v2.gate_09", "relevant": ["h151"], "avoid": ["h150", "h152"]}
+{"id": "hq061", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "调用下游返回错误码 RPC_ERR_9105 应该怎么处理？", "relevant": ["h037"], "avoid": ["h036", "h038"]}
+{"id": "hq062", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "遇到微服务报错 RPC_ERR_9102 需要改哪个配置项？", "relevant": ["h034"], "avoid": ["h033", "h035"]}
+{"id": "hq063", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "出现 RPC_ERR_9107 是什么原因引起的？", "relevant": ["h039"], "avoid": ["h038", "h040"]}
+{"id": "hq064", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "生产变更单 CHG-607 改了什么内容，触发回滚的指标是什么？", "relevant": ["h071"], "avoid": ["h070", "h072"]}
+{"id": "hq065", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "变更单 CHG-604 上线了什么策略，回滚条件是什么？", "relevant": ["h068"], "avoid": ["h067", "h069"]}
+{"id": "hq066", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "变更单 CHG-610 对应的改动和回滚门槛是什么？", "relevant": ["h074"], "avoid": ["h073", "h075"]}
+{"id": "hq067", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "结算状态码 ST_SET_22 的冻结期和出款规则是什么？", "relevant": ["h206"], "avoid": ["h205", "h207"]}
+{"id": "hq068", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "状态码 ST_SET_24 代表什么异常，系统怎么处理？", "relevant": ["h208"], "avoid": ["h206", "h207"]}
+{"id": "hq069", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "缓存键 mrd:c2:risk 的 TTL 和更新策略是什么？", "relevant": ["h211"], "avoid": ["h209", "h210"]}
+{"id": "hq070", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "缓存键 mrd:c2:fx 过期后能不能降级返回旧值？", "relevant": ["h214"], "avoid": ["h213", "h212"]}
+{"id": "hq071", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "缓存规范 mrd:c2:acl 什么时候会被主动 DEL 删除？", "relevant": ["h215"], "avoid": ["h210", "h216"]}
+{"id": "hq072", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "网关透传头 X-Mrd-Region 在消费端起什么作用？", "relevant": ["h221"], "avoid": ["h218", "h220"]}
+{"id": "hq073", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "请求头 X-Mrd-Replay 里带什么信息，消费者怎么用？", "relevant": ["h224"], "avoid": ["h219", "h217"]}
+{"id": "hq074", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "服务间调用头 X-Mrd-Caller 的用途是什么？", "relevant": ["h223"], "avoid": ["h222", "h218"]}
+{"id": "hq075", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "集群配置 cn-hz-01.yaml 的副本数和用途是什么？", "relevant": ["h230"], "avoid": ["h228", "h229"]}
+{"id": "hq076", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "Go 中间件 WithAuditV3 相比 WithAuditV2 做了什么改进？", "relevant": ["h236", "h235"], "avoid": ["h234", "h238"]}
+{"id": "hq077", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "WithBreakerV3 熔断器的触发条件和半开窗口怎么配？", "relevant": ["h240"], "avoid": ["h239", "h238"]}
+{"id": "hq078", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "WithQuotaV2 为什么禁止在核心网关启用？", "relevant": ["h233"], "avoid": ["h234"]}
+{"id": "hq079", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "前端 Hook useFormLockV3 怎么持久化草稿，和 V2 区别在哪？", "relevant": ["h244"], "avoid": ["h243", "h242"]}
+{"id": "hq080", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "什么时候应该用 usePrefetchV3 而不是 usePrefetchV2？", "relevant": ["h248"], "avoid": ["h247"]}
+{"id": "hq081", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "复合索引 idx_ord_status_ts 的部分索引条件是什么？", "relevant": ["h251"], "avoid": ["h249", "h250"]}
+{"id": "hq082", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "复合索引 idx_pay_channel_ts 查一次最多跨度多久？", "relevant": ["h255"], "avoid": ["h253", "h254"]}
+{"id": "hq083", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "复合索引 idx_audit_actor_ts 单次导出上限是多少天？", "relevant": ["h256"], "avoid": ["h252", "h255"]}
+{"id": "hq084", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "管理后台金额列为什么要求用 MoneyCell 而不是 toFixed(2)？", "relevant": ["h258"], "avoid": ["h257", "h260"]}
+{"id": "hq085", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "本地 Postgres 端口冲突怎么用 LOCAL_PG_PORT 覆盖？", "relevant": ["h264"], "avoid": ["h266"]}
+{"id": "hq086", "type": "mixed", "category": "mixed_zh_en", "hard": true, "query": "紧急灰度回滚脚本 scripts/rollback_canary.sh 会保留日志吗？", "relevant": ["h280"], "avoid": ["h267"]}
+{"id": "hq087", "type": "zh-en", "category": "mixed_zh_en", "hard": true, "query": "账务错误码 E-4108 报错后应该怎么拆分批次？", "relevant": ["h008"], "avoid": ["h007", "h009"]}
+{"id": "hq088", "type": "zh-en", "category": "mixed_zh_en", "hard": true, "query": "ADR-046 对 ClickHouse 和 Parquet 压缩定了什么标准？", "relevant": ["h046"], "avoid": ["h045", "h047"]}
+{"id": "hq089", "type": "en-zh", "category": "mixed_zh_en", "hard": true, "query": "What does production change CHG-609 modify and what is its rollback trigger?", "relevant": ["h073"], "avoid": ["h072", "h074"]}
+{"id": "hq090", "type": "en-zh", "category": "mixed_zh_en", "hard": true, "query": "What is the error meaning and recovery action for RPC_ERR_9103?", "relevant": ["h035"], "avoid": ["h034", "h036"]}
+{"id": "hq091", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "How do export jobs write files to S3 now — are we still generating CSVs synchronously in exports-v1?", "relevant": ["h282"], "avoid": ["h281"]}
+{"id": "hq092", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "How do microservices authenticate internal calls — do we still send X-Internal-Service-Key?", "relevant": ["h284"], "avoid": ["h283"]}
+{"id": "hq093", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Does kestrel-svc still publish journal events to RabbitMQ meridian.ledger.legacy?", "relevant": ["h286"], "avoid": ["h285"]}
+{"id": "hq094", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Where are merchant console session tokens cached — still Memcached on port 11211?", "relevant": ["h288"], "avoid": ["h287"]}
+{"id": "hq095", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Does merlin-svc still connect to Elasticsearch 7.17 on port 9200?", "relevant": ["h290"], "avoid": ["h289"]}
+{"id": "hq096", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Do release builds still run on Jenkinsfile.release and push to Quay?", "relevant": ["h292"], "avoid": ["h291"]}
+{"id": "hq097", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Are Go microservices still using logrus and Fluentd for logging?", "relevant": ["h294"], "avoid": ["h293"]}
+{"id": "hq098", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Does the merchant console still use Redux Toolkit and redux-saga for state?", "relevant": ["h296"], "avoid": ["h295"]}
+{"id": "hq099", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Do Python jobs in swift-svc still use Poetry and `poetry run pytest`?", "relevant": ["h298"], "avoid": ["h297"]}
+{"id": "hq100", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Does subscription invoicing still fire for everyone on the 1st of the month at 00:00 UTC?", "relevant": ["h300"], "avoid": ["h299"]}
+{"id": "hq101", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "现在生产发版还要 SSH 跳板机跑 ansible-playbook deploy_prod.yml 吗？", "relevant": ["h302"], "avoid": ["h301"]}
+{"id": "hq102", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "验证码短信现在还走 LegacySMS 的 /old/sms/send 接口吗？", "relevant": ["h304"], "avoid": ["h303"]}
+{"id": "hq103", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "监控指标现在还通过 StatsD 8125 上报 Graphite 吗？", "relevant": ["h306"], "avoid": ["h305"]}
+{"id": "hq104", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "现在改表结构还要在工单贴 SQL 让 DBA 手工跑吗？", "relevant": ["h308"], "avoid": ["h307"]}
+{"id": "hq105", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "前端 E2E 测试现在还在用 Cypress 10 吗？", "relevant": ["h310"], "avoid": ["h309"]}
+{"id": "hq106", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "How is API rate limiting enforced across petrel-svc replicas?", "relevant": ["h312"], "avoid": ["h311"]}
+{"id": "hq107", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Which CDN hosts static web assets and how is cache purged?", "relevant": ["h314"], "avoid": ["h313"]}
+{"id": "hq108", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "What format do we use for public entity IDs in REST URLs?", "relevant": ["h316"], "avoid": ["h315"]}
+{"id": "hq109", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "How are invoice PDFs rendered in production now?", "relevant": ["h318"], "avoid": ["h317"]}
+{"id": "hq110", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "现在可靠的异步任务队列用什么中间件，可以用 Redis List 吗？", "relevant": ["h324"], "avoid": ["h323"]}
+{"id": "hq111", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "现在 Postgres 备份怎么做，支持秒级 PITR 恢复吗？", "relevant": ["h328"], "avoid": ["h327"]}
+{"id": "hq112", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "What legacy config key LEGACY_LOCAL_RL_CAP was used by the old in-memory rate limiter?", "relevant": ["h311"], "avoid": ["h312"], "statuses": ["archived"]}
+{"id": "hq113", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "Which archived Python sidecar container pdf-legacy-8099 used to render invoice PDFs?", "relevant": ["h317"], "avoid": ["h318"], "statuses": ["archived"]}
+{"id": "hq114", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "历史归档的 Redis List 自研队列前缀 legacy:jobq:v0: 存在什么缺陷？", "relevant": ["h323"], "avoid": ["h324"], "statuses": ["archived"]}
+{"id": "hq115", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "旧版 Ant Design 3 后台硬编码主题色文件 theme-old-v3.less 的归档记录是什么？", "relevant": ["h325"], "avoid": ["h326"], "statuses": ["archived"]}
+{"id": "hq116", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "What envelope format and signature header does webhook spec SPEC-WH-209 require?", "relevant": ["h332"], "avoid": ["h331"]}
+{"id": "hq117", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "What is the refund cap under risk policy POL-REF-218?", "relevant": ["h334"], "avoid": ["h333"]}
+{"id": "hq118", "type": "en-en", "category": "outdated_conflict", "hard": true, "query": "What does backend style guide POL-ERR-207 say about panicking in HTTP handlers?", "relevant": ["h336"], "avoid": ["h335"]}
+{"id": "hq119", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "合规策略 POL-EU-214 规定的欧盟区原始访问日志最长保留期是多少天？", "relevant": ["h338"], "avoid": ["h337"]}
+{"id": "hq120", "type": "mixed", "category": "outdated_conflict", "hard": true, "query": "代码协作约定 POL-GIT-205 要求 PR 合入 main 采用哪种合并方式？", "relevant": ["h340"], "avoid": ["h339"]}
+{"id": "hq121", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "why did we stop sending decimal prices over the wire", "relevant": ["h341"]}
+{"id": "hq122", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "how should we safely remove an obsolete column from a live table without downtime", "relevant": ["h342"]}
+{"id": "hq123", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "what do we do after a customer-facing production outage to prevent repeats", "relevant": ["h343"]}
+{"id": "hq124", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "why shouldn't background workers trust their local machine clock to order money movements", "relevant": ["h344"]}
+{"id": "hq125", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "how do we stop a recovering API from getting knocked down again by synchronized retry waves", "relevant": ["h345"]}
+{"id": "hq126", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "what prevents two open browser tabs from silently clobbering each other's settings saves", "relevant": ["h346"]}
+{"id": "hq127", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "how can we test a rewritten pricing engine on real traffic without risking customer errors", "relevant": ["h347"]}
+{"id": "hq128", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "can one backend service read another team's database tables directly", "relevant": ["h348"]}
+{"id": "hq129", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "how do we avoid wasting backend work after the upstream caller already gave up waiting", "relevant": ["h349"]}
+{"id": "hq130", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "why must containers initialize connection pools before receiving real user requests", "relevant": ["h350"]}
+{"id": "hq131", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "改完代码之后助手能不能直接帮我把改动提交进版本库", "relevant": ["h359"]}
+{"id": "hq132", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "平时对话回复用什么语言风格，英文专有名词要不要翻成中文", "relevant": ["h360"]}
+{"id": "hq133", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "为什么大工程打包和测试不建议在开发机本地跑", "relevant": ["h361"]}
+{"id": "hq134", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "生产库升级表结构出问题时能不能直接执行降级回退", "relevant": ["h362"]}
+{"id": "hq135", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "用户头像小图是在上传瞬间一次性全部切好吗", "relevant": ["h363"]}
+{"id": "hq136", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "多笔关联资金同时扣减怎么避免数据库互相卡死", "relevant": ["h364"]}
+{"id": "hq137", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "能不能直接连线上集群手工改一下部署对象应急", "relevant": ["h365"]}
+{"id": "hq138", "type": "zh-zh", "category": "semantic_paraphrase", "hard": true, "query": "新加管理端高危功能接口上线前要重点过哪些安全项", "relevant": ["h366"]}
+{"id": "hq139", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "财务流水和历史发票能不能直接从数据库物理删掉", "relevant": ["h351"]}
+{"id": "hq140", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "单个拉取请求的代码变更规模有没有建议上限", "relevant": ["h352"]}
+{"id": "hq141", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "缓存重启清空之后如果丢数据会不会影响业务正确性", "relevant": ["h353"]}
+{"id": "hq142", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "内存队列不限长度放任协程堆积会有什么风险", "relevant": ["h354"]}
+{"id": "hq143", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "如何防止上游基础镜像标签被偷偷覆盖导致构建产物漂移", "relevant": ["h355"]}
+{"id": "hq144", "type": "zh-en", "category": "semantic_paraphrase", "hard": true, "query": "对外公开接口如果想废弃一个旧返回字段应该怎么做", "relevant": ["h356"]}
+{"id": "hq145", "type": "en-zh", "category": "semantic_paraphrase", "hard": true, "query": "how do we avoid breaking older clients when modifying shared RPC definitions", "relevant": ["h367"]}
+{"id": "hq146", "type": "en-zh", "category": "semantic_paraphrase", "hard": true, "query": "can we hardcode Chinese strings directly inside frontend page components", "relevant": ["h368"]}
+{"id": "hq147", "type": "en-zh", "category": "semantic_paraphrase", "hard": true, "query": "how are customer phone numbers protected at rest and queried safely", "relevant": ["h369"]}
+{"id": "hq148", "type": "en-zh", "category": "semantic_paraphrase", "hard": true, "query": "which timezone governs scheduled business jobs so billing triggers at the right hour", "relevant": ["h370"]}
+{"id": "hq149", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "should engineering responses stay concise without repetitive summary tables", "relevant": ["h357"]}
+{"id": "hq150", "type": "en-en", "category": "semantic_paraphrase", "hard": true, "query": "are destructive force pushes allowed on shared branches", "relevant": ["h358"]}
