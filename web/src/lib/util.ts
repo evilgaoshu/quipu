@@ -6,6 +6,7 @@ import type { I18n } from '../i18n'
 export function errorMessage(t: I18n['t'], err: unknown): string {
   if (isApiError(err)) {
     if (err.code === 'network') return t('error.network')
+    if (err.isReauthRequired) return t('reauth.cancelled')
     if (err.message) return err.message
     if (err.isNotFound) return t('error.notFound')
     if (err.isForbidden) return t('error.forbidden')

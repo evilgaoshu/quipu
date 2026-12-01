@@ -17,6 +17,7 @@ import type {
   User,
 } from '../api/types'
 import { hash, nextId, nowISO, refreshIndex, type MockDB, type MockTeam } from './db'
+import { requireReauth } from './handlers_sessions'
 import { access, body, conflict, err, invalid, noContent, notFound, page } from './respond'
 
 type Route = (resolver: HttpResponseResolver, opts?: { public?: boolean }) => HttpResponseResolver
@@ -236,6 +237,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       const t = visibleTeam(String(params.id))
       if (!t) return notFound('team')
       if (!manages(t)) return forbidden('only owners and admins can add members')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const b = await body<{ user?: string; role?: Role }>(request)
       const role = b.role ?? 'member'
       if (!ROLE_ORDER.includes(role)) return invalid(`role "${role}": want owner|admin|member|viewer`, 'role')
@@ -252,6 +255,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       const t = visibleTeam(String(params.id))
       if (!t) return notFound('team')
       if (!manages(t)) return forbidden('only owners and admins can change roles')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const m = db.members.find((x) => x.team_id === t.id && x.user_id === String(params.uid))
       if (!m) return notFound('member')
       const { role } = await body<{ role: Role }>(request)
@@ -273,6 +278,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       const self = uid === db.user.id
       if (!self && !manages(t)) return forbidden('only owners and admins can remove members')
       if (!self && m.role === 'owner' && !ownerRights(t)) return forbidden('only owners can remove owners')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       if (m.role === 'owner' && owners(t.id) <= 1) return conflict(self ? 'the last owner cannot leave' : 'the last owner cannot be removed')
       db.members = db.members.filter((x) => x !== m)
       audit(self ? 'team.member.leave' : 'team.member.remove', 'team', t.id, undefined, { user: m.username })
@@ -295,6 +302,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       const t = visibleTeam(String(params.id))
       if (!t) return notFound('team')
       if (!manages(t)) return forbidden('only owners and admins can invite')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       if (t.archived_at) return conflict('the team is archived')
       const b = await body<{ role?: Role; expires_in_hours?: number; note?: string }>(request)
       const role = b.role ?? 'member'
@@ -319,6 +328,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       const t = visibleTeam(String(params.id))
       if (!t) return notFound('team')
       if (!manages(t)) return forbidden('only owners and admins can revoke invitations')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const inv = db.invites.find((i) => i.id === String(params.iid) && i.team_id === t.id)
       if (!inv) return notFound('invitation')
       if (inviteState(inv) !== 'pending') return conflict(`invitation is ${inv.state}`)
@@ -376,6 +387,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
     })),
     http.post('/v1/users', route(async ({ request }) => {
       if (!db.user.is_admin) return forbidden('administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const b = await body<{ username?: string; display_name?: string; email?: string; is_admin?: boolean; password?: string }>(request)
       const username = (b.username ?? '').trim().toLowerCase()
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(username)) return invalid('username: use letters, digits, dot, dash or underscore', 'username')
@@ -402,6 +415,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       if (!self && !db.user.is_admin) return notFound('user')
       const b = await body<{ display_name?: string; email?: string; is_admin?: boolean; disabled?: boolean }>(request)
       if ((b.is_admin !== undefined || b.disabled !== undefined) && !db.user.is_admin) return forbidden('administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       if (self && (b.disabled === true || b.is_admin === false)) return conflict('you cannot disable or demote yourself')
       const admins = db.users.filter((x) => x.is_admin && !x.disabled_at)
       if (u.is_admin && (b.disabled === true || b.is_admin === false) && admins.length <= 1) return conflict('the last enabled administrator cannot be disabled or demoted')
@@ -416,6 +431,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
     })),
     http.post('/v1/users/:id/password', route(async ({ params, request }) => {
       if (!db.user.is_admin) return forbidden('administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const u = db.users.find((x) => x.id === String(params.id))
       if (!u) return notFound('user')
       const { password } = await body<{ password?: string }>(request)
@@ -423,6 +440,7 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       if (u.id === db.users[0]?.id) db.password = password
       db.passwords[u.id] = password
       u.has_password = true
+      db.webSessions = db.webSessions.filter((s) => s.user_id !== u.id)
       audit('user.password', 'user', u.id, undefined, {})
       return noContent()
     })),
@@ -582,6 +600,8 @@ export function createV02Handlers({ db, route, me }: { db: MockDB; route: Route;
       return HttpResponse.json(report)
     })),
     http.get('/v1/export', route(({ request }) => {
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const q = new URL(request.url).searchParams
       const format = q.get('format') || 'quipu-jsonl'
       if (format !== 'quipu-jsonl' && format !== 'markdown') return invalid('format: want quipu-jsonl|markdown', 'format')

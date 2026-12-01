@@ -29,6 +29,7 @@ import { defaultSettings, hash, nextId, nowISO, refreshDerived, refreshIndex, ty
 import { createV02Handlers } from './handlers_v02'
 import { createV03Handlers } from './handlers_v03'
 import { createMFAHandlers, requiredActions } from './handlers_mfa'
+import { createSessionHandlers, openMockWebSession, reauthExpiresAt, requireReauth } from './handlers_sessions'
 import { access, body, conflict, err, invalid, noContent, notFound, page } from './respond'
 
 export type Ctx = { db: MockDB; latency: number }
@@ -94,6 +95,7 @@ export function createHandlers(ctx: Ctx) {
     // v0.3 first: it refines a few v0.2 routes (injection log, sessions).
     ...createV03Handlers({ db, route, me }),
     ...createMFAHandlers({ db, route }),
+    ...createSessionHandlers({ db, route }),
 
     // ---- auth ---------------------------------------------------------------
     http.post(
@@ -117,6 +119,7 @@ export function createHandlers(ctx: Ctx) {
         }
         db.user = u
         db.session.loggedIn = true
+        openMockWebSession(db, db.user.id, false, request.headers.get('User-Agent') ?? '')
         const required_actions = requiredActions(db)
         return HttpResponse.json({
           user: db.user,
@@ -130,6 +133,8 @@ export function createHandlers(ctx: Ctx) {
       '/v1/auth/logout',
       route(({ request }) => {
         if (db.session.loggedIn && request.headers.get('X-CSRF-Token') !== db.session.csrf) return err(403, 'csrf_failed', 'missing or invalid CSRF token')
+        db.webSessions = db.webSessions.filter((s) => s.id !== db.currentWebSessionId)
+        db.currentWebSessionId = ''
         db.session.loggedIn = false
         return noContent()
       }, { public: true }),
@@ -138,10 +143,13 @@ export function createHandlers(ctx: Ctx) {
       '/v1/auth/me',
       route(() => {
         if (!db.session.loggedIn) return err(401, 'unauthenticated', 'authentication required')
+        const reauthExp = reauthExpiresAt(db)
         return HttpResponse.json({
           principal: { type: 'user', user_id: db.user.id, username: db.user.username, is_admin: db.user.is_admin },
           user: db.user,
           csrf_token: db.session.csrf,
+          ...(db.currentWebSessionId ? { session_id: db.currentWebSessionId } : {}),
+          ...(reauthExp ? { reauth_expires_at: reauthExp } : {}),
           ...(requiredActions(db).length ? { required_actions: requiredActions(db) } : {}),
         })
       }, { public: true }),
@@ -526,6 +534,8 @@ export function createHandlers(ctx: Ctx) {
     http.post('/v1/agents/:id/keys', route(async ({ params, request }) => {
       const id = String(params.id)
       if (!db.agents.some((a) => a.id === id)) return notFound('agent')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const b = await body<{ name?: string }>(request)
       const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
       let secret = ''
@@ -622,8 +632,16 @@ export function createHandlers(ctx: Ctx) {
       db.index = { ...db.index, rebuilding: true, indexed: force ? 0 : db.index.indexed, pending: db.index.total - (force ? 0 : db.index.indexed), failed: 0 }
       return HttpResponse.json({ job_id: ++db.seq, queued: true }, { status: 202 })
     })),
-    http.get('/v1/settings/providers', route(() => HttpResponse.json(db.providers))),
+    http.get('/v1/settings/providers', route(() => {
+      if (!db.user.is_admin) return err(403, 'forbidden', 'administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
+      return HttpResponse.json(db.providers)
+    })),
     http.put('/v1/settings/providers', route(async ({ request }) => {
+      if (!db.user.is_admin) return err(403, 'forbidden', 'administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const b = await body<ProviderSettingsUpdate>(request)
       // Validate everything first: a 400 changes nothing.
       for (const kind of ['llm', 'embedding'] as const) {
@@ -656,6 +674,9 @@ export function createHandlers(ctx: Ctx) {
       return HttpResponse.json({ ...db.providers, ...(changed ? { reindex_job_id: ++db.seq } : {}) })
     })),
     http.post('/v1/settings/providers/test', route(async ({ request }) => {
+      if (!db.user.is_admin) return err(403, 'forbidden', 'administrators only')
+      const stepUp = requireReauth(db)
+      if (stepUp) return stepUp
       const { kind } = await body<{ kind: 'llm' | 'embedding' }>(request)
       const s = db.providers[kind]
       if (!s) return invalid('kind: want llm|embedding')

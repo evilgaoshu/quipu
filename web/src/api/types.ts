@@ -76,12 +76,40 @@ export interface TwoFactorSetup {
 export interface SecuritySettings {
   require_2fa: boolean
 }
+export type ReauthMethod = 'password' | 'totp' | 'recovery_code'
+export interface ReauthRequest {
+  password?: string
+  code?: string
+}
+export interface ReauthResponse {
+  reauthenticated_at: ISODate
+  expires_at: ISODate
+  method: ReauthMethod
+}
+export interface WebSession {
+  id: string
+  user_id: string
+  ip: string
+  user_agent: string
+  mfa_used: boolean
+  created_at: ISODate
+  last_used_at: ISODate
+  expires_at: ISODate
+  hard_expires_at: ISODate
+  reauthenticated_at?: ISODate
+  current: boolean
+}
+export interface RevokeSessionsResponse {
+  revoked: number
+}
 export interface MeResponse {
   principal: Principal
   user?: User
   agent?: Agent
   csrf_token?: string
+  session_id?: string
   session_expires_at?: ISODate
+  reauth_expires_at?: ISODate
   required_actions?: RequiredAction[]
 }
 
@@ -100,6 +128,7 @@ export type ErrorCode =
   | 'not_found'
   | 'unauthenticated'
   | 'forbidden'
+  | 'reauth_required'
   | 'invalid'
   | 'invalid_argument'
   | 'invalid_json'
@@ -116,7 +145,7 @@ export type ErrorCode =
 
 export interface ErrorBody {
   /** field: the request field a validation error is about (JSON name). */
-  error: { code: ErrorCode; message: string; field?: string }
+  error: { code: ErrorCode; message: string; field?: string; methods?: ReauthMethod[] }
 }
 
 // ---- permissions & projects ----------------------------------------------

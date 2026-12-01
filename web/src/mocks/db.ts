@@ -44,6 +44,11 @@ export interface MockDB {
   require2fa: boolean
   /** Pending second-factor sign-in. */
   mfaChallenge: { token: string; userId: string } | null
+  /** v1.1 active Web sessions and step-up re-authentication state. */
+  webSessions: MockWebSession[]
+  currentWebSessionId: string
+  reauthWindowMs: number
+  failedReauths: number
   /** Set to make /v1/search report a keyword fallback notice. */
   searchNotice?: string
   user: User
@@ -87,6 +92,18 @@ export interface MockRelation {
 /** Team without the caller-dependent fields (role, member_count, can_manage). */
 export type MockTeam = Omit<Team, 'role' | 'member_count' | 'can_manage'>
 export type MockSession = Omit<SessionView, 'agent_name' | 'injections'>
+export interface MockWebSession {
+  id: string
+  user_id: string
+  ip: string
+  user_agent: string
+  mfa_used: boolean
+  created_at: string
+  last_used_at: string
+  expires_at: string
+  hard_expires_at: string
+  reauthenticated_at?: string
+}
 
 /** A valid invitation code in the seed data (for the invite page in mock mode). */
 export const DEMO_INVITE = 'qi_demo-invite-code'
@@ -228,6 +245,10 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     mfa: {},
     require2fa: false,
     mfaChallenge: null,
+    webSessions: [],
+    currentWebSessionId: '',
+    reauthWindowMs: 10 * 60_000,
+    failedReauths: 0,
     user: undefined as unknown as User,
     projects: [],
     settings: {},
@@ -403,6 +424,41 @@ function seedV02(db: MockDB, ids: { userId: string; p0: string; p1: string; agen
   const alice = mkUser('alice', 'Alice Chen')
   const bob = mkUser('bob', 'Bob Li')
   mkUser('carol', 'Carol', { disabled_at: isoAgo(db, 60 * 24 * 2), has_password: false })
+
+  // Seed active Web sessions for admin, alice, and bob.
+  const mkWebSession = (user_id: string, ip: string, user_agent: string, mfa_used: boolean, createdAgo: number, usedAgo: number, reauthed = false): MockWebSession => {
+    const created = isoAgo(db, createdAgo)
+    const lastUsed = isoAgo(db, usedAgo)
+    const s: MockWebSession = {
+      id: nextId(db),
+      user_id,
+      ip,
+      user_agent,
+      mfa_used,
+      created_at: created,
+      last_used_at: lastUsed,
+      expires_at: new Date(db.now - usedAgo * 60_000 + 7 * 864e5).toISOString(),
+      hard_expires_at: new Date(db.now - createdAgo * 60_000 + 30 * 864e5).toISOString(),
+      ...(reauthed ? { reauthenticated_at: nowISO() } : {}),
+    }
+    db.webSessions.push(s)
+    return s
+  }
+  const currentSession = mkWebSession(
+    userId,
+    '127.0.0.1',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    false,
+    120,
+    1,
+    true,
+  )
+  db.currentWebSessionId = currentSession.id
+  mkWebSession(userId, '198.51.100.42', 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', true, 60 * 24 * 2, 45)
+  mkWebSession(userId, '203.0.113.19', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1', true, 60 * 24 * 5, 60 * 6)
+  mkWebSession(alice.id, '198.51.100.12', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', true, 60 * 24 * 3, 18)
+  mkWebSession(alice.id, '203.0.113.8', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0', false, 60 * 24 * 6, 60 * 14)
+  mkWebSession(bob.id, '198.51.100.77', 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0', false, 60 * 18, 90)
 
   const team = (name: string, description: string, ago: number): MockTeam => {
     const t: MockTeam = { id: nextId(db), name, description, created_at: isoAgo(db, ago), updated_at: isoAgo(db, ago) }
