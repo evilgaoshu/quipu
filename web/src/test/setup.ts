@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
-import { setCsrfToken, setUnauthenticatedHandler } from '../api/client'
+import { setCsrfToken, setReauthHandler, setUnauthenticatedHandler } from '../api/client'
 import { resetDB, server } from './server'
 
 // Pages are lazy-loaded; the first import of a page in a cold worker can take
@@ -14,6 +14,7 @@ beforeEach(() => {
   localStorage.clear()
   setCsrfToken(null)
   setUnauthenticatedHandler(null)
+  setReauthHandler(null)
 })
 afterEach(() => {
   cleanup()

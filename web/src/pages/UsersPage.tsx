@@ -1,11 +1,14 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
+import { setCsrfToken } from '../api/client'
 import { twoFactor, users as api } from '../api/endpoints'
 import { qk, useMe, useUsers } from '../api/queries'
-import type { User } from '../api/types'
+import type { User, WebSession } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Time } from '../components/ui'
+import { WebSessionsTable } from '../components/WebSessionsTable'
 import { useI18n } from '../i18n'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -86,6 +89,95 @@ function NewUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   )
 }
 
+function UserSessionsDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const list = useQuery({ queryKey: qk.userSessions(user.id), queryFn: () => api.listSessions(user.id) })
+  const [revoking, setRevoking] = useState<WebSession | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const items = list.data ?? []
+  const revocableAllCount = isSelf ? items.filter((s) => !s.current).length : items.length
+
+  return (
+    <>
+      <Modal
+        open
+        onOpenChange={(o) => !o && onClose()}
+        title={t('users.sessionsTitle', { name: user.username })}
+        description={t('users.sessionsDesc')}
+        wide
+      >
+        {list.isPending ? (
+          <Loading />
+        ) : list.isError ? (
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        ) : (
+          <WebSessionsTable sessions={items} onRevoke={setRevoking} caption={t('users.sessionsTitle', { name: user.username })} />
+        )}
+        <div className="dialog-actions">
+          {revocableAllCount > 0 ? (
+            <button type="button" className="btn btn-danger-outline" onClick={() => setConfirmAll(true)}>
+              {isSelf ? t('webSessions.revokeOthers') : t('users.sessionsRevokeAll')}
+            </button>
+          ) : null}
+          <button type="button" className="btn" onClick={onClose}>
+            {t('common.close')}
+          </button>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(o) => !o && setRevoking(null)}
+        title={revoking?.current ? t('webSessions.revokeCurrentTitle') : t('webSessions.revokeTitle')}
+        body={revoking?.current ? t('webSessions.revokeCurrentBody') : t('webSessions.revokeBody')}
+        confirmLabel={revoking?.current ? t('webSessions.signOutCurrent') : t('webSessions.revoke')}
+        danger
+        onConfirm={async () => {
+          const target = revoking!
+          await api.revokeSession(user.id, target.id)
+          if (target.current) {
+            setCsrfToken(null)
+            qc.setQueryData(qk.me, null)
+            navigate('/login', { replace: true })
+            return
+          }
+          void qc.invalidateQueries({ queryKey: qk.userSessions(user.id) })
+          if (isSelf) void qc.invalidateQueries({ queryKey: qk.webSessions })
+          toast(t('webSessions.revoked'))
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmAll}
+        onOpenChange={setConfirmAll}
+        title={isSelf ? t('webSessions.revokeOthersTitle') : t('users.sessionsRevokeAllTitle', { name: user.username })}
+        body={isSelf ? t('webSessions.revokeOthersBody') : t('users.sessionsRevokeAllBody', { name: user.username })}
+        confirmLabel={isSelf ? t('webSessions.revokeOthers') : t('users.sessionsRevokeAll')}
+        danger
+        onConfirm={async () => {
+          const res = await api.revokeAllSessions(user.id)
+          void qc.invalidateQueries({ queryKey: qk.userSessions(user.id) })
+          if (isSelf) void qc.invalidateQueries({ queryKey: qk.webSessions })
+          toast(
+            res.revoked === 0
+              ? t('webSessions.revokedNone')
+              : res.revoked === 1
+                ? isSelf
+                  ? t('webSessions.revokedOthersOne')
+                  : t('users.sessionsRevokedOne')
+                : isSelf
+                  ? t('webSessions.revokedOthers', { n: res.revoked })
+                  : t('users.sessionsRevokedAll', { n: res.revoked }),
+          )
+        }}
+      />
+    </>
+  )
+}
+
 export function UsersPage() {
   const { t } = useI18n()
   useTitle(t('nav.users'))
@@ -98,6 +190,7 @@ export function UsersPage() {
   const [pending, setPending] = useState<{ user: User; action: 'disable' | 'admin' | 'unadmin' } | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
   const [resetting2fa, setResetting2fa] = useState<User | null>(null)
+  const [sessionsOf, setSessionsOf] = useState<User | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const meId = me.data?.principal.user_id
 
@@ -180,6 +273,9 @@ export function UsersPage() {
                     </td>
                     <td>
                       <div className="btn-row nowrap">
+                        <button type="button" className="btn btn-sm" onClick={() => setSessionsOf(u)} aria-label={t('users.sessionsLabel', { name: u.username })}>
+                          {t('users.sessions')}
+                        </button>
                         <button type="button" className="btn btn-sm" onClick={() => setPending({ user: u, action: u.is_admin ? 'unadmin' : 'admin' })} disabled={self} title={self ? t('users.selfHint') : undefined} aria-label={u.is_admin ? t('users.unadminLabel', { name: u.username }) : t('users.adminLabel', { name: u.username })}>
                           {u.is_admin ? t('users.removeAdmin') : t('users.grantAdmin')}
                         </button>
@@ -220,6 +316,7 @@ export function UsersPage() {
       <p className="help">{t('users.lastAdminHelp')}</p>
 
       <NewUserDialog open={creating} onOpenChange={setCreating} />
+      {sessionsOf ? <UserSessionsDialog user={sessionsOf} isSelf={sessionsOf.id === meId} onClose={() => setSessionsOf(null)} /> : null}
 
       <ConfirmDialog
         open={pending !== null}

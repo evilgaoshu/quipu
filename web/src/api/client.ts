@@ -4,9 +4,11 @@
 //   - adds X-CSRF-Token to non-GET requests once a token is known,
 //   - turns {"error":{code,message}} into ApiError (with Retry-After on 429),
 //   - on 403 csrf_failed refreshes the token from /v1/auth/me and retries once,
+//   - on 403 reauth_required opens the step-up dialog, coalescing concurrent
+//     requests, and retries once when verification succeeds,
 //   - calls the registered unauthenticated handler on 401 (redirect to login).
 
-import type { ErrorBody, ErrorCode, Page, PageParams } from './types'
+import type { ErrorBody, ErrorCode, Page, PageParams, ReauthMethod } from './types'
 
 export class ApiError extends Error {
   readonly status: number
@@ -32,7 +34,10 @@ export class ApiError extends Error {
     return this.status === 404 || this.code === 'not_found'
   }
   get isForbidden(): boolean {
-    return this.status === 403 || this.code === 'forbidden'
+    return (this.status === 403 && this.code !== 'reauth_required') || this.code === 'forbidden'
+  }
+  get isReauthRequired(): boolean {
+    return this.code === 'reauth_required'
   }
   get isRateLimited(): boolean {
     return this.status === 429 || this.code === 'rate_limited'
@@ -49,14 +54,27 @@ export class ApiError extends Error {
     }
     return undefined
   }
+  /** Allowed verification methods on 403 reauth_required (error.methods), if any. */
+  get methods(): ReauthMethod[] | undefined {
+    const b = this.body
+    if (b && typeof b === 'object' && 'error' in b) {
+      const m = (b as ErrorBody).error.methods
+      if (Array.isArray(m) && m.every((x) => typeof x === 'string')) return m as ReauthMethod[]
+    }
+    return undefined
+  }
 }
 
 export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError
 }
 
+export type ReauthHandler = (methods: ReauthMethod[]) => Promise<boolean>
+
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
+let onReauthRequired: ReauthHandler | null = null
+let inFlightReauth: Promise<boolean> | null = null
 
 export function setCsrfToken(token: string | null | undefined): void {
   csrfToken = token || null
@@ -67,6 +85,41 @@ export function getCsrfToken(): string | null {
 /** Registers what to do when any request answers 401 (usually: go to login). */
 export function setUnauthenticatedHandler(fn: (() => void) | null): void {
   onUnauthenticated = fn
+}
+/** Registers the step-up prompt for 403 reauth_required; returns true if verified. */
+export function setReauthHandler(fn: ReauthHandler | null): void {
+  onReauthRequired = fn
+  if (!fn) inFlightReauth = null
+}
+
+async function runReauth(methods: ReauthMethod[], signal?: AbortSignal): Promise<boolean> {
+  if (!onReauthRequired) return false
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  if (!inFlightReauth) {
+    const handler = onReauthRequired
+    inFlightReauth = Promise.resolve()
+      .then(() => handler(methods))
+      .catch(() => false)
+      .finally(() => {
+        inFlightReauth = null
+      })
+  }
+  const pending = inFlightReauth
+  if (!signal) return pending
+  return new Promise<boolean>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    pending.then(
+      (ok) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(ok)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
 }
 
 export type Query = Record<string, string | number | boolean | undefined | null>
@@ -79,6 +132,8 @@ export interface RequestOptions {
   signal?: AbortSignal
   /** Do not trigger the global 401 handler (login, initial session probe). */
   skipAuthRedirect?: boolean
+  /** Do not trigger the global 403 reauth_required handler (reauth itself, auth calls). */
+  skipReauth?: boolean
 }
 
 export interface RawResponse<T> {
@@ -139,13 +194,24 @@ async function refreshCsrf(): Promise<boolean> {
 
 /** Sends a request and returns status + parsed body. Throws ApiError on non-2xx. */
 export async function requestRaw<T>(method: string, path: string, opts: RequestOptions = {}): Promise<RawResponse<T>> {
-  try {
-    return await send<T>(method, path, opts)
-  } catch (e) {
-    // The session's CSRF token is per-session; after a re-login in another tab
-    // ours may be stale. Refresh it once and retry.
-    if (e instanceof ApiError && e.code === 'csrf_failed' && (await refreshCsrf())) return send<T>(method, path, opts)
-    throw e
+  let csrfRetried = false
+  let reauthRetried = false
+  for (;;) {
+    try {
+      return await send<T>(method, path, opts)
+    } catch (e) {
+      // The session's CSRF token is per-session; after a re-login in another tab
+      // ours may be stale. Refresh it once and retry.
+      if (e instanceof ApiError && e.code === 'csrf_failed' && !csrfRetried) {
+        csrfRetried = true
+        if (await refreshCsrf()) continue
+      }
+      if (e instanceof ApiError && e.code === 'reauth_required' && !opts.skipReauth && !reauthRetried) {
+        reauthRetried = true
+        if (await runReauth(e.methods ?? [], opts.signal)) continue
+      }
+      throw e
+    }
   }
 }
 
@@ -255,8 +321,7 @@ export function dispositionFilename(header: string | null): string | undefined {
   return plain?.[2]?.trim() || undefined
 }
 
-/** GETs a file (export) as a Blob. Errors become ApiError like everywhere else. */
-export async function requestBlob(path: string, query?: Query): Promise<{ blob: Blob; filename: string }> {
+async function sendBlob(path: string, query?: Query): Promise<{ blob: Blob; filename: string }> {
   let res: Response
   try {
     res = await fetch(new URL(buildURL(path, query), window.location.href).toString(), {
@@ -270,12 +335,25 @@ export async function requestBlob(path: string, query?: Query): Promise<{ blob: 
     const body = await parseBody(res)
     const code: ErrorCode = isErrorBody(body) ? body.error.code : statusCode(res.status)
     const message = isErrorBody(body) ? body.error.message : res.statusText || `HTTP ${res.status}`
+    const ra = Number(res.headers.get('Retry-After'))
     if (res.status === 401) {
       setCsrfToken(null)
       onUnauthenticated?.()
     }
-    throw new ApiError(res.status, code, message, body)
+    throw new ApiError(res.status, code, message, body, Number.isFinite(ra) && ra > 0 ? ra : undefined)
   }
   const blob = await res.blob()
   return { blob, filename: dispositionFilename(res.headers.get('Content-Disposition')) ?? 'quipu-export' }
+}
+
+/** GETs a file (export) as a Blob. Errors become ApiError like everywhere else. */
+export async function requestBlob(path: string, query?: Query): Promise<{ blob: Blob; filename: string }> {
+  try {
+    return await sendBlob(path, query)
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'reauth_required' && (await runReauth(e.methods ?? []))) {
+      return sendBlob(path, query)
+    }
+    throw e
+  }
 }

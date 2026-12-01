@@ -19,7 +19,7 @@ import { Badge, ErrorState, Field, Loading, PageHeader, Section } from '../compo
 import { useI18n } from '../i18n'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
-import { PasswordCard, SecuritySettingsCard, TwoFactorCard } from './AccountSecurity'
+import { ActiveSessionsCard, PasswordCard, SecuritySettingsCard, TwoFactorCard } from './AccountSecurity'
 
 interface ProviderForm {
   provider: ProviderName
@@ -437,6 +437,7 @@ export function SettingsPage() {
               <TwoFactorCard />
               <PasswordCard />
             </div>
+            <ActiveSessionsCard />
             {me.data?.principal.is_admin ? <SecuritySettingsCard /> : null}
           </>
         ) : null}

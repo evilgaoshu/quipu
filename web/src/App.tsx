@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 import { isApiError, setUnauthenticatedHandler } from './api/client'
 import { qk, useMe } from './api/queries'
 import { Layout } from './components/Layout'
+import { ReauthBridge } from './components/ReauthDialog'
 import { ToastProvider } from './components/Toast'
 import { ErrorState, Loading } from './components/ui'
 import { I18nProvider, type Lang } from './i18n'
@@ -137,6 +138,7 @@ export function AppRoutes() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
+      <ReauthBridge />
     </>
   )
 }

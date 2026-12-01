@@ -5,6 +5,7 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { RequiredAction } from '../api/types'
 import { nowISO, type MockDB } from './db'
+import { openMockWebSession, requireReauth } from './handlers_sessions'
 import { body, conflict, err, invalid, noContent, notFound } from './respond'
 
 type Route = (resolver: HttpResponseResolver, opts?: { public?: boolean }) => HttpResponseResolver
@@ -51,6 +52,7 @@ export function createMFAHandlers({ db, route }: { db: MockDB; route: Route }) {
         db.mfaChallenge = null
         db.user = db.users.find((u) => u.id === ch.userId) ?? db.user
         db.session.loggedIn = true
+        openMockWebSession(db, db.user.id, true, request.headers.get('User-Agent') ?? '')
         const required_actions = requiredActions(db)
         return HttpResponse.json({
           user: db.user,
@@ -71,6 +73,8 @@ export function createMFAHandlers({ db, route }: { db: MockDB; route: Route }) {
         if (db.user.id === db.users[0]?.id) db.password = pw
         else db.passwords[db.user.id] = pw
         setUserFlag(db.user.id, { must_change_password: false })
+        // Password change revokes all other sessions of this user.
+        db.webSessions = db.webSessions.filter((s) => s.user_id !== db.user.id || s.id === db.currentWebSessionId)
         return noContent()
       }),
     ),
@@ -148,21 +152,31 @@ export function createMFAHandlers({ db, route }: { db: MockDB; route: Route }) {
       route(({ params }) => {
         const id = String(params.id)
         if (!db.user.is_admin) return err(403, 'forbidden', 'only an administrator can reset two-factor authentication')
+        const stepUp = requireReauth(db)
+        if (stepUp) return stepUp
         if (id === db.user.id) return conflict('administrators cannot reset their own two-factor authentication')
         if (!db.users.some((u) => u.id === id)) return notFound('user')
         delete db.mfa[id]
         setUserFlag(id, { totp_enabled: false })
+        db.webSessions = db.webSessions.filter((s) => s.user_id !== id)
         return noContent()
       }),
     ),
     http.get(
       '/v1/settings/security',
-      route(() => (db.user.is_admin ? HttpResponse.json({ require_2fa: db.require2fa }) : err(403, 'forbidden', 'administrators only'))),
+      route(() => {
+        if (!db.user.is_admin) return err(403, 'forbidden', 'administrators only')
+        const stepUp = requireReauth(db)
+        if (stepUp) return stepUp
+        return HttpResponse.json({ require_2fa: db.require2fa })
+      }),
     ),
     http.put(
       '/v1/settings/security',
       route(async ({ request }) => {
         if (!db.user.is_admin) return err(403, 'forbidden', 'administrators only')
+        const stepUp = requireReauth(db)
+        if (stepUp) return stepUp
         const b = await body<{ require_2fa?: boolean }>(request)
         if (typeof b.require_2fa !== 'boolean') return invalid('require_2fa is required', 'require_2fa')
         if (b.require_2fa && !db.mfa[db.user.id]?.enabled) {

@@ -45,9 +45,13 @@ import type {
   LoginRequest,
   LoginResponse,
   MeResponse,
+  ReauthRequest,
+  ReauthResponse,
+  RevokeSessionsResponse,
   SecuritySettings,
   TwoFactorSetup,
   TwoFactorStatus,
+  WebSession,
   Memory,
   MemoryFilters,
   MemoryVersion,
@@ -91,19 +95,19 @@ async function list<T>(path: string): Promise<T[]> {
 export const auth = {
   /** Signs in, or returns a challenge when the user has two-factor authentication. */
   async login(body: LoginRequest): Promise<LoginResponse | LoginChallenge> {
-    const res = await request<LoginResponse | LoginChallenge>('POST', '/v1/auth/login', { body, skipAuthRedirect: true })
+    const res = await request<LoginResponse | LoginChallenge>('POST', '/v1/auth/login', { body, skipAuthRedirect: true, skipReauth: true })
     if (!('mfa_required' in res)) setCsrfToken(res.csrf_token)
     return res
   },
   /** Completes a sign-in with a TOTP or recovery code. */
   async loginSecondFactor(body: { mfa_token: string; code: string }): Promise<LoginResponse> {
-    const res = await request<LoginResponse>('POST', '/v1/auth/login/2fa', { body, skipAuthRedirect: true })
+    const res = await request<LoginResponse>('POST', '/v1/auth/login/2fa', { body, skipAuthRedirect: true, skipReauth: true })
     setCsrfToken(res.csrf_token)
     return res
   },
   async logout(): Promise<void> {
     try {
-      await request<void>('POST', '/v1/auth/logout', { skipAuthRedirect: true })
+      await request<void>('POST', '/v1/auth/logout', { skipAuthRedirect: true, skipReauth: true })
     } finally {
       setCsrfToken(null)
     }
@@ -111,7 +115,7 @@ export const auth = {
   /** Returns null when there is no session (401) instead of throwing. */
   async me(): Promise<MeResponse | null> {
     try {
-      const res = await request<MeResponse>('GET', '/v1/auth/me', { skipAuthRedirect: true })
+      const res = await request<MeResponse>('GET', '/v1/auth/me', { skipAuthRedirect: true, skipReauth: true })
       setCsrfToken(res.csrf_token)
       return res
     } catch (e) {
@@ -121,6 +125,19 @@ export const auth = {
   },
   changePassword(body: { old_password: string; new_password: string }): Promise<void> {
     return request('POST', '/v1/auth/password', { body })
+  },
+  /** Step-up re-authentication for sensitive operations (password or TOTP/recovery code). */
+  reauth(body: ReauthRequest): Promise<ReauthResponse> {
+    return request('POST', '/v1/auth/reauth', { body, skipReauth: true })
+  },
+  /** Active Web sessions of the signed-in user. */
+  listSessions: () => list<WebSession>('/v1/auth/sessions'),
+  revokeSession(id: string): Promise<void> {
+    return request('DELETE', `/v1/auth/sessions/${enc(id)}`)
+  },
+  /** Revokes all other Web sessions of the signed-in user, keeping the current one. */
+  revokeOtherSessions(): Promise<RevokeSessionsResponse> {
+    return request('DELETE', '/v1/auth/sessions')
   },
 }
 
@@ -378,6 +395,14 @@ export const users = {
   /** Admins only; signs the user out everywhere. The user must change it at their next sign-in. */
   setPassword(id: string, password: string): Promise<void> {
     return request('POST', `/v1/users/${enc(id)}/password`, { body: { password } })
+  },
+  /** Admins only (step-up gated): active Web sessions of a user. */
+  listSessions: (id: string) => list<WebSession>(`/v1/users/${enc(id)}/sessions`),
+  revokeSession(id: string, sessionId: string): Promise<void> {
+    return request('DELETE', `/v1/users/${enc(id)}/sessions/${enc(sessionId)}`)
+  },
+  revokeAllSessions(id: string): Promise<RevokeSessionsResponse> {
+    return request('DELETE', `/v1/users/${enc(id)}/sessions`)
   },
 }
 

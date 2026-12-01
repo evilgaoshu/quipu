@@ -12,16 +12,18 @@ interface ModalProps {
   /** Prevent closing by Escape / outside click (e.g. while showing a one-time secret). */
   locked?: boolean
   wide?: boolean
+  /** Stack above regular modals (e.g. global step-up re-authentication prompt). */
+  top?: boolean
 }
 
-export function Modal({ open, onOpenChange, title, description, children, locked, wide }: ModalProps) {
+export function Modal({ open, onOpenChange, title, description, children, locked, wide, top }: ModalProps) {
   const { t } = useI18n()
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
-        <RD.Overlay className="dialog-overlay" />
+        <RD.Overlay className={`dialog-overlay${top ? ' dialog-overlay-top' : ''}`} />
         <RD.Content
-          className={`dialog${wide ? ' dialog-wide' : ''}`}
+          className={`dialog${wide ? ' dialog-wide' : ''}${top ? ' dialog-top' : ''}`}
           onEscapeKeyDown={locked ? (e) => e.preventDefault() : undefined}
           onPointerDownOutside={locked ? (e) => e.preventDefault() : undefined}
           onInteractOutside={locked ? (e) => e.preventDefault() : undefined}
