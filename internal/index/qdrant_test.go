@@ -30,13 +30,20 @@ type fakeQdrant struct {
 }
 
 type fakeCollection struct {
-	dim     int
-	points  map[string]fakePoint
-	indexes map[string]bool
+	dim           int
+	sparseVectors map[string]json.RawMessage
+	points        map[string]fakePoint
+	indexes       map[string]bool
+}
+
+type fakeSparse struct {
+	Indices []uint32  `json:"indices"`
+	Values  []float32 `json:"values"`
 }
 
 type fakePoint struct {
 	vec     []float32
+	sparse  map[string]fakeSparse
 	payload map[string]any
 }
 
@@ -107,14 +114,22 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k := range col.indexes {
 			schema[k] = map[string]any{"data_type": "keyword"}
 		}
+		params := map[string]any{"vectors": map[string]any{"size": col.dim, "distance": "Cosine"}}
+		if len(col.sparseVectors) > 0 {
+			params["sparse_vectors"] = col.sparseVectors
+		}
 		f.reply(w, 200, map[string]any{"status": "green", "points_count": len(col.points), "indexed_vectors_count": 0,
-			"payload_schema": schema, "config": map[string]any{"params": map[string]any{"vectors": map[string]any{"size": col.dim, "distance": "Cosine"}}}})
+			"payload_schema": schema, "config": map[string]any{"params": params}})
 	case rest == "" && r.Method == http.MethodPut:
 		var v struct {
 			Size int `json:"size"`
 		}
 		json.Unmarshal(body["vectors"], &v)
-		f.cols[name] = &fakeCollection{dim: v.Size, points: map[string]fakePoint{}, indexes: map[string]bool{}}
+		var sv map[string]json.RawMessage
+		if raw, ok := body["sparse_vectors"]; ok {
+			json.Unmarshal(raw, &sv)
+		}
+		f.cols[name] = &fakeCollection{dim: v.Size, sparseVectors: sv, points: map[string]fakePoint{}, indexes: map[string]bool{}}
 		f.reply(w, 200, true)
 	case rest == "" && r.Method == http.MethodDelete:
 		delete(f.cols, name)
@@ -161,17 +176,44 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.reply(w, 200, map[string]any{"status": "completed"})
 	case rest == "points" && r.Method == http.MethodPut:
 		var pts []struct {
-			ID      string         `json:"id"`
-			Vector  []float32      `json:"vector"`
-			Payload map[string]any `json:"payload"`
+			ID      string          `json:"id"`
+			Vector  json.RawMessage `json:"vector"`
+			Payload map[string]any  `json:"payload"`
 		}
 		json.Unmarshal(body["points"], &pts)
 		for _, p := range pts {
-			if len(p.Vector) != col.dim {
+			var dense []float32
+			sp := map[string]fakeSparse{}
+			if json.Unmarshal(p.Vector, &dense) != nil {
+				var named map[string]json.RawMessage
+				if err := json.Unmarshal(p.Vector, &named); err != nil {
+					f.reply(w, 400, "bad vector")
+					return
+				}
+				if raw, ok := named[""]; ok {
+					json.Unmarshal(raw, &dense)
+				}
+				for k, raw := range named {
+					if k == "" {
+						continue
+					}
+					if _, exists := col.sparseVectors[k]; !exists {
+						f.reply(w, 400, "Not existing vector name error: "+k)
+						return
+					}
+					var sv fakeSparse
+					if err := json.Unmarshal(raw, &sv); err != nil {
+						f.reply(w, 400, "bad sparse vector")
+						return
+					}
+					sp[k] = sv
+				}
+			}
+			if len(dense) != col.dim {
 				f.reply(w, 400, "wrong vector dimension")
 				return
 			}
-			col.points[p.ID] = fakePoint{vec: provider.Normalize(append([]float32(nil), p.Vector...)), payload: p.Payload}
+			col.points[p.ID] = fakePoint{vec: provider.Normalize(append([]float32(nil), dense...)), sparse: sp, payload: p.Payload}
 		}
 		f.reply(w, 200, map[string]any{"status": "completed"})
 	case rest == "points/delete":
@@ -188,16 +230,119 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
-		var withVector bool
-		json.Unmarshal(body["with_vector"], &withVector)
+		var withBool bool
+		var withNames []string
+		wantVec := (json.Unmarshal(body["with_vector"], &withBool) == nil && withBool) ||
+			(json.Unmarshal(body["with_vector"], &withNames) == nil && len(withNames) > 0)
 		for _, id := range ids {
 			pt := map[string]any{"id": id, "payload": col.points[id].payload}
-			if withVector {
+			if wantVec {
 				pt["vector"] = col.points[id].vec
 			}
 			out = append(out, pt)
 		}
 		f.reply(w, 200, map[string]any{"points": out, "next_page_offset": nil})
+	case rest == "points/query/batch" && r.Method == http.MethodPost:
+		var searches []struct {
+			Using  string          `json:"using"`
+			Query  json.RawMessage `json:"query"`
+			Limit  int             `json:"limit"`
+			Filter struct {
+				Must []struct {
+					Key   string `json:"key"`
+					Match struct {
+						Any []string `json:"any"`
+					} `json:"match"`
+				} `json:"must"`
+			} `json:"filter"`
+		}
+		json.Unmarshal(body["searches"], &searches)
+		results := make([]map[string]any, 0, len(searches))
+		for _, s := range searches {
+			matches := func(p fakePoint) bool {
+				for _, m := range s.Filter.Must {
+					if !slices.Contains(m.Match.Any, fmt.Sprint(p.payload[m.Key])) {
+						return false
+					}
+				}
+				return true
+			}
+			type hit struct {
+				id    string
+				score float64
+			}
+			var hits []hit
+			if s.Using == "" {
+				var vec []float32
+				json.Unmarshal(s.Query, &vec)
+				q := provider.Normalize(append([]float32(nil), vec...))
+				for id, p := range col.points {
+					if !matches(p) {
+						continue
+					}
+					var d float64
+					for i := range q {
+						d += float64(q[i] * p.vec[i])
+					}
+					hits = append(hits, hit{id, d})
+				}
+			} else {
+				if _, exists := col.sparseVectors[s.Using]; !exists {
+					f.reply(w, 400, "Not existing vector name error: "+s.Using)
+					return
+				}
+				var qsv fakeSparse
+				json.Unmarshal(s.Query, &qsv)
+				// Compute collection-level df for IDF modifier.
+				df := map[uint32]int{}
+				nDocs := float64(len(col.points))
+				for _, p := range col.points {
+					for _, idx := range p.sparse[s.Using].Indices {
+						df[idx]++
+					}
+				}
+				qWeights := make(map[uint32]float64, len(qsv.Indices))
+				for i, idx := range qsv.Indices {
+					d := float64(df[idx])
+					idf := math.Log((nDocs-d+0.5)/(d+0.5) + 1.0)
+					qWeights[idx] = float64(qsv.Values[i]) * idf
+				}
+				for id, p := range col.points {
+					if !matches(p) {
+						continue
+					}
+					psv := p.sparse[s.Using]
+					var score float64
+					for i, idx := range psv.Indices {
+						if qw, ok := qWeights[idx]; ok {
+							score += float64(psv.Values[i]) * qw
+						}
+					}
+					if score > 0 {
+						hits = append(hits, hit{id, score})
+					}
+				}
+			}
+			sort.Slice(hits, func(i, j int) bool {
+				if hits[i].score != hits[j].score {
+					return hits[i].score > hits[j].score
+				}
+				return hits[i].id < hits[j].id
+			})
+			if len(hits) > s.Limit {
+				hits = hits[:s.Limit]
+			}
+			pts := make([]map[string]any, 0, len(hits))
+			for _, h := range hits {
+				pts = append(pts, map[string]any{
+					"id":      h.id,
+					"score":   h.score,
+					"payload": map[string]any{"memory_id": col.points[h.id].payload["memory_id"]},
+				})
+			}
+			results = append(results, map[string]any{"points": pts})
+		}
+		f.reply(w, 200, results)
 	case rest == "points/search":
 		var params map[string]any
 		if raw, ok := body["params"]; ok {
@@ -500,9 +645,9 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m1 := e.insert(t, "a", "one")
-	m2 := e.insert(t, "a", "two")
-	m3 := e.insert(t, "b", "three")
+	m1 := e.insert(t, "a", "one busy_timeout pragma")
+	m2 := e.insert(t, "a", "two 提交信息规范")
+	m3 := e.insert(t, "b", "three ERR_QUOTA_4291")
 	if _, err := e.idx.Upsert(ctx, sa.ID, []index.Item{{MemoryID: m1.ID, ContentHash: m1.ContentHash, Vector: unit(1, 0, 0)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -567,6 +712,53 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	}
 	both := []string{e.projA, e.projB}
 
+	// Sparse vectors + HybridSearcher: new collections have sparse_vectors
+	// ("bm25", modifier: idf) populated by both SQLite migration (m1) and
+	// Upsert (m2, m3).
+	hs, ok := x.(index.HybridSearcher)
+	if !ok {
+		t.Fatal("Qdrant does not implement HybridSearcher")
+	}
+	if !hs.HasSparse(ctx, s.ID) {
+		t.Fatal("HasSparse = false on new collection")
+	}
+	dhits, shits, used, err := hs.SearchHybrid(ctx, s.ID, unit(1, 0.1, 0), "提交信息", index.Filter{ProjectIDs: []string{e.projA}}, 10)
+	if err != nil || !used || len(dhits) != 2 || dhits[0].MemoryID != m1.ID || len(shits) != 1 || shits[0].MemoryID != m2.ID || shits[0].Score <= 0 {
+		t.Fatalf("SearchHybrid CJK: used=%v dense=%+v sparse=%+v err=%v", used, dhits, shits, err)
+	}
+	// m1 was migrated from SQLite without re-embedding and still got its sparse vector.
+	_, shits, used, err = hs.SearchHybrid(ctx, s.ID, unit(0, 1, 0), "busy_timeout", index.Filter{ProjectIDs: []string{e.projA}}, 10)
+	if err != nil || !used || len(shits) != 1 || shits[0].MemoryID != m1.ID || shits[0].Score <= 0 {
+		t.Fatalf("SearchHybrid migrated m1: used=%v sparse=%+v err=%v", used, shits, err)
+	}
+	// Punctuation-only query skips sparse leg while reporting usedSparse=true.
+	dhits, shits, used, err = hs.SearchHybrid(ctx, s.ID, unit(1, 0, 0), "--- !!!", index.Filter{ProjectIDs: []string{e.projA}}, 10)
+	if err != nil || !used || len(dhits) != 2 || len(shits) != 0 {
+		t.Fatalf("SearchHybrid punctuation: used=%v dense=%+v sparse=%+v err=%v", used, dhits, shits, err)
+	}
+	// Content update + re-Upsert refreshes the sparse vector.
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET content = ?, content_hash = ? WHERE id = ?`, "two fresh_token_xyz 提交信息规范", "hash-v2", m2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.Upsert(ctx, s.ID, []index.Item{{MemoryID: m2.ID, ContentHash: "hash-v2", Vector: unit(1, 1, 0)}}); err != nil || n != 1 {
+		t.Fatalf("re-upsert updated content: n=%d err=%v", n, err)
+	}
+	_, shits, used, err = hs.SearchHybrid(ctx, s.ID, unit(1, 0, 0), "fresh_token_xyz", index.Filter{ProjectIDs: []string{e.projA}}, 10)
+	if err != nil || !used || len(shits) != 1 || shits[0].MemoryID != m2.ID {
+		t.Fatalf("SearchHybrid after content update: used=%v sparse=%+v err=%v", used, shits, err)
+	}
+	// Restore original m2 content & hash so downstream assertions match m2.ContentHash.
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET content = ?, content_hash = ? WHERE id = ?`, m2.Content, m2.ContentHash, m2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Upsert(ctx, s.ID, []index.Item{{MemoryID: m2.ID, ContentHash: m2.ContentHash, Vector: unit(1, 1, 0)}}); err != nil {
+		t.Fatal(err)
+	}
+	_, shits, _, err = hs.SearchHybrid(ctx, s.ID, unit(1, 0, 0), "fresh_token_xyz", index.Filter{ProjectIDs: []string{e.projA}}, 10)
+	if err != nil || len(shits) != 0 {
+		t.Fatalf("stale sparse token still matched after restore: %+v %v", shits, err)
+	}
+
 	// Payload filters narrow inside Qdrant; metadata changes (kind, project)
 	// reach the payload through SyncMetadata, without re-embedding.
 	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: both, Kinds: []string{"decision"}}, 10); len(hits) != 0 {
@@ -580,6 +772,10 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	}
 	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: both, Kinds: []string{"decision"}}, 10); len(hits) != 1 || hits[0].MemoryID != m2.ID {
 		t.Errorf("kind filter after update: %+v", hits)
+	}
+	// Payload filter narrows both dense and sparse legs in SearchHybrid.
+	if dh, sh, used, err := hs.SearchHybrid(ctx, s.ID, unit(1, 0, 0), "busy_timeout 提交信息", index.Filter{ProjectIDs: both, Kinds: []string{"decision"}}, 10); err != nil || !used || len(dh) != 1 || dh[0].MemoryID != m2.ID || len(sh) != 1 || sh[0].MemoryID != m2.ID {
+		t.Errorf("SearchHybrid kind filter: used=%v dense=%+v sparse=%+v err=%v", used, dh, sh, err)
 	}
 	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); len(hits) != 1 || hits[0].MemoryID != m1.ID {
 		t.Errorf("project filter after move: %+v", hits)
@@ -612,7 +808,7 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 		t.Errorf("payload not backfilled: %+v", hits)
 	}
 	info, err := x.(*index.Qdrant).Collection(ctx, modelA)
-	if err != nil || info == nil || info.Dim != 3 || info.Points != 3 || len(info.MissingPayloadIndexes()) != 0 {
+	if err != nil || info == nil || info.Dim != 3 || info.Points != 3 || !info.SparseVectors || len(info.MissingPayloadIndexes()) != 0 {
 		t.Errorf("collection info = %+v %v", info, err)
 	}
 	if v, err := x.(*index.Qdrant).Version(ctx); err != nil || v == "" {
@@ -717,6 +913,36 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	if h, _ := sq.Hashes(ctx, b.ID, nil); len(h) != 0 {
 		t.Errorf("sqlite backend kept qdrant rows: %v", h)
 	}
+
+	// Legacy v1.0 dense-only Qdrant collection (no sparse_vectors):
+	// reconcile detects SparseVectors=false, Upsert writes unnamed dense
+	// vectors without error, and SearchHybrid returns usedSparse=false so
+	// callers fall back to SQLite FTS5.
+	legacyCol := index.CollectionName(prefix, modelB)
+	qdrantCall(t, url, key, http.MethodDelete, "/collections/"+legacyCol, nil)
+	qdrantCall(t, url, key, http.MethodPut, "/collections/"+legacyCol, map[string]any{
+		"vectors": map[string]any{"size": 3, "distance": "Cosine"},
+	})
+	x = open()
+	if _, err := x.EnsureSpace(ctx, modelB); err != nil {
+		t.Fatalf("legacy v1.0 EnsureSpace: %v", err)
+	}
+	legacyInfo, err := x.(*index.Qdrant).Collection(ctx, modelB)
+	if err != nil || legacyInfo == nil || legacyInfo.SparseVectors {
+		t.Fatalf("legacy collection info = %+v %v", legacyInfo, err)
+	}
+	legacyHS := x.(index.HybridSearcher)
+	if legacyHS.HasSparse(ctx, b.ID) {
+		t.Error("legacy v1.0 collection reported HasSparse=true")
+	}
+	if n, err := x.Upsert(ctx, b.ID, []index.Item{{MemoryID: m2.ID, ContentHash: m2.ContentHash, Vector: unit(0, 1, 0)}}); err != nil || n != 1 {
+		t.Fatalf("legacy v1.0 Upsert: n=%d err=%v", n, err)
+	}
+	dh, sh, used, err := legacyHS.SearchHybrid(ctx, b.ID, unit(0, 1, 0), "提交信息", index.Filter{ProjectIDs: both}, 10)
+	if err != nil || used || len(sh) != 0 || len(dh) != 1 || dh[0].MemoryID != m2.ID {
+		t.Fatalf("legacy v1.0 SearchHybrid: used=%v dense=%+v sparse=%+v err=%v", used, dh, sh, err)
+	}
+
 	// Clean up collections (real server).
 	for _, m := range []provider.EmbeddingModel{modelA, modelB} {
 		req, _ := http.NewRequest(http.MethodDelete, url+"/collections/"+index.CollectionName(prefix, m), nil)

@@ -69,10 +69,30 @@ type Item struct {
 	Vector      []float32
 }
 
-// Hit is a search result. Score is the cosine similarity.
+// Hit is a search result. For dense vector searches Score is cosine
+// similarity ([-1, 1]); for sparse keyword searches (HybridSearcher) Score is
+// positive IDF-BM25 (>= 0, higher is better).
 type Hit struct {
 	MemoryID string
 	Score    float32
+}
+
+// HybridSearcher is an optional capability implemented by index backends that
+// maintain a sparse keyword index alongside dense vectors (such as Qdrant
+// sparse vectors with an IDF modifier). Callers fall back to SQLite FTS5 when
+// the backend does not implement HybridSearcher, when HasSparse is false (for
+// example a legacy v1.0 dense-only Qdrant collection), or when searching
+// non-active memory statuses.
+type HybridSearcher interface {
+	// HasSparse reports whether spaceID currently supports sparse keyword
+	// search. Returns false when unknown or unavailable.
+	HasSparse(ctx context.Context, spaceID int64) bool
+	// SearchHybrid runs dense vector search and sparse keyword search in a
+	// single backend round trip. dense[i].Score is cosine similarity and
+	// sparse[i].Score is positive IDF-BM25 (higher is better). When
+	// usedSparse is false, callers must fall back to SQLite FTS5 for the
+	// keyword leg.
+	SearchHybrid(ctx context.Context, spaceID int64, vec []float32, query string, f Filter, k int) (dense []Hit, sparse []Hit, usedSparse bool, err error)
 }
 
 // Filter restricts a search. ProjectIDs is required: an empty list matches
