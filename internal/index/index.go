@@ -168,7 +168,13 @@ func Open(st *store.Store, cfg config.IndexConfig, log *slog.Logger) (Index, err
 		if cfg.QdrantURL == "" {
 			return nil, fmt.Errorf("index.backend = \"qdrant\" needs index.qdrant_url")
 		}
-		return NewQdrant(st, QdrantOptions{URL: cfg.QdrantURL, APIKey: cfg.QdrantKey, Prefix: cfg.QdrantPrefix}, log)
+		return NewQdrant(st, QdrantOptions{
+			URL:            cfg.QdrantURL,
+			APIKey:         cfg.QdrantKey,
+			Prefix:         cfg.QdrantPrefix,
+			HNSWEf:         cfg.QdrantHNSWEf,
+			ExactThreshold: cfg.QdrantExactThreshold,
+		}, log)
 	default:
 		return nil, fmt.Errorf("unknown index.backend %q", cfg.Backend)
 	}

@@ -7,8 +7,8 @@ engine calls them, with the default 50 candidates per query:
 - **sqlite**: float32 vectors in SQLite, loaded into memory, exact
   brute-force cosine in process (parallel scan).
 - **qdrant**: Qdrant 1.20.2 (Docker, default HNSW settings: m = 16,
-  ef_construct = 100), REST over loopback with an API key, payload filter
-  and keyword payload indexes on `project_id`, `kind`, `mode`, `trust`.
+  ef_construct = 100), REST over loopback, payload filter and keyword
+  payload indexes on `project_id`, `kind`, `mode`, `trust`.
 
 Data: synthetic 768-dimensional unit vectors in clusters (n / 100 topics,
 cosine to the topic centre about 0.7), spread over 20 projects and 5 kinds.
@@ -20,56 +20,121 @@ Filters:
 
 - *all projects*: every vector is a candidate (one user with access to
   everything).
-- *1 project (5%)*: the common case: a search restricted to one project.
+- *4 projects (20%)*: a multi-project search spanning 20% of the space
+  (20 000 vectors at n = 100 000, above the default exact-scan threshold).
+- *1 project (5%)*: the common case: a search restricted to one project
+  (5 000 vectors at n = 100 000).
 - *1 project + kind (1%)*: a search with a `kinds` filter. The SQLite
   backend ignores kind (the engine drops the other kinds afterwards, when it
   re-checks hits against SQLite), so its recall here is the share of the
   exact answer that survives that post-filter; Qdrant filters before
   ranking.
 
-Host: the shared build machine (4 vCPU x86_64, 12 GB RAM) while other
-builds were running, so latencies are noisy: two runs at 100 000 are shown.
+Qdrant search profiles compared on the same built HNSW index:
+
+- **qdrant (default)**: production defaults (`index.qdrant_hnsw_ef = 0`,
+  `index.qdrant_exact_threshold = 10000`). Broad searches omit `params`
+  (fast Qdrant default HNSW); narrowed searches with at most 10 000 vectors
+  in the filtered projects use `params.exact = true`; narrowed HNSW searches
+  above the threshold automatically raise `params.hnsw_ef` to
+  `max(512, 4 * k)`.
+- **qdrant (ef=100, exact=0)**: pre-#64 baseline (Qdrant default `hnsw_ef = 100`,
+  no exact fallback).
+- **qdrant (ef=256, exact=0)**: fixed `index.qdrant_hnsw_ef = 256`, exact off.
+- **qdrant (auto ef, exact=0)**: `index.qdrant_hnsw_ef = 0` (auto), exact off
+  (shows the filtered HNSW path alone, as encountered when a single project
+  exceeds `qdrant_exact_threshold`).
+
+Host: the shared build machine (4 vCPU x86_64, 12 GB RAM), so absolute
+latencies have some run-to-run jitter; all Qdrant profiles at a given `n`
+were measured back-to-back against the same collection.
 
 ## Results
 
 | n | backend | filter | p50 | p95 | recall@10 | recall@50 |
 |---|---|---|---|---|---|---|
-| 10 000 | sqlite | all projects | 1.65 ms | 3.69 ms | 1.000 | 1.000 |
-| 10 000 | sqlite | 1 project (5%) | 0.39 ms | 1.88 ms | 1.000 | 1.000 |
-| 10 000 | sqlite | 1 project + kind (1%) | 0.38 ms | 0.60 ms | 0.272 | 0.221 |
-| 10 000 | qdrant | all projects | 2.79 ms | 4.61 ms | 1.000 | 1.000 |
-| 10 000 | qdrant | 1 project (5%) | 1.47 ms | 2.93 ms | 1.000 | 1.000 |
-| 10 000 | qdrant | 1 project + kind (1%) | 1.30 ms | 2.81 ms | 1.000 | 1.000 |
-| 100 000 (run 1) | sqlite | all projects | 11.77 ms | 18.75 ms | 1.000 | 1.000 |
-| 100 000 (run 1) | sqlite | 1 project (5%) | 2.81 ms | 5.18 ms | 1.000 | 1.000 |
-| 100 000 (run 1) | sqlite | 1 project + kind (1%) | 2.28 ms | 3.85 ms | 0.279 | 0.215 |
-| 100 000 (run 1) | qdrant | all projects | 12.23 ms | 69.85 ms | 1.000 | 1.000 |
-| 100 000 (run 1) | qdrant | 1 project (5%) | 7.48 ms | 12.80 ms | 0.970 | 0.872 |
-| 100 000 (run 1) | qdrant | 1 project + kind (1%) | 5.94 ms | 9.89 ms | 0.992 | 0.989 |
-| 100 000 (run 2) | sqlite | all projects | 24.56 ms | 39.77 ms | 1.000 | 1.000 |
-| 100 000 (run 2) | sqlite | 1 project (5%) | 4.77 ms | 6.69 ms | 1.000 | 1.000 |
-| 100 000 (run 2) | sqlite | 1 project + kind (1%) | 4.59 ms | 5.36 ms | 0.279 | 0.215 |
-| 100 000 (run 2) | qdrant | all projects | 12.02 ms | 21.37 ms | 1.000 | 1.000 |
-| 100 000 (run 2) | qdrant | 1 project (5%) | 6.74 ms | 10.59 ms | 0.972 | 0.872 |
-| 100 000 (run 2) | qdrant | 1 project + kind (1%) | 6.57 ms | 10.44 ms | 0.993 | 0.990 |
+| 10 000 | sqlite | all projects | 1.31 ms | 2.10 ms | 1.000 | 1.000 |
+| 10 000 | sqlite | 4 projects (20%) | 0.63 ms | 1.54 ms | 1.000 | 1.000 |
+| 10 000 | sqlite | 1 project (5%) | 0.16 ms | 0.38 ms | 1.000 | 1.000 |
+| 10 000 | sqlite | 1 project + kind (1%) | 0.21 ms | 0.44 ms | 0.304 | 0.222 |
+| 10 000 | qdrant (default) | all projects | 4.02 ms | 7.75 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (default) | 4 projects (20%) | 3.06 ms | 5.36 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (default) | 1 project (5%) | 1.96 ms | 4.76 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (default) | 1 project + kind (1%) | 1.97 ms | 5.10 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=100, exact=0) | all projects | 3.11 ms | 5.73 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=100, exact=0) | 4 projects (20%) | 2.26 ms | 3.85 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=100, exact=0) | 1 project (5%) | 1.66 ms | 3.81 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=100, exact=0) | 1 project + kind (1%) | 1.33 ms | 2.67 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=256, exact=0) | all projects | 3.94 ms | 6.93 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=256, exact=0) | 4 projects (20%) | 1.82 ms | 3.22 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=256, exact=0) | 1 project (5%) | 1.49 ms | 3.37 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (ef=256, exact=0) | 1 project + kind (1%) | 1.32 ms | 2.46 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (auto ef, exact=0) | all projects | 3.14 ms | 6.08 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (auto ef, exact=0) | 4 projects (20%) | 2.35 ms | 3.88 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (auto ef, exact=0) | 1 project (5%) | 1.67 ms | 3.90 ms | 1.000 | 1.000 |
+| 10 000 | qdrant (auto ef, exact=0) | 1 project + kind (1%) | 1.50 ms | 3.07 ms | 1.000 | 1.000 |
+| 100 000 | sqlite | all projects | 9.76 ms | 15.56 ms | 1.000 | 1.000 |
+| 100 000 | sqlite | 4 projects (20%) | 5.03 ms | 8.30 ms | 1.000 | 1.000 |
+| 100 000 | sqlite | 1 project (5%) | 1.40 ms | 3.01 ms | 1.000 | 1.000 |
+| 100 000 | sqlite | 1 project + kind (1%) | 1.51 ms | 3.27 ms | 0.262 | 0.216 |
+| 100 000 | qdrant (default) | all projects | 7.44 ms | 10.32 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (default) | 4 projects (20%) | 13.92 ms | 18.99 ms | 1.000 | 0.967 |
+| 100 000 | qdrant (default) | 1 project (5%) | 4.32 ms | 5.56 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (default) | 1 project + kind (1%) | 3.72 ms | 5.25 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (ef=100, exact=0) | all projects | 5.85 ms | 8.24 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (ef=100, exact=0) | 4 projects (20%) | 5.05 ms | 6.84 ms | 0.997 | 0.796 |
+| 100 000 | qdrant (ef=100, exact=0) | 1 project (5%) | 4.21 ms | 5.54 ms | 0.968 | 0.868 |
+| 100 000 | qdrant (ef=100, exact=0) | 1 project + kind (1%) | 3.59 ms | 5.16 ms | 0.995 | 0.993 |
+| 100 000 | qdrant (ef=256, exact=0) | all projects | 10.04 ms | 12.02 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (ef=256, exact=0) | 4 projects (20%) | 8.03 ms | 9.92 ms | 1.000 | 0.904 |
+| 100 000 | qdrant (ef=256, exact=0) | 1 project (5%) | 6.05 ms | 7.71 ms | 0.996 | 0.976 |
+| 100 000 | qdrant (ef=256, exact=0) | 1 project + kind (1%) | 4.86 ms | 9.60 ms | 0.998 | 0.997 |
+| 100 000 | qdrant (auto ef, exact=0) | all projects | 5.80 ms | 10.78 ms | 1.000 | 1.000 |
+| 100 000 | qdrant (auto ef, exact=0) | 4 projects (20%) | 12.27 ms | 15.74 ms | 1.000 | 0.967 |
+| 100 000 | qdrant (auto ef, exact=0) | 1 project (5%) | 7.02 ms | 8.83 ms | 1.000 | 0.998 |
+| 100 000 | qdrant (auto ef, exact=0) | 1 project + kind (1%) | 3.90 ms | 6.66 ms | 1.000 | 0.999 |
 
-Ingest and resources at 100 000 vectors (run 1):
+Ingest and resources at 100 000 vectors:
 
 | | SQLite | Qdrant |
 |---|---|---|
-| write 100 000 vectors | 5.3 s (`Upsert`, batches of 1000) | 42.5 s: the backend switch moving them from SQLite (`EnsureSpace`, JSON batches of 256) |
-| ready to search | load into memory 1.1 s, at every start | HNSW built in the background in 80 s, once |
-| memory | ~300 MiB of vectors in the Quipu process (Go heap about 860 MiB in the test, which also holds the raw data) | about 1.1 GiB resident in the Qdrant container; nothing in Quipu |
+| write 100 000 vectors | 4.9 s (`Upsert`, batches of 1000) | 26.3 s: the backend switch moving them from SQLite (`EnsureSpace`, JSON batches of 256) |
+| ready to search | load into memory 1.1 s, at every start | HNSW built in the background in 58 s, once |
+| memory | ~292 MiB of vectors in the Quipu process (Go heap about 1.2 GiB in the test, which also holds the raw data) | about 1.1 GiB resident in the Qdrant container; nothing in Quipu |
 
 ## Findings
 
+- **Selectivity-aware defaults fix narrow-filter recall without slowing
+  unfiltered queries.** With Qdrant's default `hnsw_ef = 100`, filtered
+  recall@50 at 100 000 vectors dropped to 0.868 on 1 project (5%) and 0.796
+  on 4 projects (20%), because Qdrant's built-in `full_scan_threshold`
+  (10 000 KB, ~3 333 768-dim vectors) leaves 5%–20% subsets on filtered HNSW.
+  Raising `hnsw_ef` globally to 256 slowed unfiltered (`all projects`)
+  queries from ~5.8 ms to 10.0 ms (+72%) while still leaving 4-project
+  recall@50 at 0.904.
+- **Recommended default (`qdrant_hnsw_ef = 0`, `qdrant_exact_threshold = 10000`)**:
+  - Broad/unfiltered searches (`all projects`) leave `params` unset and stay
+    at Qdrant's fast default HNSW (~5.8–7.4 ms p50, 1.000 recall@50).
+  - Narrow filtered subsets up to 10 000 vectors (`1 project (5%)` = 5 000,
+    `1 project + kind (1%)` = 1 000) switch to `params.exact = true`,
+    reaching **1.000 recall@10 and 1.000 recall@50** at **3.7–4.3 ms p50**
+    (virtually identical to baseline HNSW's 3.6–4.2 ms).
+  - Wider filtered subsets above 10 000 vectors (`4 projects (20%)` = 20 000,
+    or a single project in a 500k–1M collection) stay on HNSW with
+    automatically raised `params.hnsw_ef = max(512, 4 * k)`, lifting
+    4-project recall@50 from **0.796 to 0.967** (and 5%-filtered HNSW
+    recall@50 from **0.868 to 0.998** even with `qdrant_exact_threshold = 0`)
+    at 7–14 ms p50 — still tiny next to a 100+ ms query-embedding call.
+  - Operators can still override either knob via `index.qdrant_hnsw_ef` /
+    `QUIPU_QDRANT_HNSW_EF` and `index.qdrant_exact_threshold` /
+    `QUIPU_QDRANT_EXACT_THRESHOLD` (`0` disables exact fallback). All
+    parameters are per-query and work on existing Qdrant collections without
+    re-indexing.
 - **Up to 100 000 vectors the built-in index is not slower.** Exact
-  brute force over 100 000 × 768 floats takes 12–25 ms for an unfiltered
-  query and 3–5 ms for one project (it still walks every vector but only
-  scores the project's). Qdrant answers in 6–12 ms over HTTP. At 10 000 the
-  in-process scan is faster than any network round trip. The 1–25 ms on
-  either side is small next to the query-embedding call (100+ ms) that every
-  hybrid search makes first.
+  brute force over 100 000 × 768 floats takes ~10 ms for an unfiltered
+  query and ~1.4 ms for one project (it still walks every vector but only
+  scores the project's). Qdrant answers in 4–14 ms over HTTP. At 10 000 the
+  in-process scan is faster than any network round trip.
 - **Qdrant's advantage at this scale is not latency** but where the cost
   lands: no vectors in the Quipu process or in the database file, no
   load at start-up, filtering before ranking, and growth past the 100 000
@@ -78,14 +143,8 @@ Ingest and resources at 100 000 vectors (run 1):
   backends cross over above 100 000 for unfiltered searches.
 - **Filtering inside Qdrant pays off for narrow filters.** With a kind
   filter, the 50 SQLite candidates contain only about 22% of the right
-  answer (the rest are other kinds, dropped later); Qdrant returns 99%.
-- **HNSW recall cost**: with a 5% project filter Qdrant's recall@50 is
-  0.87 (recall@10 0.97) at 100 000 with default settings; unfiltered and
-  1% filters stay at 0.99–1.00. In a hybrid search the vector leg is fused
-  with the keyword leg and the top 10 matter most, so this is acceptable,
-  but raising `hnsw_ef` at query time (not configurable yet) would trade
-  some latency for recall.
-- Moving 100 000 vectors to Qdrant takes about 40 s and needs no embedding
+  answer (the rest are other kinds, dropped later); Qdrant returns 100%.
+- Moving 100 000 vectors to Qdrant takes about 26–40 s and needs no embedding
   calls; the reverse direction (Qdrant to SQLite) is the same code path in
   reverse and was exercised by the integration tests, not timed here.
 

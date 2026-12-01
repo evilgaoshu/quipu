@@ -124,6 +124,11 @@ type EmbeddingConfig struct {
 	Timeout  Duration `toml:"timeout" env:"QUIPU_EMBEDDING_TIMEOUT"`
 }
 
+// DefaultQdrantExactThreshold is the default maximum number of vectors in a
+// narrowed filter subset for which Qdrant searches use exact scan instead of
+// approximate HNSW.
+const DefaultQdrantExactThreshold = 10000
+
 // IndexConfig selects the vector index backend.
 type IndexConfig struct {
 	Backend   string `toml:"backend" env:"QUIPU_INDEX_BACKEND"` // sqlite | qdrant
@@ -132,6 +137,14 @@ type IndexConfig struct {
 	// QdrantPrefix prefixes collection names (default "quipu"): one
 	// collection per embedding space, {prefix}__{provider_model}__{dim}.
 	QdrantPrefix string `toml:"qdrant_collection_prefix" env:"QUIPU_QDRANT_COLLECTION_PREFIX"`
+	// QdrantHNSWEf sets Qdrant's per-query params.hnsw_ef on HNSW searches.
+	// 0 (default) leaves unfiltered searches at Qdrant's default and
+	// automatically raises hnsw_ef on narrowed filtered HNSW searches.
+	QdrantHNSWEf int `toml:"qdrant_hnsw_ef" env:"QUIPU_QDRANT_HNSW_EF"`
+	// QdrantExactThreshold switches narrowed filtered Qdrant searches to
+	// exact scan (params.exact = true) when the filtered projects hold at
+	// most this many vectors. 0 disables exact fallback.
+	QdrantExactThreshold int `toml:"qdrant_exact_threshold" env:"QUIPU_QDRANT_EXACT_THRESHOLD"`
 }
 
 // SearchConfig tunes hybrid retrieval (internal/search).
@@ -179,14 +192,18 @@ func Default(home string) *Config {
 		Log:       LogConfig{Level: "info", Format: "text"},
 		LLM:       ProviderConfig{MaxTokens: 4096, Timeout: Duration(120 * time.Second)},
 		Embedding: EmbeddingConfig{Timeout: Duration(30 * time.Second)},
-		Index:     IndexConfig{Backend: "sqlite", QdrantPrefix: "quipu"},
-		Search:    SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
-		Client:    ClientConfig{Timeout: Duration(2 * time.Second)},
-		Auth:      defaultAuth(),
-		Capture:   defaultCapture(),
-		Inject:    defaultInject(),
-		OAuth:     defaultOAuth(),
-		Backup:    defaultBackup(),
+		Index: IndexConfig{
+			Backend:              "sqlite",
+			QdrantPrefix:         "quipu",
+			QdrantExactThreshold: DefaultQdrantExactThreshold,
+		},
+		Search:  SearchConfig{RRFK: 60, VectorWeight: 1, FTSWeight: 0.5, Candidates: 50, QueryTimeout: Duration(5 * time.Second)},
+		Client:  ClientConfig{Timeout: Duration(2 * time.Second)},
+		Auth:    defaultAuth(),
+		Capture: defaultCapture(),
+		Inject:  defaultInject(),
+		OAuth:   defaultOAuth(),
+		Backup:  defaultBackup(),
 	}
 }
 
@@ -357,6 +374,12 @@ func (c *Config) Validate() error {
 		}
 	default:
 		errs = append(errs, fmt.Errorf("index.backend %q: want sqlite|qdrant", c.Index.Backend))
+	}
+	if c.Index.QdrantHNSWEf < 0 {
+		errs = append(errs, errors.New("index.qdrant_hnsw_ef must be >= 0"))
+	}
+	if c.Index.QdrantExactThreshold < 0 {
+		errs = append(errs, errors.New("index.qdrant_exact_threshold must be >= 0"))
 	}
 	if err := c.Auth.validate(); err != nil {
 		errs = append(errs, err)

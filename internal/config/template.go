@@ -49,6 +49,8 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 # qdrant_url = "http://127.0.0.1:6333"  # qdrant backend only [QUIPU_QDRANT_URL]
 # qdrant_api_key = ""          # prefer the env var [QUIPU_QDRANT_API_KEY]
 # qdrant_collection_prefix = "quipu"    # [QUIPU_QDRANT_COLLECTION_PREFIX]
+# qdrant_hnsw_ef = 0           # 0 = auto (Qdrant default when broad, raised on filtered HNSW) [QUIPU_QDRANT_HNSW_EF]
+# qdrant_exact_threshold = 10000  # exact scan on narrowed filters up to N vectors, 0 = off [QUIPU_QDRANT_EXACT_THRESHOLD]
 
 # Web UI login sessions.
 [auth]

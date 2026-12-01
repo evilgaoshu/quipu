@@ -35,6 +35,9 @@ func TestDefaultsWithoutFile(t *testing.T) {
 	if cfg.ServerURL() != "http://127.0.0.1:7737" {
 		t.Errorf("server url = %q", cfg.ServerURL())
 	}
+	if cfg.Index.QdrantHNSWEf != 0 || cfg.Index.QdrantExactThreshold != DefaultQdrantExactThreshold {
+		t.Errorf("qdrant search defaults = ef:%d exact:%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
+	}
 }
 
 func TestQuipuHomeEnv(t *testing.T) {
@@ -145,16 +148,20 @@ func TestGeminiDefaultDim(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	cases := map[string]map[string]string{
-		"bad provider":  {"QUIPU_LLM_PROVIDER": "anthropic"},
-		"bad level":     {"QUIPU_LOG_LEVEL": "loud"},
-		"bad int":       {"QUIPU_EMBEDDING_DIM": "abc"},
-		"bad duration":  {"QUIPU_CLIENT_TIMEOUT": "soon"},
-		"bad backend":   {"QUIPU_INDEX_BACKEND": "faiss"},
-		"negative dim":  {"QUIPU_EMBEDDING_DIM": "-1"},
-		"bad logformat": {"QUIPU_LOG_FORMAT": "xml"},
-		"bad proxy":     {"QUIPU_TRUSTED_PROXIES": "10.0.0.0/8, proxy.example.com"},
-		"bad ip header": {"QUIPU_CLIENT_IP_HEADER": "X-Client-IP"},
-		"neg timeout":   {"QUIPU_READ_TIMEOUT": "-1s"},
+		"bad provider":       {"QUIPU_LLM_PROVIDER": "anthropic"},
+		"bad level":          {"QUIPU_LOG_LEVEL": "loud"},
+		"bad int":            {"QUIPU_EMBEDDING_DIM": "abc"},
+		"bad duration":       {"QUIPU_CLIENT_TIMEOUT": "soon"},
+		"bad backend":        {"QUIPU_INDEX_BACKEND": "faiss"},
+		"negative dim":       {"QUIPU_EMBEDDING_DIM": "-1"},
+		"bad logformat":      {"QUIPU_LOG_FORMAT": "xml"},
+		"bad proxy":          {"QUIPU_TRUSTED_PROXIES": "10.0.0.0/8, proxy.example.com"},
+		"bad ip header":      {"QUIPU_CLIENT_IP_HEADER": "X-Client-IP"},
+		"neg timeout":        {"QUIPU_READ_TIMEOUT": "-1s"},
+		"neg qdrant hnsw_ef": {"QUIPU_QDRANT_HNSW_EF": "-1"},
+		"bad qdrant hnsw_ef": {"QUIPU_QDRANT_HNSW_EF": "high"},
+		"neg qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "-10"},
+		"bad qdrant exact":   {"QUIPU_QDRANT_EXACT_THRESHOLD": "yes"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,6 +169,37 @@ func TestValidation(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestQdrantSearchParamsSettings(t *testing.T) {
+	home := t.TempDir()
+	file := `
+[index]
+backend = "qdrant"
+qdrant_url = "http://127.0.0.1:6333"
+qdrant_hnsw_ef = 256
+qdrant_exact_threshold = 0
+`
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Index.QdrantHNSWEf != 256 || cfg.Index.QdrantExactThreshold != 0 {
+		t.Errorf("from file: ef=%d exact=%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
+		"QUIPU_QDRANT_HNSW_EF":         "512",
+		"QUIPU_QDRANT_EXACT_THRESHOLD": "5000",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Index.QdrantHNSWEf != 512 || cfg.Index.QdrantExactThreshold != 5000 {
+		t.Errorf("from env: ef=%d exact=%d", cfg.Index.QdrantHNSWEf, cfg.Index.QdrantExactThreshold)
 	}
 }
 
