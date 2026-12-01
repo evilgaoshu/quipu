@@ -34,13 +34,13 @@ import (
 	"errors"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/service"
@@ -299,14 +299,9 @@ func validChallenge(c string) bool {
 
 func equalConst(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
-// clientIP is the TCP peer address (forwarding headers are not trusted).
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
+// clientIP is the client address: the TCP peer, or the address a proxy
+// listed in server.trusted_proxies forwarded (see internal/clientip).
+func clientIP(r *http.Request) string { return clientip.FromRequest(r) }
 
 // audit appends an audit entry.
 func audit(ctx context.Context, q *store.Q, actor domain.Actor, action, targetType, targetID string, meta map[string]any) error {

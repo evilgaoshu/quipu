@@ -15,6 +15,11 @@ const Template = `# Quipu configuration.
 [server]
 listen = "127.0.0.1:7737"      # [QUIPU_LISTEN]
 # public_url = ""              # [QUIPU_PUBLIC_URL]
+# Reverse proxies allowed to set the client address (rate limits, audit log).
+# trusted_proxies = ["127.0.0.1/32", "::1/128"]   # comma-separated in [QUIPU_TRUSTED_PROXIES]
+# client_ip_header = "X-Forwarded-For"  # or Forwarded, X-Real-IP [QUIPU_CLIENT_IP_HEADER]
+# read_timeout = "30s"         # request body read limit, 0 = off [QUIPU_READ_TIMEOUT]
+# import_read_timeout = "10m"  # for POST /v1/import [QUIPU_IMPORT_READ_TIMEOUT]
 
 [database]
 path = "quipu.db"              # relative to the data directory [QUIPU_DB_PATH]

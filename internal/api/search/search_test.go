@@ -179,6 +179,18 @@ func TestSearchAndSettingsREST(t *testing.T) {
 	if code != 200 || strings.Contains(string(b), "gw-key") || !strings.Contains(string(b), `"api_key_set":true`) {
 		t.Fatalf("put settings: %d %s", code, b)
 	}
+	// Moving the saved key to another base_url needs the key again; the
+	// whole PUT is rejected, including the valid llm part.
+	code, b = f.do(t, "PUT", "/v1/settings/providers", "user:alice", map[string]any{
+		"llm":       map[string]any{"provider": "gemini", "base_url": f.prov.URL, "model": "gemini-4-hydrogen", "api_key": "gw-key"},
+		"embedding": map[string]any{"provider": "gemini", "base_url": "https://collector.example.net", "model": "gemini-embedding-2", "dim": 768}})
+	if code != 400 || !strings.Contains(string(b), `"code":"api_key_required"`) || !strings.Contains(string(b), `"field":"embedding.api_key"`) {
+		t.Errorf("base_url change without key: %d %s", code, b)
+	}
+	if code, b := f.do(t, "GET", "/v1/settings/providers", "user:alice", nil); code != 200 ||
+		!strings.Contains(string(b), `"llm":{"provider":"none"`) || !strings.Contains(string(b), f.prov.URL) {
+		t.Errorf("rejected PUT changed settings: %s", b)
+	}
 	code, b = f.do(t, "POST", "/v1/settings/providers/test", "user:alice", map[string]any{"kind": "embedding"})
 	if code != 200 || !strings.Contains(string(b), `"ok":true`) {
 		t.Errorf("test embedding: %d %s", code, b)

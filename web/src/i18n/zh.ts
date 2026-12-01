@@ -426,6 +426,7 @@ export const zh: Record<MessageKey, string> = {
   'provider.keyPlaceholderSet': '留空则保留当前 Key',
   'provider.keyPlaceholder': '粘贴 Key',
   'provider.keyHelp': '只写不读：服务端不会返回 Key。',
+  'provider.keyRequired': '请重新输入 API Key：已保存的 Key 不会发往新的 Base URL 或其他服务商的地址。',
   'provider.save': '保存 {kind}',
   'provider.saved': '{kind} 设置已保存',
   'provider.test': '测试连接',

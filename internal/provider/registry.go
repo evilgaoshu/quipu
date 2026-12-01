@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,87 +326,177 @@ func (r *Registry) openKey(sealed []byte, kind string) (string, error) {
 	return string(pt), nil
 }
 
-// Update validates and stores new settings for a kind, then swaps the
-// clients. actor is recorded in the audit log.
-func (r *Registry) Update(ctx context.Context, actor domain.Actor, kind string, u Update) (Effective, error) {
-	if kind != KindLLM && kind != KindEmbedding {
-		return Effective{}, domain.Invalidf("kind %q: want llm or embedding", kind)
-	}
-	r.updateMu.Lock()
-	defer r.updateMu.Unlock()
+// ErrAPIKeyRequired is returned (wrapping domain.ErrInvalid, field
+// "api_key") when an update would send an API key to an endpoint other than
+// the one it was entered for: changing base_url (or the provider, when that
+// changes the default endpoint) needs the key to be supplied again, so that
+// whoever can edit settings cannot redirect a stored key to a server of
+// their choosing.
+var ErrAPIKeyRequired = fmt.Errorf("api key required: %w", domain.ErrInvalid)
 
+// Endpoint returns the normalized URL requests of provider p with base URL
+// u go to (the provider's default when u is empty), for comparing where an
+// API key is sent.
+func Endpoint(p, u string) string {
+	p = strings.ToLower(strings.TrimSpace(p))
+	u = strings.TrimRight(strings.TrimSpace(u), "/")
+	if u == "" {
+		switch p {
+		case OpenAI:
+			u = DefaultOpenAIBaseURL
+		case Gemini:
+			u = DefaultGeminiBaseURL
+		}
+	}
+	pu, err := url.Parse(u)
+	if err != nil || pu.Host == "" {
+		return u
+	}
+	pu.Scheme = strings.ToLower(pu.Scheme)
+	host, port := strings.ToLower(pu.Hostname()), pu.Port()
+	if (pu.Scheme == "https" && port == "443") || (pu.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	pu.Host = host
+	if strings.Contains(host, ":") {
+		pu.Host = "[" + host + "]"
+	}
+	if port != "" {
+		pu.Host += ":" + port
+	}
+	pu.Path = strings.TrimRight(pu.Path, "/")
+	pu.RawPath = ""
+	return pu.String()
+}
+
+// updatePlan is a validated, not yet stored settings change.
+type updatePlan struct {
+	kind, provider, baseURL string
+	u                       Update
+	params                  storedParams
+	keyEnc                  []byte
+	keyChange               bool
+	newKey                  string // set when a new key must be sealed
+}
+
+// prepare validates u against the stored settings without changing
+// anything. Call it with updateMu held when the plan is to be committed.
+func (r *Registry) prepare(ctx context.Context, kind string, u Update) (*updatePlan, error) {
+	if kind != KindLLM && kind != KindEmbedding {
+		return nil, domain.Invalidf("kind %q: want llm or embedding", kind)
+	}
 	u.Provider = strings.ToLower(strings.TrimSpace(u.Provider))
 	disabled := u.Provider == "none" || u.Provider == ""
 	row, err := r.loadRow(ctx, r.st.Q, kind)
 	if err != nil {
-		return Effective{}, err
+		return nil, err
 	}
-	params := storedParams{Disabled: disabled}
+	plan := &updatePlan{kind: kind, u: u, baseURL: strings.TrimSpace(u.BaseURL), params: storedParams{Disabled: disabled}}
 	if kind == KindLLM {
 		if u.MaxTokens < 0 {
-			return Effective{}, domain.Invalidf("max_tokens must be >= 0")
+			return nil, domain.Invalidf("max_tokens must be >= 0")
 		}
-		params.MaxTokens = u.MaxTokens
+		plan.params.MaxTokens = u.MaxTokens
 	} else if u.Dim < 0 || u.Dim > 8192 {
-		return Effective{}, domain.Invalidf("dim must be between 0 and 8192")
+		return nil, domain.Invalidf("dim must be between 0 and 8192")
 	}
 
-	// Work out the key that would be in effect, without persisting yet.
+	// Work out the key that would be in effect, and the endpoint it was
+	// entered for, without persisting anything.
 	var (
-		keyEnc    []byte
-		keyChange bool
 		newKey    string
+		supplied  bool
+		boundTo   string
+		keyFromDB bool
 	)
 	if row != nil {
-		keyEnc = row.keyEnc
+		plan.keyEnc = row.keyEnc
 	}
+	cfg := r.fromConfig(kind)
 	switch {
-	case u.APIKey == nil:
-		newKey = r.fromConfig(kind).APIKey
-		if row != nil && len(row.keyEnc) > 0 {
-			k, err := r.openKey(row.keyEnc, kind)
-			if err != nil {
-				return Effective{}, domain.Invalidf("the stored api key cannot be decrypted; send api_key again")
-			}
-			newKey = k
+	case u.APIKey == nil && row != nil && len(row.keyEnc) > 0:
+		k, err := r.openKey(row.keyEnc, kind)
+		if err != nil {
+			return nil, domain.Invalidf("the stored api key cannot be decrypted; send api_key again")
 		}
+		newKey, keyFromDB = k, true
+		boundTo = Endpoint(row.provider, row.baseURL)
+	case u.APIKey == nil:
+		newKey, boundTo = cfg.APIKey, Endpoint(cfg.Provider, cfg.BaseURL)
 	case strings.TrimSpace(*u.APIKey) == "":
-		keyEnc, keyChange, newKey = nil, true, r.fromConfig(kind).APIKey
+		plan.keyEnc, plan.keyChange = nil, true
+		newKey, boundTo = cfg.APIKey, Endpoint(cfg.Provider, cfg.BaseURL)
 	default:
-		newKey, keyChange = strings.TrimSpace(*u.APIKey), true
+		newKey, supplied, plan.keyChange = strings.TrimSpace(*u.APIKey), true, true
+		plan.newKey = newKey
+	}
+
+	plan.provider = u.Provider
+	if disabled {
+		plan.provider = OpenAI // column is constrained; ignored while disabled
+		if row != nil {
+			plan.provider = row.provider
+			if keyFromDB {
+				// The kept key stays bound to the endpoint it was entered
+				// for: disabling does not move it.
+				plan.baseURL = row.baseURL
+			}
+		}
+		return plan, nil
+	}
+	if newKey != "" && !supplied && Endpoint(u.Provider, u.BaseURL) != boundTo {
+		msg := "changing the endpoint (base_url or provider) needs the api_key again: the saved key is not sent to a different server"
+		if !keyFromDB {
+			msg = "this endpoint differs from the configured one: send an api_key for it; the key from the config file or environment is only sent to the configured base_url"
+		}
+		return nil, &domain.Error{Kind: ErrAPIKeyRequired, Msg: msg, Field: "api_key"}
+	}
+	s := Settings{Kind: kind, Provider: u.Provider, BaseURL: u.BaseURL, APIKey: newKey, Model: u.Model,
+		Dim: u.Dim, MaxTokens: u.MaxTokens}
+	if kind == KindLLM {
+		_, err = NewLLM(s)
+	} else {
+		_, err = NewEmbedder(s)
+	}
+	if err != nil {
+		var pe *Error
+		if errors.As(err, &pe) {
+			return nil, domain.Invalidf("%s", pe.Message)
+		}
+		return nil, domain.Invalidf("%v", err)
+	}
+	return plan, nil
+}
+
+// Check validates a settings change for a kind like Update, without
+// storing anything. Callers updating several kinds check them all first so
+// that a rejected change leaves every kind as it was.
+func (r *Registry) Check(ctx context.Context, kind string, u Update) error {
+	_, err := r.prepare(ctx, kind, u)
+	return err
+}
+
+// Update validates and stores new settings for a kind, then swaps the
+// clients. actor is recorded in the audit log.
+func (r *Registry) Update(ctx context.Context, actor domain.Actor, kind string, u Update) (Effective, error) {
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
+
+	plan, err := r.prepare(ctx, kind, u)
+	if err != nil {
+		return Effective{}, err
+	}
+	if plan.newKey != "" {
 		box, err := LoadSecretBox(r.cfg.Home, r.Getenv, true)
 		if err != nil {
 			return Effective{}, err
 		}
-		if keyEnc, err = box.Seal([]byte(newKey), []byte(kind)); err != nil {
+		if plan.keyEnc, err = box.Seal([]byte(plan.newKey), []byte(kind)); err != nil {
 			return Effective{}, err
 		}
 	}
-
-	provider := u.Provider
-	if disabled {
-		provider = OpenAI // column is constrained; ignored while disabled
-		if row != nil {
-			provider = row.provider
-		}
-	} else {
-		s := Settings{Kind: kind, Provider: u.Provider, BaseURL: u.BaseURL, APIKey: newKey, Model: u.Model,
-			Dim: u.Dim, MaxTokens: u.MaxTokens}
-		var err error
-		if kind == KindLLM {
-			_, err = NewLLM(s)
-		} else {
-			_, err = NewEmbedder(s)
-		}
-		if err != nil {
-			var pe *Error
-			if errors.As(err, &pe) {
-				return Effective{}, domain.Invalidf("%s", pe.Message)
-			}
-			return Effective{}, domain.Invalidf("%v", err)
-		}
-	}
-	pj, _ := json.Marshal(params)
+	u = plan.u
+	pj, _ := json.Marshal(plan.params)
 	now := store.FormatTime(domain.Now())
 	err = r.st.InTx(ctx, func(q *store.Q) error {
 		if _, err := q.Exec(ctx, `INSERT INTO provider_configs
@@ -414,14 +505,14 @@ func (r *Registry) Update(ctx context.Context, actor domain.Actor, kind string, 
 			ON CONFLICT(kind, name) DO UPDATE SET provider = excluded.provider, base_url = excluded.base_url,
 				model = excluded.model, dim = excluded.dim, api_key_enc = excluded.api_key_enc,
 				params = excluded.params, is_default = 1, updated_at = excluded.updated_at`,
-			domain.NewID(), kind, settingsName, provider, strings.TrimSpace(u.BaseURL), strings.TrimSpace(u.Model), u.Dim,
-			keyEnc, string(pj), now, now); err != nil {
+			domain.NewID(), kind, settingsName, plan.provider, plan.baseURL, strings.TrimSpace(u.Model), u.Dim,
+			plan.keyEnc, string(pj), now, now); err != nil {
 			return fmt.Errorf("provider settings: %w", err)
 		}
 		return q.InsertAudit(ctx, &store.AuditEntry{
 			Actor: actor, Action: "settings.provider.update", TargetType: "provider", TargetID: kind,
 			Meta: map[string]any{"provider": u.Provider, "base_url": u.BaseURL, "model": u.Model, "dim": u.Dim,
-				"api_key_changed": keyChange},
+				"api_key_changed": plan.keyChange},
 		})
 	})
 	if err != nil {

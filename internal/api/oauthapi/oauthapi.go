@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -37,6 +36,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api"
 	authapi "github.com/evilgaoshu/quipu/internal/api/auth"
 	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/oauth"
 	"github.com/evilgaoshu/quipu/internal/service"
@@ -414,13 +414,8 @@ func equal(a, b string) bool {
 	return a != "" && b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-func clientIP(req *http.Request) string {
-	host, _, err := net.SplitHostPort(req.RemoteAddr)
-	if err != nil {
-		return req.RemoteAddr
-	}
-	return host
-}
+// clientIP is the client address (see internal/clientip).
+func clientIP(req *http.Request) string { return clientip.FromRequest(req) }
 
 func dedupe(in []string) []string {
 	var out []string

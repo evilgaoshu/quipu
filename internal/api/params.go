@@ -47,6 +47,9 @@ func DecodeOptionalJSON(w http.ResponseWriter, r *http.Request, v any) error {
 		if errors.As(err, &mbe) {
 			return Errorf(http.StatusRequestEntityTooLarge, CodePayloadTooLarge, "request body exceeds %d bytes", MaxBodyBytes)
 		}
+		if isTimeout(err) {
+			return errReadTimeout()
+		}
 		return Errorf(http.StatusBadRequest, CodeInvalidJSON, "read body: %v", err)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {

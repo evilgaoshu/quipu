@@ -158,6 +158,36 @@ describe('settings', () => {
     server.events.removeAllListeners()
   })
 
+  it('asks for the API key again when the base URL changes', async () => {
+    const { user } = renderApp('/settings')
+    const llm = await screen.findByRole('region', { name: 'LLM' })
+    const save = within(llm).getByRole('button', { name: 'Save LLM' })
+    const url = within(llm).getByLabelText(/Base URL/)
+    await user.clear(url)
+    await user.type(url, 'https://other.example.com/v1')
+    expect(within(llm).getByText(/Enter the API key again/)).toBeInTheDocument()
+    expect(within(llm).getByLabelText(/API key/)).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    await user.type(within(llm).getByLabelText(/API key/), 'sk-other-1')
+    expect(within(llm).queryByText(/Enter the API key again/)).toBeNull()
+    await user.click(save)
+    expect(await screen.findByText('LLM settings saved')).toBeInTheDocument()
+    expect(testDB.providers.llm.base_url).toBe('https://other.example.com/v1')
+  })
+
+  it('shows the server refusing to move a saved key', async () => {
+    server.use(
+      http.put('/v1/settings/providers', () =>
+        HttpResponse.json({ error: { code: 'api_key_required', message: 'llm: needs the api_key again', field: 'llm.api_key' } }, { status: 400 }),
+      ),
+    )
+    const { user } = renderApp('/settings')
+    const llm = await screen.findByRole('region', { name: 'LLM' })
+    await user.type(within(llm).getByLabelText(/Model/), '-2')
+    await user.click(within(llm).getByRole('button', { name: 'Save LLM' }))
+    expect(await within(llm).findByText(/Enter the API key again/)).toBeInTheDocument()
+  })
+
   it('shows provider errors and the admin-only message', async () => {
     testDB.providers.llm.error = 'unknown model'
     const first = renderApp('/settings')

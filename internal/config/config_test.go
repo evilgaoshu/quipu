@@ -103,6 +103,36 @@ x = 1
 	}
 }
 
+func TestServerHardeningSettings(t *testing.T) {
+	cfg, err := Load(Options{Home: t.TempDir(), Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Server
+	if len(s.TrustedProxies) != 0 || s.ClientIPHeader != "X-Forwarded-For" ||
+		s.ReadTimeout.D() != 30*time.Second || s.ImportReadTimeout.D() != 10*time.Minute {
+		t.Errorf("defaults: %+v", s)
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte("[server]\ntrusted_proxies = [\"10.0.0.0/8\"]\nclient_ip_header = \"forwarded\"\nread_timeout = \"0s\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Server.TrustedProxies) != 1 || cfg.Server.ReadTimeout != 0 {
+		t.Errorf("from file: %+v", cfg.Server)
+	}
+	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{"QUIPU_TRUSTED_PROXIES": " 127.0.0.1, ::1/128 ,"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.Server.TrustedProxies, "|"); got != "127.0.0.1|::1/128" {
+		t.Errorf("env list = %q", got)
+	}
+}
+
 func TestGeminiDefaultDim(t *testing.T) {
 	cfg, err := Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{"QUIPU_EMBEDDING_PROVIDER": "gemini"})})
 	if err != nil {
@@ -122,6 +152,9 @@ func TestValidation(t *testing.T) {
 		"bad backend":   {"QUIPU_INDEX_BACKEND": "faiss"},
 		"negative dim":  {"QUIPU_EMBEDDING_DIM": "-1"},
 		"bad logformat": {"QUIPU_LOG_FORMAT": "xml"},
+		"bad proxy":     {"QUIPU_TRUSTED_PROXIES": "10.0.0.0/8, proxy.example.com"},
+		"bad ip header": {"QUIPU_CLIENT_IP_HEADER": "X-Client-IP"},
+		"neg timeout":   {"QUIPU_READ_TIMEOUT": "-1s"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

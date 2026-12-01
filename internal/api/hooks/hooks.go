@@ -66,6 +66,9 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		if errors.As(err, &mbe) {
 			return api.Errorf(http.StatusRequestEntityTooLarge, api.CodePayloadTooLarge, "hook body exceeds %d bytes", MaxHookBody)
 		}
+		if api.IsReadTimeout(err) {
+			return err // 408 request_timeout
+		}
 		return api.Errorf(http.StatusBadRequest, api.CodeInvalidJSON, "read body: %v", err)
 	}
 	in, err := harness.ParseInput(body)

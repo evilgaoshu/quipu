@@ -31,8 +31,9 @@ info:
       `invalid_argument` 400, `invalid_json` 400/415, `unauthenticated` 401,
       `forbidden` 403, `csrf_failed` 403, `not_found` 404 (also for things
       the caller may not see), `conflict` 409, `method_not_allowed` 405 (with
-      `Allow`), `payload_too_large` 413, `rate_limited` 429 (with
-      `Retry-After`), `internal` 500.
+      `Allow`), `request_timeout` 408 (the request body did not arrive
+      within `server.read_timeout`), `payload_too_large` 413, `rate_limited`
+      429 (with `Retry-After`), `internal` 500.
     - Lists are `{"items":[...]}`. Paginated lists accept `limit` (default 50,
       at most 200) and an opaque `cursor`, and return `next_cursor` while more
       pages exist.
@@ -1000,7 +1001,12 @@ paths:
         Administrators only. Each part is optional. `api_key` omitted keeps
         the stored key, `""` clears it (falling back to the config file or
         environment). `provider: none` turns the feature off. Validation
-        errors are 400 and change nothing. Settings stored here take
+        errors are 400 and change nothing; when one part is invalid, neither
+        is stored. A stored or configured key is only sent to the endpoint it
+        was entered for: changing `base_url` (or `provider` while `base_url`
+        is empty, which changes the default endpoint) without sending
+        `api_key` again is 400 `api_key_required` with `field`
+        `llm.api_key` / `embedding.api_key`. Settings stored here take
         precedence over `config.toml` and `QUIPU_*` variables; stored keys are
         encrypted with AES-256-GCM. A change of embedding model starts a
         background rebuild into a new vector space (`reindex_job_id`); the old

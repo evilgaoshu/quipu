@@ -49,7 +49,18 @@ function toUpdate(kind: ProviderKind, f: ProviderForm): ProviderUpdate {
   return u
 }
 
-const FIELD_NAMES = ['base_url', 'model', 'dim', 'max_tokens', 'api_key', 'provider'].flatMap((f) => [f, `llm.${f}`, `embedding.${f}`])
+/**
+ * True when the form sends requests somewhere else than the saved settings:
+ * another base URL, or another provider's default endpoint. The server then
+ * refuses to reuse the saved key (400 api_key_required), so it must be typed again.
+ */
+function endpointChanged(form: ProviderForm, saved: ProviderForm): boolean {
+  const norm = (u: string) => u.trim().replace(/\/+$/, '')
+  if (norm(form.base_url) !== norm(saved.base_url)) return true
+  return norm(form.base_url) === '' && form.provider !== saved.provider && saved.provider !== 'none'
+}
+
+const FIELD_NAMES =['base_url', 'model', 'dim', 'max_tokens', 'api_key', 'provider'].flatMap((f) => [f, `llm.${f}`, `embedding.${f}`])
 
 /** Progress of the background rebuild queued by an embedding change. */
 function ReindexProgress({ job }: { job: number }) {
@@ -90,7 +101,9 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
     form.model !== saved.model ||
     !sameNum(form.num, saved.num) ||
     form.api_key.trim() !== ''
-  const reindex = kind === 'embedding' && (form.provider !== saved.provider || form.model !== saved.model || !sameNum(form.num, saved.num))
+  // A saved key is never sent to a new endpoint: ask for it again.
+  const keyNeeded = form.provider !== 'none' && section.api_key_set && !form.api_key.trim() && endpointChanged(form, saved)
+  const reindex = kind === 'embedding' &&(form.provider !== saved.provider || form.model !== saved.model || !sameNum(form.num, saved.num))
 
   const onSaved = (s: ProviderSettings, msg: string) => {
     // reindex_job_id is only part of the PUT response; keep the cache shape of GET.
@@ -105,6 +118,11 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
     mutationFn: () => api.putProviders({ [kind]: toUpdate(kind, form) }),
     onSuccess: (s) => onSaved(s, t('provider.saved', { kind: label })),
   })
+  const keyError = keyNeeded
+    ? t('provider.keyRequired')
+    : isApiError(save.error) && save.error.code === 'api_key_required'
+      ? t('provider.keyRequired')
+      : fieldError(t, save.error, [`${kind}.api_key`, 'api_key'])
   const runTest = useMutation({
     mutationFn: () => api.testProvider(kind),
     onMutate: () => setTest(null),
@@ -190,11 +208,13 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
                 </>
               }
               help={t('provider.keyHelp')}
+              error={keyError}
             >
-              {({ id, describedBy }) => (
+              {({ id, describedBy, invalid }) => (
                 <div className="input-row">
                   <input
                     id={id}
+                    aria-invalid={invalid || undefined}
                     type="password"
                     autoComplete="off"
                     value={form.api_key}
@@ -243,7 +263,7 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
           <button type="button" className="btn" onClick={() => runTest.mutate()} disabled={dirty || none || runTest.isPending}>
             {t('provider.test')}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!dirty || save.isPending}>
+          <button type="submit" className="btn btn-primary" disabled={!dirty || save.isPending || keyNeeded}>
             {save.isPending ? t('common.saving') : t('provider.save', { kind: label })}
           </button>
         </div>

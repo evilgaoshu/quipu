@@ -10,11 +10,16 @@
 package webui
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 )
 
 //go:embed all:dist
@@ -39,6 +44,10 @@ func Built(fsys fs.FS) bool {
 func Handler(fsys fs.FS) http.Handler {
 	built := Built(fsys)
 	files := http.FileServerFS(fsys)
+	var index []byte
+	if built {
+		index, _ = fs.ReadFile(fsys, "index.html")
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -51,6 +60,7 @@ func Handler(fsys fs.FS) http.Handler {
 			return
 		}
 		if !built {
+			w.Header().Set("Content-Security-Policy", placeholderCSP)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			if r.URL.Path != "/" {
@@ -68,9 +78,11 @@ func Handler(fsys fs.FS) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			// SPA route: serve index.html.
-			r = r.Clone(r.Context())
-			r.URL.Path = "/"
+			p = "index.html" // SPA route
+		}
+		if p == "index.html" {
+			serveIndex(w, r, index)
+			return
 		}
 		if strings.HasPrefix(p, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -80,6 +92,44 @@ func Handler(fsys fs.FS) http.Handler {
 		files.ServeHTTP(w, r)
 	})
 }
+
+// CSP returns the Content-Security-Policy of the app page. Scripts and
+// stylesheets only come from the server itself; nonce admits the style
+// elements the app inserts at run time (Radix dialogs lock scrolling with
+// one), which read it from the csp-nonce meta tag.
+func CSP(nonce string) string {
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'nonce-" + nonce + "'; " +
+		"img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; " +
+		"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// serveIndex serves the app page with a fresh CSP nonce.
+func serveIndex(w http.ResponseWriter, r *http.Request, index []byte) {
+	b := make([]byte, 18)
+	_, _ = rand.Read(b)
+	nonce := base64.StdEncoding.EncodeToString(b)
+	meta := []byte(`<meta name="csp-nonce" content="` + nonce + `">`)
+	page := make([]byte, 0, len(index)+len(meta))
+	if i := bytes.Index(bytes.ToLower(index), []byte("<head>")); i >= 0 {
+		i += len("<head>")
+		page = append(append(append(page, index[:i]...), meta...), index[i:]...)
+	} else {
+		page = append(append(page, meta...), index...)
+	}
+	h := w.Header()
+	h.Set("Content-Security-Policy", CSP(nonce))
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
+}
+
+// placeholderCSP admits exactly the placeholder page's inline stylesheet.
+var placeholderCSP = func() string {
+	css := placeholder[strings.Index(placeholder, "<style>")+len("<style>") : strings.Index(placeholder, "</style>")]
+	sum := sha256.Sum256([]byte(css))
+	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; " +
+		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+}()
 
 // reservedPrefixes are owned by other handlers and must never be answered
 // with the SPA.

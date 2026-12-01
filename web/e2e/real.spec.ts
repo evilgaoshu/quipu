@@ -48,6 +48,12 @@ test('full flow against the real server', async ({ page, request }) => {
 
   // SPA fallback and reserved prefixes.
   expect((await request.get(`${base}/projects/deep/link`)).status()).toBe(200)
+  // Content-Security-Policy: no inline scripts, no framing. Violations show
+  // up as console errors, which fail this test at the end.
+  const csp = (await request.get(`${base}/`)).headers()['content-security-policy'] ?? ''
+  expect(csp).toContain("script-src 'self';")
+  expect(csp).toContain("frame-ancestors 'none'")
+  expect(csp).not.toContain('unsafe-inline')
   expect((await request.get(`${base}/mcp/nope`)).status()).toBe(404)
   expect((await request.get(`${base}/v1/nope`)).headers()['content-type']).toContain('json')
 

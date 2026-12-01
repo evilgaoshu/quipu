@@ -80,6 +80,43 @@ func TestNonGETRejected(t *testing.T) {
 	}
 }
 
+func TestContentSecurityPolicy(t *testing.T) {
+	h := Handler(fstest.MapFS{"index.html": {Data: []byte(`<!doctype html><html><head><title>Q</title></head><body></body></html>`)}})
+	nonces := map[string]bool{}
+	for _, p := range []string{"/", "/memories/1", "/index.html"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		csp := rec.Header().Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP %q lacks %q", p, csp, want)
+			}
+		}
+		if strings.Contains(csp, "unsafe-") {
+			t.Errorf("%s: CSP %q allows unsafe sources", p, csp)
+		}
+		i := strings.Index(csp, "'nonce-")
+		if i < 0 {
+			t.Fatalf("%s: no nonce in %q", p, csp)
+		}
+		nonce := csp[i+len("'nonce-"):]
+		nonce = nonce[:strings.Index(nonce, "'")]
+		if !strings.Contains(rec.Body.String(), `<head><meta name="csp-nonce" content="`+nonce+`">`) {
+			t.Errorf("%s: page lacks the nonce meta: %s", p, rec.Body)
+		}
+		nonces[nonce] = true
+	}
+	if len(nonces) != 3 {
+		t.Errorf("nonces are reused: %v", nonces)
+	}
+	// The placeholder page admits its own stylesheet by hash only.
+	rec := httptest.NewRecorder()
+	Handler(fstest.MapFS{".keep": {}}).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "style-src 'sha256-") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("placeholder CSP %q", csp)
+	}
+}
+
 func TestEmbeddedFSLoads(t *testing.T) {
 	_ = FS() // must not panic, even with only .keep
 }

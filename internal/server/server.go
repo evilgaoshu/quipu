@@ -16,6 +16,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/api"
 	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/mcpserver"
 	"github.com/evilgaoshu/quipu/internal/webui"
 )
@@ -31,7 +32,17 @@ func Handler(a *app.App) http.Handler {
 	api.Mount(mux, a)
 	mcpserver.Mount(mux, a)
 	webui.Mount(mux)
-	return api.Chain(mux, api.RequestLogger(a.Logger), api.Recoverer, api.SecurityHeaders)
+	cfg := a.Config.Server
+	ips, err := clientip.New(cfg.TrustedProxies, cfg.ClientIPHeader)
+	if err != nil {
+		// config.Validate rejects bad values; never trust headers on error.
+		a.Logger.Error("server.trusted_proxies ignored", "err", err)
+		ips, _ = clientip.New(nil, "")
+	}
+	return api.Chain(mux,
+		api.BodyReadTimeout(cfg.ReadTimeout.D()), // routes may replace it (api.ReadTimeout)
+		ips.Middleware,
+		api.RequestLogger(a.Logger), api.Recoverer, api.SecurityHeaders)
 }
 
 // Run serves until ctx is cancelled, then shuts down gracefully. ready, if

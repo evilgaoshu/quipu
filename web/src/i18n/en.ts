@@ -426,6 +426,7 @@ export const en = {
   'provider.keyPlaceholderSet': 'Leave blank to keep the current key',
   'provider.keyPlaceholder': 'Paste a key',
   'provider.keyHelp': 'Write-only: the server never sends the key back.',
+  'provider.keyRequired': 'Enter the API key again: a saved key is never sent to a different base URL or provider endpoint.',
   'provider.save': 'Save {kind}',
   'provider.saved': '{kind} settings saved',
   'provider.test': 'Test connection',

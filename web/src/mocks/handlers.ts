@@ -616,6 +616,12 @@ export function createHandlers(ctx: Ctx) {
         if (!['openai', 'gemini', 'none'].includes(s.provider)) return invalid(`${kind}.provider: want openai|gemini|none`)
         if (s.provider !== 'none' && !s.model?.trim()) return invalid(`${kind}.model must not be empty`)
         if (s.dim !== undefined && !(s.dim > 0)) return invalid('dim must be > 0')
+        // A saved key is never sent to a new endpoint (like the server).
+        const prev = db.providers[kind]
+        const norm = (u: string | undefined) => (u ?? '').trim().replace(/\/+$/, '')
+        const moved = norm(s.base_url) !== norm(prev.base_url) || (norm(s.base_url) === '' && s.provider !== prev.provider)
+        if (s.provider !== 'none' && prev.api_key_set && !s.api_key && moved)
+          return err(400, 'api_key_required', `${kind}: changing the endpoint (base_url or provider) needs the api_key again`, undefined, `${kind}.api_key`)
       }
       const before = db.providers.embedding
       for (const kind of ['llm', 'embedding'] as const) {

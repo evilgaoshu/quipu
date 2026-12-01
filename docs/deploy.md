@@ -158,9 +158,29 @@ HTTP: a buffering proxy would hold streamed responses until they end. Both
 also raise the request size limit to 70 MB because imports accept files up
 to 64 MiB.
 
-Quipu does not trust `X-Forwarded-For` for security decisions: login rate
-limits use the proxy's address (stricter, not weaker), and the audit log
-records the forwarded header separately as information only.
+By default Quipu does not trust forwarding headers: login, OAuth and
+registration rate limits and the audit log use the TCP peer, which behind a
+proxy is the proxy (all clients share one bucket: stricter, not weaker).
+To key them by the real client, list your proxies in
+`server.trusted_proxies` (`QUIPU_TRUSTED_PROXIES=127.0.0.1,::1` for a proxy
+on the same host). Only requests whose TCP peer is in the list have their
+`X-Forwarded-For` read (or `Forwarded` / `X-Real-IP`, see
+`server.client_ip_header`), right to left, skipping trusted proxies; the
+first other address is the client, so addresses a client adds itself are
+never used. Make sure the proxy appends to `X-Forwarded-For` (nginx:
+`proxy_add_x_forwarded_for`; Caddy does by default). Hook ingestion never
+trusts forwarded requests to come from the server's own machine, whatever
+this setting says.
+
+Request bodies must arrive within `server.read_timeout` (30s; imports
+`server.import_read_timeout`, 10m), which protects against clients that
+send a body very slowly. Responses are not limited, so MCP streams and
+large exports are unaffected.
+
+The Web UI is served with a strict `Content-Security-Policy` (scripts and
+styles only from Quipu itself, no inline scripts, `frame-ancestors 'none'`);
+other responses get `default-src 'none'`. If your proxy adds its own CSP,
+do not loosen it for Quipu's paths.
 
 ## Public deployment checklist
 

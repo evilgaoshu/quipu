@@ -132,7 +132,7 @@ func Register(r *api.Router, a *app.App) {
 		}
 		api.WriteJSON(w, http.StatusOK, rep)
 		return nil
-	})
+	}, api.ReadTimeout(a.Config.Server.ImportReadTimeout.D()))
 
 	// GET /v1/export?project_id=a,b&format=quipu-jsonl|markdown&status=...
 	r.Handle("GET /v1/export", func(w http.ResponseWriter, req *http.Request) error {

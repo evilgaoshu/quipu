@@ -6,11 +6,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"runtime/debug"
 	"time"
 
+	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
@@ -146,14 +146,9 @@ func RequestLogger(logger *slog.Logger) Middleware {
 	}
 }
 
-// remoteIP is the TCP peer address (forwarding headers are not trusted).
-func remoteIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
+// remoteIP is the client address: the TCP peer, or the address a proxy
+// listed in server.trusted_proxies forwarded (see internal/clientip).
+func remoteIP(r *http.Request) string { return clientip.FromRequest(r) }
 
 func validRequestID(id string) bool {
 	if id == "" || len(id) > 64 {
@@ -197,6 +192,11 @@ func Recoverer(next http.Handler) http.Handler {
 	})
 }
 
+// BaselineCSP is the Content-Security-Policy of every response that does not
+// set its own: nothing may load, and nothing may frame it. HTML pages (the
+// Web UI, the OAuth pages) replace it with a policy of their own.
+const BaselineCSP = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 // SecurityHeaders sets conservative headers on every response.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +204,11 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", BaselineCSP)
+		// No Cross-Origin-Opener-Policy: OAuth clients that open the
+		// authorization page in a popup need window.opener to survive.
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		next.ServeHTTP(w, r)
 	})
 }

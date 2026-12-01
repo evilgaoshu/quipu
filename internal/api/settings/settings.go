@@ -9,6 +9,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -59,6 +60,35 @@ type TestRequest struct {
 	Kind string `json:"kind"`
 }
 
+// CodeAPIKeyRequired is the error code of a PUT that changes a provider's
+// endpoint (base_url, or the provider when base_url is empty) without
+// sending its api_key again (400, field "<kind>.api_key").
+const CodeAPIKeyRequired = "api_key_required"
+
+// kindError qualifies a field error with the kind ("llm.api_key") and maps
+// provider.ErrAPIKeyRequired to its own code.
+func kindError(kind string, err error) error {
+	field := domain.FieldOf(err)
+	if field != "" {
+		field = kind + "." + field
+	}
+	if errors.Is(err, provider.ErrAPIKeyRequired) {
+		var de *domain.Error
+		msg := err.Error()
+		if errors.As(err, &de) {
+			msg = de.Msg
+		}
+		return &api.Error{Status: http.StatusBadRequest, Code: CodeAPIKeyRequired, Message: kind + ": " + msg, Field: field}
+	}
+	if field != "" {
+		var de *domain.Error
+		if errors.As(err, &de) {
+			return &domain.Error{Kind: de.Kind, Msg: de.Msg, Field: field}
+		}
+	}
+	return err
+}
+
 func view(a *app.App) ProvidersView {
 	return ProvidersView{
 		LLM:       a.Providers.Current(provider.KindLLM).View(),
@@ -93,14 +123,23 @@ func Register(r *api.Router, a *app.App) {
 		// leave one kind updated and the other not.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 30*time.Second)
 		defer cancel()
-		if in.LLM != nil {
-			if _, err := a.Providers.Update(ctx, p.Actor(), provider.KindLLM, in.LLM.Update); err != nil {
-				return err
+		kinds := []struct {
+			kind string
+			in   *KindUpdate
+		}{{provider.KindLLM, in.LLM}, {provider.KindEmbedding, in.Embedding}}
+		// Validate both kinds before storing either: a 400 changes nothing.
+		for _, k := range kinds {
+			if k.in != nil {
+				if err := a.Providers.Check(ctx, k.kind, k.in.Update); err != nil {
+					return kindError(k.kind, err)
+				}
 			}
 		}
-		if in.Embedding != nil {
-			if _, err := a.Providers.Update(ctx, p.Actor(), provider.KindEmbedding, in.Embedding.Update); err != nil {
-				return err
+		for _, k := range kinds {
+			if k.in != nil {
+				if _, err := a.Providers.Update(ctx, p.Actor(), k.kind, k.in.Update); err != nil {
+					return kindError(k.kind, err)
+				}
 			}
 		}
 		out := view(a)

@@ -35,6 +35,10 @@ Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossle
 | `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. |
 | `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, to mark session cookies `Secure` when it is `https`, and as the OAuth issuer and MCP resource identifier (`<public_url>/mcp`); set it on any server reached through a proxy or a public name. |
 | `shutdown_timeout` | `QUIPU_SHUTDOWN_TIMEOUT` | `10s` | Grace period for in-flight requests and background jobs on shutdown. |
+| `trusted_proxies` | `QUIPU_TRUSTED_PROXIES` (comma-separated) | `[]` | Reverse proxies (CIDR prefixes or addresses, e.g. `["127.0.0.1", "::1"]`) whose forwarding header is believed. Only when the TCP peer is one of them is the client address taken from `client_ip_header`, read right to left and skipping trusted proxies. Used by the login, OAuth token and client registration rate limits and the audit log. Empty: forwarding headers are ignored and the peer is the client. See [deploy.md](deploy.md#reverse-proxy-and-tls). |
+| `client_ip_header` | `QUIPU_CLIENT_IP_HEADER` | `X-Forwarded-For` | Header trusted proxies put the client address in: `X-Forwarded-For`, `Forwarded` (RFC 7239) or `X-Real-IP`. Pick the one your proxy sets itself; a header the proxy passes through unchanged is client-controlled. |
+| `read_timeout` | `QUIPU_READ_TIMEOUT` | `30s` | Time a client has to send a request body after its headers; then 408 `request_timeout`. Responses (MCP streams, exports) are not limited. `0` disables it. |
+| `import_read_timeout` | `QUIPU_IMPORT_READ_TIMEOUT` | `10m` | `read_timeout` for `POST /v1/import`, whose body may be up to 64 MiB. `0` disables it. |
 
 ### `[database]`
 

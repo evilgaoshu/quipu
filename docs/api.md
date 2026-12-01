@@ -24,6 +24,8 @@
   | `not_found` | 404 | 不存在**或不可见**（不泄露存在性） |
   | `conflict` | 409 | 重名、乐观并发冲突、状态不允许（如审核已处理） |
   | `method_not_allowed` | 405 | 带 `Allow` 头 |
+  | `request_timeout` | 408 | 请求体没有在 `server.read_timeout`（导入为 `server.import_read_timeout`）内传完 |
+  | `api_key_required` | 400 | `PUT /v1/settings/providers` 改了 base_url（或 base_url 为空时改了 provider）却没有重新提供 `api_key` |
   | `payload_too_large` | 413 | |
   | `rate_limited` | 429 | 登录失败过多，带 `Retry-After`（秒） |
   | `internal` | 500 | 不含细节 |
@@ -217,7 +219,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/v1/settings/providers` | `{"llm":{"provider":"openai|gemini|none","base_url","model","max_tokens","api_key_set":true,"source":"config|database|none","error?":"..."},"embedding":{"provider","base_url","model","dim","api_key_set","source","error?"}}`，**从不返回 api_key 明文** |
-| PUT | `/v1/settings/providers` | `{"llm?":{...},"embedding?":{...}}`，每项字段同 GET（只读字段 `api_key_set`、`source`、`error` 可回传，会被忽略），可带 `api_key`：省略表示不修改，空串表示清除（回落到配置文件/环境变量的 key）。`provider:"none"` 关闭该功能。校验失败返回 400，不做任何修改。成功返回同 GET，另外 embedding 的 provider/base_url/model/dim 变化并触发后台重建时带 `"reindex_job_id":12`（用 `GET /v1/index/status` 观察进度） |
+| PUT | `/v1/settings/providers` | `{"llm?":{...},"embedding?":{...}}`，每项字段同 GET（只读字段 `api_key_set`、`source`、`error` 可回传，会被忽略），可带 `api_key`：省略表示不修改，空串表示清除（回落到配置文件/环境变量的 key）。`provider:"none"` 关闭该功能。校验失败返回 400，不做任何修改（两项一起提交时先校验两项再保存）。已保存的 key（以及配置文件/环境变量里的 key）只会发往录入它时的地址：修改 `base_url`（或 `base_url` 为空时修改 `provider`，默认地址随之改变）而不带新的 `api_key`，返回 400 `api_key_required`，`field` 为 `llm.api_key` / `embedding.api_key`，防止有设置权限的人把 key 转发到自己的服务器。成功返回同 GET，另外 embedding 的 provider/base_url/model/dim 变化并触发后台重建时带 `"reindex_job_id":12`（用 `GET /v1/index/status` 观察进度） |
 | POST | `/v1/settings/providers/test` | `{"kind":"llm|embedding"}` → `{"ok":true,"latency_ms":123,"detail":"..."}`（用当前生效的设置调用一次） |
 
 - 优先级：数据库中的设置（本接口写入）覆盖 `config.toml` 和 `QUIPU_*` 环境变量；数据库里没有 key 时使用配置中的 key。配置/环境变量里的 key 不会写入数据库。

@@ -70,6 +70,21 @@ type ServerConfig struct {
 	// name.
 	PublicURL       string   `toml:"public_url" env:"QUIPU_PUBLIC_URL"`
 	ShutdownTimeout Duration `toml:"shutdown_timeout" env:"QUIPU_SHUTDOWN_TIMEOUT"`
+	// TrustedProxies lists the reverse proxies (CIDR prefixes or addresses)
+	// whose ClientIPHeader is believed. Empty (the default): the client is
+	// always the TCP peer and forwarding headers are ignored. The
+	// environment variable takes a comma-separated list.
+	TrustedProxies []string `toml:"trusted_proxies" env:"QUIPU_TRUSTED_PROXIES"`
+	// ClientIPHeader is the header trusted proxies put the client address
+	// in: X-Forwarded-For (default), Forwarded or X-Real-IP.
+	ClientIPHeader string `toml:"client_ip_header" env:"QUIPU_CLIENT_IP_HEADER"`
+	// ReadTimeout bounds reading a request body (counted from the end of
+	// the headers). Responses, including MCP streams and exports, are not
+	// limited. 0 disables it.
+	ReadTimeout Duration `toml:"read_timeout" env:"QUIPU_READ_TIMEOUT"`
+	// ImportReadTimeout replaces ReadTimeout for POST /v1/import, whose
+	// body may be large. 0 disables it.
+	ImportReadTimeout Duration `toml:"import_read_timeout" env:"QUIPU_IMPORT_READ_TIMEOUT"`
 }
 
 // DatabaseConfig configures the SQLite store.
@@ -150,8 +165,11 @@ func Default(home string) *Config {
 	return &Config{
 		Home: home,
 		Server: ServerConfig{
-			Listen:          DefaultListen,
-			ShutdownTimeout: Duration(10 * time.Second),
+			Listen:            DefaultListen,
+			ShutdownTimeout:   Duration(10 * time.Second),
+			ClientIPHeader:    "X-Forwarded-For",
+			ReadTimeout:       Duration(30 * time.Second),
+			ImportReadTimeout: Duration(10 * time.Minute),
 		},
 		Database: DatabaseConfig{
 			Path:        "quipu.db",
@@ -286,6 +304,9 @@ func (c *Config) Validate() error {
 	if c.Server.Listen == "" {
 		errs = append(errs, errors.New("server.listen must not be empty"))
 	}
+	if err := c.Server.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if c.Database.Path == "" {
 		errs = append(errs, errors.New("database.path must not be empty"))
 	}
@@ -382,6 +403,17 @@ func setFromString(fv reflect.Value, raw string) error {
 	switch fv.Kind() {
 	case reflect.String:
 		fv.SetString(raw)
+	case reflect.Slice:
+		if fv.Type().Elem().Kind() != reflect.String {
+			return fmt.Errorf("unsupported field kind %s", fv.Type())
+		}
+		var items []string
+		for _, it := range strings.Split(raw, ",") {
+			if it = strings.TrimSpace(it); it != "" {
+				items = append(items, it)
+			}
+		}
+		fv.Set(reflect.ValueOf(items))
 	case reflect.Int, reflect.Int64, reflect.Int32:
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {

@@ -22,6 +22,7 @@ const (
 	CodeMethodNotAllowed = "method_not_allowed"
 	CodePayloadTooLarge  = "payload_too_large"
 	CodeRateLimited      = "rate_limited"
+	CodeRequestTimeout   = "request_timeout"
 	CodeCSRF             = "csrf_failed"
 	CodeInternal         = "internal"
 )
@@ -54,6 +55,9 @@ func toAPIError(err error) (*Error, bool) {
 	var ae *Error
 	if errors.As(err, &ae) {
 		return ae, false
+	}
+	if isTimeout(err) {
+		return errReadTimeout(), false
 	}
 	var de *domain.Error
 	msg := err.Error()
@@ -113,6 +117,8 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 		switch {
 		case errors.As(err, &mbe):
 			return Errorf(http.StatusRequestEntityTooLarge, CodePayloadTooLarge, "request body exceeds %d bytes", MaxBodyBytes)
+		case isTimeout(err):
+			return errReadTimeout()
 		case errors.Is(err, io.EOF):
 			return Errorf(http.StatusBadRequest, CodeInvalidJSON, "request body is empty")
 		case errors.Is(err, domain.ErrInvalid):

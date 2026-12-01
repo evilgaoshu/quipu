@@ -137,9 +137,10 @@ func NewRouter(mux *http.ServeMux, a *app.App) *Router {
 func (r *Router) App() *app.App { return r.app }
 
 type routeOptions struct {
-	public     bool
-	internal   bool
-	deprecated *Deprecation
+	public      bool
+	internal    bool
+	deprecated  *Deprecation
+	readTimeout *time.Duration
 }
 
 // RouteOption configures a route.
@@ -216,6 +217,11 @@ func (r *Router) HandleHTTP(pattern string, h http.Handler, opts ...RouteOption)
 	}
 	if strings.HasPrefix(path, "/v1/") {
 		h = versioned(h)
+	}
+	if o.readTimeout != nil {
+		// Outermost: the route's limit replaces the server-wide one
+		// before anything reads the body.
+		h = withReadTimeout(*o.readTimeout, h)
 	}
 	r.mux.Handle(pattern, h)
 	r.mu.Lock()

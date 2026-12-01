@@ -73,6 +73,8 @@ export type ErrorCode =
   | 'rate_limited'
   | 'method_not_allowed'
   | 'payload_too_large'
+  | 'request_timeout'
+  | 'api_key_required'
   | 'internal'
   | 'network'
   | (string & {})

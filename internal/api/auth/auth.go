@@ -18,7 +18,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/api"
 	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/clientip"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/service"
 )
@@ -247,13 +247,6 @@ func secureRequest(req *http.Request, a *app.App) bool {
 		strings.HasPrefix(strings.ToLower(a.Config.Server.PublicURL), "https://")
 }
 
-// clientIP is the TCP peer address. Forwarding headers are not trusted:
-// behind a reverse proxy all clients share the proxy's bucket, which only
-// makes the limit stricter.
-func clientIP(req *http.Request) string {
-	host, _, err := net.SplitHostPort(req.RemoteAddr)
-	if err != nil {
-		return req.RemoteAddr
-	}
-	return host
-}
+// clientIP is the client address: the TCP peer, or the address a proxy
+// listed in server.trusted_proxies forwarded (see internal/clientip).
+func clientIP(req *http.Request) string { return clientip.FromRequest(req) }
