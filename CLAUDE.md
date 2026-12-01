@@ -7,6 +7,7 @@
 - **服务端和 CLI：Go，单二进制** `quipu`。子命令：`serve`、`init`、`hook <event>`、`install <harness>`、`agent`、`import`、`export`、`reindex`、`doctor`、`version`、`login`、`logout`、`profile`。
 - **主存储：SQLite**，驱动 `modernc.org/sqlite`（纯 Go，无 CGO），WAL 模式，FTS5 做关键词检索。`CGO_ENABLED=0` 必须能编译。
 - **向量**：默认存在 SQLite（float32 BLOB）里，进程内暴力余弦检索，规模目标是单实例十万条以内。Qdrant 作为可选后端（`internal/index` 接口）。没有配置 Embedding 时退化为纯 FTS5 检索，不能报错。
+- **2026-12-01 战略调整**：不再以"单二进制、易分发"为卖点；**优先支持 Qdrant**（服务端和团队部署的推荐后端，新功能和检索改进要同时覆盖 Qdrant，不能只在 SQLite 向量上做）；**管理后台优先做安全防护**（新增管理类接口或页面时考虑认证强度、二次验证、审计和限流）。单二进制和 `CGO_ENABLED=0` 仍然保持，只是不作为卖点。详见 `docs/roadmap.md` v1.1 与 #59–#63。
 - **LLM / Embedding provider**：默认支持两种
   - `openai`：OpenAI 兼容接口（`/v1/chat/completions`、`/v1/embeddings`），可配 base_url。
   - `gemini`：Gemini 原生接口（`/v1beta/models/{m}:generateContent`、`:batchEmbedContents`，头 `x-goog-api-key`），可配 base_url。
