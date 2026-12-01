@@ -1,0 +1,112 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{.}} · Quipu</title>
+<link rel="stylesheet" href="/oauth/assets/oauth.css">
+</head>
+<body>
+<main class="page">
+<div class="brand">Quipu</div>
+{{end}}
+
+{{define "foot"}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "login"}}{{template "head" "Sign in"}}
+<div class="card">
+  <h1>Sign in</h1>
+  {{if .ClientName}}<p class="muted"><strong>{{.ClientName}}</strong> wants to connect to your Quipu memory. Sign in to review the request.</p>{{end}}
+  {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/oauth/login">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="return" value="{{.Return}}">
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" required autofocus value="{{.Username}}">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <div class="btn-row"><button class="btn btn-primary" type="submit">Sign in</button></div>
+  </form>
+</div>
+{{template "foot"}}{{end}}
+
+{{define "consent"}}{{template "head" "Authorize"}}
+<div class="card">
+  <h1>Connect {{.ClientName}}?</h1>
+  <p class="muted">Signed in as <strong>{{.Username}}</strong>. This client asks to use your Quipu memory over MCP{{if .AgentKeyRequested}} and to set up this computer's hook client{{end}}.</p>
+  {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+  <dl class="facts">
+    <dt>Client</dt><dd>{{.ClientName}}{{if .ClientURI}} (<span class="mono">{{.ClientURI}}</span>){{end}}</dd>
+    <dt>Client ID</dt><dd class="mono">{{.ClientID}}</dd>
+    <dt>Registered</dt><dd>{{.ClientKind}}</dd>
+    <dt>Returns to</dt><dd><strong class="mono">{{.RedirectHost}}</strong><br><span class="mono small muted">{{.RedirectURI}}</span></dd>
+    <dt>Requested</dt><dd><span class="scopes">{{range .RequestedScopes}}<span class="badge">{{.}}</span>{{else}}<span class="muted">default (read, inject)</span>{{end}}</span></dd>
+  </dl>
+  {{if .Loopback}}<p class="notice">The answer goes to a program on <strong>your own computer</strong> ({{.RedirectHost}}). Only approve if you just started this connection yourself.</p>{{end}}
+
+  <form method="post" action="/oauth/authorize">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+    {{end}}
+
+    <fieldset class="section">
+      <legend>Act as</legend>
+      <label class="check"><input type="radio" name="agent_mode" value="new"{{if not .BindExisting}} checked{{end}}><span>A new agent
+        <span class="desc">Each machine and harness usually gets its own agent.</span></span></label>
+      <div class="indent"><label for="agent_name" class="small">Agent name</label>
+        <input id="agent_name" name="agent_name" value="{{.NewAgentName}}" maxlength="100"></div>
+      {{if .Agents}}
+      <label class="check"><input type="radio" name="agent_mode" value="existing"{{if .BindExisting}} checked{{end}}><span>An existing agent
+        <span class="desc">The client acts as this agent; its current grants stay and gain the permissions below on the chosen projects.</span></span></label>
+      <div class="indent"><label for="agent_id" class="small">Agent</label>
+        <select id="agent_id" name="agent_id">{{range .Agents}}<option value="{{.ID}}">{{.Name}}{{if .Harness}} ({{.Harness}}){{end}}</option>{{end}}</select></div>
+      {{end}}
+    </fieldset>
+
+    <fieldset class="section">
+      <legend>Projects</legend>
+      {{if .Projects}}
+      <div class="projects">
+      {{range .Projects}}<label class="check"><input type="checkbox" name="project" value="{{.ID}}"{{if .Checked}} checked{{end}}><span>{{.Name}} <span class="desc">{{.Kind}}{{if .Note}} · {{.Note}}{{end}}</span></span></label>
+      {{end}}
+      </div>
+      {{else}}<p class="muted small">You have no projects that can be granted.</p>{{end}}
+    </fieldset>
+
+    <fieldset class="section">
+      <legend>Permissions on these projects</legend>
+      <p class="muted small">Never more than your own role allows. Write access must be chosen explicitly.</p>
+      {{range .Perms}}<label class="check"><input type="checkbox" name="perm" value="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}{{if .Requested}} <span class="badge">requested</span>{{end}}
+        <span class="desc">{{.Desc}}</span></span></label>
+      {{end}}
+    </fieldset>
+
+    {{if .AgentKeyRequested}}
+    <fieldset class="section">
+      <legend>Hook client</legend>
+      <label class="check"><input type="checkbox" name="agent_key" value="1" checked><span>Issue an API key for this computer's hook client
+        <span class="desc">quipu login stores it in ~/.quipu/client.toml so hooks can inject memories and report sessions. You can revoke it on the agent's page.</span></span></label>
+    </fieldset>
+    {{end}}
+
+    <div class="btn-row">
+      <button class="btn btn-primary" type="submit" name="action" value="approve">Approve</button>
+      <button class="btn" type="submit" name="action" value="deny">Deny</button>
+    </div>
+  </form>
+</div>
+<p class="small muted">Authorizations can be reviewed and revoked per agent (<span class="mono">GET /v1/agents/{id}/oauth-grants</span>).</p>
+{{template "foot"}}{{end}}
+
+{{define "message"}}{{template "head" .Title}}
+<div class="card">
+  <h1>{{.Title}}</h1>
+  <p>{{.Message}}</p>
+  {{if .Detail}}<p class="muted small mono">{{.Detail}}</p>{{end}}
+</div>
+{{template "foot"}}{{end}}

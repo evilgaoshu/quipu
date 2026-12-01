@@ -36,6 +36,20 @@ type Principal struct {
 	AgentID   string    `json:"agent_id,omitempty"`
 	AgentName string    `json:"agent_name,omitempty"`
 	KeyID     string    `json:"key_id,omitempty"`
+	// OAuthGrantID is set when the agent authenticated with an OAuth access
+	// token (internal/oauth); OAuthScope then caps its permissions on every
+	// project (effective = Grant ∩ role ∩ OAuthScope).
+	OAuthGrantID string `json:"-"`
+	OAuthScope   Perm   `json:"-"`
+}
+
+// PermCap returns the cap an OAuth token puts on the principal's
+// permissions, or PermAll when it has none.
+func (p *Principal) PermCap() Perm {
+	if p == nil || p.OAuthGrantID == "" {
+		return PermAll
+	}
+	return p.OAuthScope
 }
 
 // IsAgent reports whether the principal is an agent.

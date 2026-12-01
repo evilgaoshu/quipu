@@ -129,9 +129,11 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 		srv := NewObject()
 		srv.Set("type", "http")
 		srv.Set("url", o.ServerURL+"/mcp")
-		hdr := NewObject()
-		hdr.Set("Authorization", "Bearer ${"+o.KeyEnv+"}")
-		srv.Set("headers", hdr)
+		if !o.oauthMCP() {
+			hdr := NewObject()
+			hdr.Set("Authorization", "Bearer ${"+o.KeyEnv+"}")
+			srv.Set("headers", hdr)
+		}
 		servers.Set(MCPName, srv)
 	}
 	if servers.Len() == 0 {
@@ -153,7 +155,14 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 			p.Notes = append(p.Notes, fmt.Sprintf("UserPromptSubmit uses an http hook to %s; SessionStart, Stop, PreCompact and SessionEnd run %s.",
 				o.ServerURL, hookCommand(o, "<event>")))
 		}
-		p.Notes = append(p.Notes, fmt.Sprintf("Claude Code must see the API key: export %s=qp_... in the shell that starts claude (the MCP server and http hooks read it from the environment).", o.KeyEnv))
+		if o.oauthMCP() {
+			p.Notes = append(p.Notes, "MCP uses OAuth: run /mcp in Claude Code, choose quipu and authenticate (a browser opens Quipu's consent page).")
+			if useHTTP {
+				p.Notes = append(p.Notes, fmt.Sprintf("The UserPromptSubmit http hook still reads %s from the environment; use --hook-mode command to rely on client.toml only.", o.KeyEnv))
+			}
+		} else {
+			p.Notes = append(p.Notes, fmt.Sprintf("Claude Code must see the API key: export %s=qp_... in the shell that starts claude (the MCP server and http hooks read it from the environment).", o.KeyEnv))
+		}
 		if o.Scope == ScopeProject {
 			p.Notes = append(p.Notes, "Project scope: Claude Code asks you to approve the project's .mcp.json server the first time it starts in this directory.")
 		}

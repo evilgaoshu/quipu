@@ -56,6 +56,12 @@ type ClientConfig struct {
 	// Keys holds per-harness keys ([keys] codex = "qp_..."), so each
 	// harness reports as its own agent; api_key is the fallback.
 	Keys map[string]string `toml:"keys,omitempty"`
+	// Profile names the current entry of Profiles ($QUIPU_PROFILE
+	// overrides it). When set, the profile's server_url and keys replace
+	// the top-level ones.
+	Profile string `toml:"profile,omitempty"`
+	// Profiles are named servers written by `quipu login`.
+	Profiles map[string]*Profile `toml:"profiles,omitempty"`
 }
 
 // Options configure Run.
@@ -76,8 +82,10 @@ type Options struct {
 
 // Settings are the resolved client settings.
 type Settings struct {
-	URL           string
-	Key           string
+	URL string
+	Key string
+	// Profile is the client.toml profile in use ("" for the top level).
+	Profile       string
 	InjectTimeout time.Duration
 	ReportTimeout time.Duration
 }
@@ -103,7 +111,9 @@ func LoadSettings(home string, getenv func(string) string) (Settings, error) {
 }
 
 // LoadSettingsFor is LoadSettings for one harness: client.toml's
-// [keys].<harness> is preferred over api_key.
+// [keys].<harness> is preferred over api_key. When a profile is active
+// ($QUIPU_PROFILE or client.toml's `profile`), its server_url and keys are
+// used instead of the top-level ones.
 func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (Settings, error) {
 	s := Settings{URL: DefaultURL, InjectTimeout: InjectTimeout, ReportTimeout: ReportTimeout}
 	var cc ClientConfig
@@ -112,11 +122,20 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 			return s, fmt.Errorf("%s: %w", filepath.Join(home, ClientFile), err)
 		}
 	}
-	if cc.ServerURL != "" {
-		s.URL = cc.ServerURL
+	name, prof, err := cc.ActiveProfile(getenv)
+	if err != nil {
+		return s, err
 	}
-	s.Key = cc.APIKey
-	if k := cc.Keys[string(h)]; h != "" && k != "" {
+	srvURL, key, keys := cc.ServerURL, cc.APIKey, cc.Keys
+	if prof != nil {
+		s.Profile = name
+		srvURL, key, keys = prof.ServerURL, prof.APIKey, prof.Keys
+	}
+	if srvURL != "" {
+		s.URL = srvURL
+	}
+	s.Key = key
+	if k := keys[string(h)]; h != "" && k != "" {
 		s.Key = k
 	}
 	if d, err := time.ParseDuration(cc.InjectTimeout); err == nil && d > 0 {
@@ -265,6 +284,9 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 		body, _ := json.Marshal(fields)
 		rep, err := post(ctx, client, st, o.Harness, body)
 		if err != nil {
+			if st.Profile != "" && strings.Contains(err.Error(), "401") {
+				err = fmt.Errorf("%w (profile %q: run `quipu login %s --profile %s` again)", err, st.Profile, st.URL, st.Profile)
+			}
 			return err
 		}
 		if state != nil && info.Transcript {

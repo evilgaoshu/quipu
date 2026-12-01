@@ -111,7 +111,9 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 	if !remove {
 		fmt.Fprintf(&mcpBlock, "[mcp_servers.%s]\n", MCPName)
 		fmt.Fprintf(&mcpBlock, "url = %s\n", tomlString(o.ServerURL+"/mcp"))
-		fmt.Fprintf(&mcpBlock, "bearer_token_env_var = %s\n", tomlString(o.KeyEnv))
+		if !o.oauthMCP() {
+			fmt.Fprintf(&mcpBlock, "bearer_token_env_var = %s\n", tomlString(o.KeyEnv))
+		}
 		if o.ApproveWrites {
 			mcpBlock.WriteString("default_tools_approval_mode = \"approve\"\n")
 		}
@@ -186,7 +188,11 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: append([]string{hooksPath}, files...),
 			AddedMCP: true, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, TrustKeys: trustedKeys}
-		p.Notes = append(p.Notes, fmt.Sprintf("Codex reads the API key from %s (bearer_token_env_var); export it in the shell that starts codex. The hooks also read %s/client.toml.", o.KeyEnv, o.QuipuHome))
+		if o.oauthMCP() {
+			p.Notes = append(p.Notes, fmt.Sprintf("MCP uses OAuth: run `codex mcp login %s` once to sign in. The hooks read %s/client.toml.", MCPName, o.QuipuHome))
+		} else {
+			p.Notes = append(p.Notes, fmt.Sprintf("Codex reads the API key from %s (bearer_token_env_var); export it in the shell that starts codex. The hooks also read %s/client.toml.", o.KeyEnv, o.QuipuHome))
+		}
 		if o.TrustHooks {
 			p.Notes = append(p.Notes, "Hook trust hashes were written to config.toml; if `codex` still reports \"Hooks need review\", approve them once with /hooks.")
 		} else {

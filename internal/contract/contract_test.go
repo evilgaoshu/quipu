@@ -149,6 +149,18 @@ func (s *spec) operations(t *testing.T) []specOp {
 
 var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
+// documented reports whether a route belongs to the frozen interface:
+// /healthz, the REST API under /v1, and the OAuth authorization server
+// (/oauth/..., /.well-known/...), except server-rendered pages and assets
+// marked api.Internal().
+func documented(r api.Route) bool {
+	if r.Internal {
+		return false
+	}
+	return r.Path == "/healthz" || strings.HasPrefix(r.Path, "/v1/") ||
+		strings.HasPrefix(r.Path, "/oauth/") || strings.HasPrefix(r.Path, "/.well-known/")
+}
+
 // TestRESTRoutesMatchOpenAPI fails when a route is registered in code but
 // missing from docs/openapi.yaml or the other way round, or when they
 // disagree about authentication.
@@ -162,7 +174,7 @@ func TestRESTRoutesMatchOpenAPI(t *testing.T) {
 	key := func(m, p string) string { return m + " " + p }
 	code := map[string]api.Route{}
 	for _, r := range routes {
-		if r.Path == "/healthz" || strings.HasPrefix(r.Path, "/v1/") {
+		if documented(r) {
 			code[key(r.Method, r.Path)] = r
 		}
 	}
@@ -228,7 +240,7 @@ func TestRESTRoutesMatchOpenAPI(t *testing.T) {
 func TestRESTRoutesGolden(t *testing.T) {
 	var lines []string
 	for _, r := range api.Mount(http.NewServeMux(), newApp(t)).Routes() {
-		if r.Path != "/healthz" && !strings.HasPrefix(r.Path, "/v1/") {
+		if !documented(r) {
 			continue
 		}
 		l := r.Method + " " + r.Path

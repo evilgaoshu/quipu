@@ -37,7 +37,25 @@ func RegisterAuthenticator(name string, order int, fn Authenticator) {
 	sort.SliceStable(authenticators, func(i, j int) bool { return authenticators[i].order < authenticators[j].order })
 }
 
-// BearerAuthenticator authenticates "Authorization: Bearer qp_..." API keys.
+// TokenAuthenticator authenticates a bearer token of a registered kind.
+type TokenAuthenticator func(r *http.Request, a *app.App, token string) (*domain.Principal, error)
+
+var tokenKinds = map[string]TokenAuthenticator{}
+
+// RegisterBearerPrefix routes bearer tokens starting with prefix (such as
+// OAuth access tokens, "qpa_") to fn instead of the API key check. Call
+// from an init function.
+func RegisterBearerPrefix(prefix string, fn TokenAuthenticator) {
+	authMu.Lock()
+	defer authMu.Unlock()
+	if _, dup := tokenKinds[prefix]; dup {
+		panic("api: duplicate bearer prefix " + prefix)
+	}
+	tokenKinds[prefix] = fn
+}
+
+// BearerAuthenticator authenticates "Authorization: Bearer qp_..." API keys
+// and the token kinds registered with RegisterBearerPrefix.
 func BearerAuthenticator(r *http.Request, a *app.App) (*domain.Principal, error) {
 	h := r.Header.Get("Authorization")
 	if h == "" {
@@ -47,7 +65,19 @@ func BearerAuthenticator(r *http.Request, a *app.App) (*domain.Principal, error)
 	if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
 		return nil, domain.Unauthenticatedf("Authorization header must be \"Bearer <api key>\"")
 	}
-	return a.Agents.Authenticate(r.Context(), strings.TrimSpace(token))
+	token = strings.TrimSpace(token)
+	authMu.RLock()
+	var fn TokenAuthenticator
+	for prefix, f := range tokenKinds {
+		if strings.HasPrefix(token, prefix) {
+			fn = f
+		}
+	}
+	authMu.RUnlock()
+	if fn != nil {
+		return fn(r, a, token)
+	}
+	return a.Agents.Authenticate(r.Context(), token)
 }
 
 // Authenticate runs the registered authenticators. It returns

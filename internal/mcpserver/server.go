@@ -117,7 +117,30 @@ func Handler(a *app.App) http.Handler {
 		}
 		return &auth.TokenInfo{UserID: uid, Extra: map[string]any{principalKey: p}}, nil
 	}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})
-	return api.Chain(h, api.RequireAuth(a), bridge)
+	return api.Chain(h, requireAuth(a), bridge)
+}
+
+// requireAuth authenticates with an API key or an OAuth access token. A
+// 401 carries the RFC 9728 challenge (resource_metadata) so MCP clients can
+// discover the authorization server and start the OAuth flow.
+func requireAuth(a *app.App) api.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, err := api.Authenticate(r, a)
+			if err != nil {
+				if errors.Is(err, domain.ErrUnauthenticated) && a.OAuth.Enabled() {
+					code, desc := "", ""
+					if r.Header.Get("Authorization") != "" {
+						code, desc = "invalid_token", err.Error()
+					}
+					w.Header().Set("WWW-Authenticate", a.OAuth.Challenge(r, code, desc))
+				}
+				api.WriteError(w, r, err)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(api.WithPrincipal(r.Context(), p)))
+		})
+	}
 }
 
 // Mount registers the MCP endpoint on mux.

@@ -11,6 +11,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api/auth"
 	"github.com/evilgaoshu/quipu/internal/api/hooks"
 	"github.com/evilgaoshu/quipu/internal/api/memories"
+	"github.com/evilgaoshu/quipu/internal/api/oauthapi"
 	"github.com/evilgaoshu/quipu/internal/api/projects"
 	"github.com/evilgaoshu/quipu/internal/api/reviews"
 	searchapi "github.com/evilgaoshu/quipu/internal/api/search"
@@ -21,6 +22,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/extract"
 	"github.com/evilgaoshu/quipu/internal/index"
+	"github.com/evilgaoshu/quipu/internal/oauth"
 	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/search"
 	"github.com/evilgaoshu/quipu/internal/service"
@@ -164,6 +166,17 @@ var schemaTypes = map[string]any{
 	"ImportReport":    service.ImportReport{},
 	"ImportItem":      service.ImportItem{},
 	"ImportedProject": service.ImportedProject{},
+
+	// OAuth authorization server
+	"OAuthError":              oauth.Error{},
+	"OAuthResourceMetadata":   oauth.ProtectedResourceMetadata{},
+	"OAuthServerMetadata":     oauth.ServerMetadata{},
+	"OAuthClientRegistration": oauth.RegistrationRequest{},
+	"OAuthClientRegistered":   oauth.RegistrationResponse{},
+	"OAuthTokenResponse":      oauth.TokenResponse{},
+	"OAuthAgentKeyRequest":    oauthapi.AgentKeyRequest{},
+	"OAuthAgentKey":           oauth.AgentKey{},
+	"OAuthGrant":              oauth.GrantView{},
 }
 
 // jsonFields returns the JSON object keys encoding/json produces for t.
@@ -240,4 +253,6 @@ func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
 // from harness input, without a single Go struct to compare with.
 var looseSchemas = map[string]bool{
 	"InjectionDetails": true, "InjectionItem": true, "ReviewProposal": true, "HookClientField": true,
+	// OAuth form bodies (application/x-www-form-urlencoded), read as url.Values.
+	"OAuthConsentForm": true, "OAuthTokenRequest": true, "OAuthRevokeRequest": true,
 }

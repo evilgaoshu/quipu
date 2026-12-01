@@ -165,7 +165,9 @@ func (a *Authorizer) Input(ctx context.Context, p *domain.Principal, proj *domai
 			return in, err
 		}
 		if ok {
-			in.Grant, in.HasGrant = g.Perms, true
+			// An OAuth token never grants more than the scope the user
+			// approved for it.
+			in.Grant, in.HasGrant = g.Perms.Intersect(p.PermCap()), true
 		}
 	}
 	return in, nil
@@ -246,7 +248,7 @@ func (a *Authorizer) Accessible(ctx context.Context, p *domain.Principal, need d
 		}
 		grants = make(map[string]domain.Perm, len(gs))
 		for _, g := range gs {
-			grants[g.ProjectID] = g.Perms
+			grants[g.ProjectID] = g.Perms.Intersect(p.PermCap())
 		}
 	}
 	var out []ProjectAccess

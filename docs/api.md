@@ -153,9 +153,28 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | GET | `/v1/agents/{id}/grants` | `{"items":[{"agent_id","project_id","perms":[...],"effective":[...],"created_at","updated_at"}]}`，`effective` = grant ∩ 属主角色权限 |
 | PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）→ 同 GET |
 
+## MCP OAuth（v1.0，issue #29）
+
+内置 OAuth 2.1 授权服务器（MCP Authorization 规范 2026-07-28 版，2026-11-30 查阅），端点在 `/v1` 之外，但同样写在 `openapi.yaml`（tag `oauth`）并受契约测试约束。错误用 OAuth 自己的格式 `{"error","error_description"}`（`/oauth/agent-key` 除外）。`<base>` = `server.public_url`，未配置时取请求的 scheme + `Host`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/.well-known/oauth-protected-resource`、`…/oauth-protected-resource/mcp` | RFC 9728：`resource=<base>/mcp`、`authorization_servers=[<base>]`、`scopes_supported=[read,inject,write,update,delete]`。`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`（带了无效 token 时加 `error="invalid_token"`） |
+| GET | `/.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported=[S256]`、`authorization_response_iss_parameter_supported=true`（RFC 9207）、`client_id_metadata_document_supported`；关闭动态注册时不返回 `registration_endpoint` |
+| POST | `/oauth/register` | RFC 7591 动态注册（`oauth.dynamic_registration`，按 IP 每小时 `oauth.registration_rate` 次，超限 429）。redirect_uri 只能是 https 或 loopback 的 http；`none` 为公开客户端，`client_secret_basic/post` 返回一次性 `client_secret`（`qps_…`，只存哈希）。30 天未被授权的注册自动删除 |
+| GET | `/oauth/authorize` | HTML。先校验 client_id 与 redirect_uri（不通过则显示错误页，绝不重定向）；其余错误重定向回客户端（`error`、`state`、`iss`）。未登录先跳到服务端渲染的登录页 `/oauth/login` 再回来。同意页显示客户端名、redirect_uri、请求范围；用户选择 agent（新建，或绑定到已有 agent）、project（默认勾选个人 project）与权限位（默认 read+inject，write/update/delete 需勾选） |
+| POST | `/oauth/authorize` | 同意表单：需要 Web 会话 + 会话 CSRF token（`csrf` 字段），拒绝跨站提交（`Sec-Fetch-Site`、`Origin`）；参数重新校验。批准 → 303 `redirect_uri?code=qpc_…&state&iss`；拒绝 → `error=access_denied` |
+| POST | `/oauth/token` | `authorization_code`（`code`、`redirect_uri`、`code_verifier`、可选 `resource`）与 `refresh_token`（轮换；`scope` 只能缩小）。客户端认证 `none`/`client_secret_basic`/`client_secret_post`。失败按 IP 限速 |
+| POST | `/oauth/revoke` | RFC 7009。refresh token → 吊销整条链；access token → 只吊销自己；也接受 agent API key（`qp_…`，持有者即可吊销，`quipu logout` 用）。未知 token 也返回 200 |
+| POST | `/oauth/agent-key` | 需要 `quipu-cli` 客户端、scope 含 `agent_key` 的 access token；为 token 对应的 agent 创建一把长期 API key（每个授权只能一次）→ 201 `{"api_key","key_id","agent_id","agent_name","user_id","username","created_at"}` |
+| GET | `/v1/agents/{id}/oauth-grants` | 仅 agent 的属主用户。`{"items":[{"id","agent_id","client_id","client_name","client_kind","client_uri?","redirect_uri","scope":[...],"resource","active_tokens","created_at","last_used_at?","key_issued_at?","revoked_at?"}]}` |
+| DELETE | `/v1/agents/{id}/oauth-grants/{grant_id}` | 吊销授权及其全部 token（立即生效）。`quipu login` 签发的 API key 不受影响。204 |
+
+令牌：access token `qpa_…`、refresh token `qpr_…`、授权码 `qpc_…`，都是 256 位随机串，库里只存 SHA-256。授权码单次使用、2 分钟过期，重放会吊销它换出的全部 token；access token 默认 1 小时（`oauth.access_token_ttl`），绑定 audience `<base>/mcp`，只在 `/mcp`（和 `/oauth/agent-key`）有效，`/v1` 一律 401；refresh token 默认 90 天未用过期，每次刷新轮换，已轮换的 refresh token 再次出现即判为泄露，吊销整条链（同一授权码派生的所有 token）。token 映射到 agent，权限 = grant ∩ 用户角色 ∩ 同意时批准的权限位。审计动作：`oauth.client_register`、`oauth.authorize`、`oauth.deny`、`oauth.token_issue`、`oauth.token_refresh`、`oauth.code_replay`、`oauth.refresh_replay`、`oauth.token_revoke`、`oauth.grant_revoke`、`oauth.agent_key`。
+
 ## MCP 工具（`/mcp`）
 
-Streamable HTTP，无状态，`Authorization: Bearer qp_…`。工具错误（无权限、不存在、参数无效、项目有歧义）以 `isError` 结果返回，文本即原因。
+Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Bearer qpa_…`（OAuth access token，见上节）。工具错误（无权限、不存在、参数无效、项目有歧义）以 `isError` 结果返回，文本即原因。
 
 | 工具 | 权限 | 说明 |
 |---|---|---|

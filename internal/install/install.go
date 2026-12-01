@@ -81,6 +81,10 @@ type Options struct {
 	// cannot read it from the environment (Antigravity documents no
 	// variable expansion in headers, so the key is written literally).
 	APIKey string
+	// MCPAuth is how the harness authenticates to /mcp: "key" (default,
+	// Bearer API key from KeyEnv) or "oauth" (no Authorization header: the
+	// harness discovers Quipu's authorization server and signs in itself).
+	MCPAuth string
 	// Now stamps backups (tests).
 	Now func() time.Time
 }
@@ -141,11 +145,30 @@ func (o *Options) defaults() error {
 	default:
 		return fmt.Errorf("hook mode %q: want auto|command|http", o.HookMode)
 	}
+	switch o.MCPAuth {
+	case "":
+		o.MCPAuth = MCPAuthKey
+	case MCPAuthKey, MCPAuthOAuth:
+	default:
+		return fmt.Errorf("mcp auth %q: want key|oauth", o.MCPAuth)
+	}
+	if o.MCPAuth == MCPAuthOAuth && o.Harness == harness.Antigravity {
+		return errors.New("--mcp-auth oauth is not supported for antigravity (its documentation describes no OAuth for MCP); use an API key")
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
 	return nil
 }
+
+// MCP authentication modes (Options.MCPAuth).
+const (
+	MCPAuthKey   = "key"
+	MCPAuthOAuth = "oauth"
+)
+
+// oauthMCP reports whether the MCP entry is written without a key.
+func (o *Options) oauthMCP() bool { return o.MCPAuth == MCPAuthOAuth }
 
 // Change is one file to write (or delete when After is nil).
 type Change struct {

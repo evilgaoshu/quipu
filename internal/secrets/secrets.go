@@ -60,6 +60,8 @@ var rules = []rule{
 	{typ: "slack_token", re: regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
 	{typ: "slack_webhook", re: regexp.MustCompile(`https://hooks\.slack\.com/services/[A-Za-z0-9_/\-]+`)},
 	{typ: "quipu_api_key", re: regexp.MustCompile(`\bqp_[A-Za-z0-9]{30,}\b`)},
+	// OAuth access/refresh tokens, authorization codes and client secrets.
+	{typ: "quipu_oauth_token", re: regexp.MustCompile(`\bqp[acrs]_[A-Za-z0-9]{30,}\b`)},
 	{typ: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
 	// scheme://user:password@host -> only the password is replaced.
 	{typ: "url_password", re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@"'<>]+:([^\s@/"'<>]+)@`), group: 1, keep: isPlaceholder},

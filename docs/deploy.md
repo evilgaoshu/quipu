@@ -161,6 +161,51 @@ Quipu does not trust `X-Forwarded-For` for security decisions: login rate
 limits use the proxy's address (stricter, not weaker), and the audit log
 records the forwarded header separately as information only.
 
+## Public deployment checklist
+
+A server reachable from the internet (a personal VPS shared by your
+machines, or a team server) also exposes the Web sign-in and the OAuth
+authorization server for MCP clients. Before opening it up:
+
+- **HTTPS only.** Terminate TLS at the proxy and do not expose port 7737
+  directly (`QUIPU_LISTEN=127.0.0.1:7737`). Passwords, session cookies, API
+  keys and OAuth tokens all travel in requests; the MCP authorization
+  specification requires HTTPS for every authorization endpoint (only
+  loopback redirect URIs may be plain `http`).
+- **`server.public_url`** (`QUIPU_PUBLIC_URL`) set to the external base URL,
+  e.g. `https://quipu.example.com`, without a path. It is the OAuth issuer
+  and the MCP resource identifier (`<public_url>/mcp`) in the metadata
+  documents and in every token's audience; without it they are derived from
+  the request's `Host`, which behind a proxy may be wrong. Serve Quipu at the
+  root of its host name: the `/.well-known/oauth-*` documents must be
+  reachable there. After changing `public_url`, existing OAuth tokens no
+  longer match and clients sign in again.
+- **`auth.cookie_secure = true`** (`QUIPU_COOKIE_SECURE=true`), so the session
+  cookie is never sent over plain HTTP even if the proxy forgets
+  `X-Forwarded-Proto`.
+- **Dynamic client registration.** `POST /oauth/register` lets any MCP client
+  register itself (limited to `oauth.registration_rate` per IP per hour,
+  default 10; unused registrations are deleted after 30 days). Registering
+  grants nothing by itself, every authorization needs a signed-in user's
+  consent, but if your clients identify with Client ID Metadata Documents
+  (Claude Code and Codex do) you can turn it off:
+  `oauth.dynamic_registration = false`. `oauth.client_metadata_documents`
+  makes Quipu fetch the client's `https://` metadata URL; it never connects
+  to private, loopback or link-local addresses. `oauth.enabled = false`
+  turns OAuth off entirely (API keys only).
+- **Strong passwords and few admins**; sign-in attempts are rate limited per
+  IP and per user name, on the Web UI and on the OAuth sign-in page.
+- **Review authorizations**: `GET /v1/agents/{id}/oauth-grants` lists each
+  client authorized for an agent, with its last use; revoke what you do not
+  recognise. The audit log records registrations (`oauth.client_register`),
+  consents (`oauth.authorize`, `oauth.deny`), token issue and refresh,
+  revocations and detected token replays (`oauth.code_replay`,
+  `oauth.refresh_replay`).
+- **Backups** of the data volume (below).
+
+The OAuth settings (`[oauth]` in `config.toml`) are listed in the
+[configuration reference](configuration.md#oauth).
+
 ## First steps after deploying
 
 1. Log in at `QUIPU_PUBLIC_URL` as the admin.
@@ -172,7 +217,10 @@ records the forwarded header separately as information only.
    and extracted memories wait for review, and only human-confirmed
    memories are injected automatically.
 4. Each person creates their agents and grants them projects. An agent
-   never gets more than its owner's role allows.
+   never gets more than its owner's role allows. On each of their machines,
+   `quipu login https://quipu.example.com` creates (or picks) the machine's
+   agent through the browser and stores its key for the hooks; see
+   [multiple machines](harness-setup.md#multiple-machines-and-a-remote-server).
 
 ## Backups and upgrades
 

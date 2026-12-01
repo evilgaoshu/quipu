@@ -33,7 +33,7 @@ Back up `quipu.db` and `secret.key` together, or use `quipu export` for a lossle
 | Key | Env | Default | Meaning |
 |---|---|---|---|
 | `listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` | Address `quipu serve` listens on. Loopback only by default; use `0.0.0.0:7737` only behind a TLS reverse proxy or in a container. |
-| `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, and to mark session cookies `Secure` when it is `https`. |
+| `public_url` | `QUIPU_PUBLIC_URL` | | Externally visible base URL, e.g. `https://memory.example.com`. Used in the startup summary, by `quipu install` for the MCP and hook URLs, to mark session cookies `Secure` when it is `https`, and as the OAuth issuer and MCP resource identifier (`<public_url>/mcp`); set it on any server reached through a proxy or a public name. |
 | `shutdown_timeout` | `QUIPU_SHUTDOWN_TIMEOUT` | `10s` | Grace period for in-flight requests and background jobs on shutdown. |
 
 ### `[database]`
@@ -108,6 +108,19 @@ Web UI sessions. Agents always authenticate with API keys.
 | `session_idle` | `QUIPU_SESSION_IDLE` | `168h` (7 days) | Sliding idle timeout (at least `1m`). |
 | `session_max_age` | `QUIPU_SESSION_MAX_AGE` | `720h` (30 days) | Absolute lifetime; must be at least `session_idle`. |
 | `cookie_secure` | `QUIPU_COOKIE_SECURE` | `false` | Always set `Secure` on the session cookie. It is set automatically for HTTPS requests, `X-Forwarded-Proto: https` and an `https` `public_url`. |
+
+### `[oauth]`
+
+The built-in OAuth 2.1 authorization server for MCP clients (see [harness setup](harness-setup.md#oauth)). The issuer and the MCP resource identifier come from `server.public_url` (or the request's `Host` when it is empty).
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `QUIPU_OAUTH_ENABLED` | `true` | Serve the OAuth endpoints and accept OAuth access tokens at `/mcp`. When `false`, `/mcp` takes API keys only. |
+| `dynamic_registration` | `QUIPU_OAUTH_DYNAMIC_REGISTRATION` | `true` | Allow Dynamic Client Registration (`POST /oauth/register`). |
+| `registration_rate` | `QUIPU_OAUTH_REGISTRATION_RATE` | `10` | Registrations per client IP per hour. |
+| `client_metadata_documents` | `QUIPU_OAUTH_CLIENT_METADATA_DOCUMENTS` | `true` | Accept `https://` URLs as `client_id` and fetch the client's metadata from them (never from private or loopback addresses). |
+| `access_token_ttl` | `QUIPU_OAUTH_ACCESS_TOKEN_TTL` | `1h` | Access token lifetime (`1m` to `24h`). |
+| `refresh_token_ttl` | `QUIPU_OAUTH_REFRESH_TOKEN_TTL` | `2160h` (90 days) | How long a refresh token stays valid unused; each refresh rotates it. |
 
 ### `[capture]`
 
@@ -220,6 +233,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | `quipu init`, `quipu serve --init` | Admin password, applied only while the admin has none. |
 | `QUIPU_API_KEY` | harnesses, hook client | Agent API key. The MCP entries written by `quipu install` read it from the harness's environment; the hook client falls back to `client.toml`. |
 | `QUIPU_URL`, `QUIPU_SERVER_URL` | hook client, Claude Code plugin | Server URL (default `http://127.0.0.1:7737`). |
+| `QUIPU_PROFILE` | hook client, `quipu install` | Use this `client.toml` profile instead of the current one. |
 | `QUIPU_HOOK_TIMEOUT` | hook client | One timeout for every hook call (defaults: 2 s for injection, 5 s for reporting). |
 | `QUIPU_HOOK_LOG` | hook client | `debug` also logs every call with its latency to `hook.log`. |
 
@@ -239,3 +253,22 @@ codex = "qp_..."
 ```
 
 `QUIPU_URL` / `QUIPU_SERVER_URL` and `QUIPU_API_KEY` override it.
+
+`quipu login <url>` adds **profiles**, one per server, and selects the current one:
+
+```toml
+profile = "quipu.example.com"         # current profile; QUIPU_PROFILE overrides it
+
+[profiles."quipu.example.com"]
+server_url = "https://quipu.example.com"
+api_key = "qp_..."                    # this machine's agent key (from quipu login)
+agent_id = "01J..."                   # informational
+agent_name = "laptop"
+username = "alice"
+logged_in = "2026-11-30T10:00:00Z"
+
+[profiles."quipu.example.com".keys]   # per-harness keys, as [keys] above
+codex = "qp_..."
+```
+
+When a profile is current, its `server_url`, `api_key` and `keys` replace the top-level ones for the hook client and `quipu install`; `quipu install --create-agent`/`--api-key` store the key in the current profile. `quipu profile list`, `quipu profile use <name>` and `quipu logout` manage them.

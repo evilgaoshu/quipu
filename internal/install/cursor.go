@@ -37,9 +37,11 @@ func planCursor(o *Options, remove bool) (*Plan, error) {
 	}
 	srv := NewObject()
 	srv.Set("url", o.ServerURL+"/mcp")
-	hdr := NewObject()
-	hdr.Set("Authorization", "Bearer ${env:"+o.KeyEnv+"}")
-	srv.Set("headers", hdr)
+	if !o.oauthMCP() {
+		hdr := NewObject()
+		hdr.Set("Authorization", "Bearer ${env:"+o.KeyEnv+"}")
+		srv.Set("headers", hdr)
+	}
 	added, err := setMCPServer(doc, mcpPath, prev, o.ServerURL, srv, remove)
 	if err != nil {
 		return nil, err
@@ -104,8 +106,11 @@ func planCursor(o *Options, remove bool) (*Plan, error) {
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: files,
 			AddedMCP: added, ServerURL: o.ServerURL} // no hooks, so no binary to check
-		p.Notes = append(p.Notes,
-			fmt.Sprintf("Cursor reads the key from the environment (${env:%s}); export it in the shell that starts Cursor or its CLI.", o.KeyEnv),
+		keyNote := fmt.Sprintf("Cursor reads the key from the environment (${env:%s}); export it in the shell that starts Cursor or its CLI.", o.KeyEnv)
+		if o.oauthMCP() {
+			keyNote = "MCP uses OAuth: Cursor shows a \"Needs login\" button for the quipu server in its MCP settings (not tested)."
+		}
+		p.Notes = append(p.Notes, keyNote,
 			"Cursor gets memories through MCP only: the project rule .cursor/rules/quipu.mdc tells the agent to call memory_search when it starts a task. Hook injection is not used because Cursor drops sessionStart additional_context (known bug), and sessions are not captured for extraction.",
 			"Cursor asks before running MCP tools unless you allow them (Run Modes / MCP allowlist).")
 		if skipRule {

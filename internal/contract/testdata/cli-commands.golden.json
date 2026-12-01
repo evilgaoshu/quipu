@@ -280,6 +280,11 @@
         "default": "QUIPU_API_KEY"
       },
       {
+        "name": "mcp-auth",
+        "type": "string",
+        "default": "key"
+      },
+      {
         "name": "no-trust-hooks",
         "type": "bool",
         "default": "false"
@@ -309,6 +314,55 @@
     ]
   },
   {
+    "path": "quipu login",
+    "use": "login \u003cserver-url\u003e",
+    "flags": [
+      {
+        "name": "agent-name",
+        "type": "string"
+      },
+      {
+        "name": "api-key-stdin",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "no-browser",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "port",
+        "type": "int",
+        "default": "0"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      },
+      {
+        "name": "timeout",
+        "type": "duration",
+        "default": "5m0s"
+      }
+    ]
+  },
+  {
+    "path": "quipu logout",
+    "use": "logout",
+    "flags": [
+      {
+        "name": "no-revoke",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "path": "quipu migrate",
     "use": "migrate",
     "flags": [
@@ -328,6 +382,25 @@
         "default": "false"
       }
     ]
+  },
+  {
+    "path": "quipu profile",
+    "use": "profile"
+  },
+  {
+    "path": "quipu profile list",
+    "use": "list",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu profile use",
+    "use": "use \u003cname\u003e"
   },
   {
     "path": "quipu reindex",

@@ -58,12 +58,16 @@ type Config struct {
 	Auth      AuthConfig      `toml:"auth"`
 	Capture   CaptureConfig   `toml:"capture"`
 	Inject    InjectConfig    `toml:"inject"`
+	OAuth     OAuthConfig     `toml:"oauth"`
 }
 
 // ServerConfig configures `quipu serve`.
 type ServerConfig struct {
 	Listen string `toml:"listen" env:"QUIPU_LISTEN"`
-	// PublicURL is the externally visible base URL (used in generated configs). Optional.
+	// PublicURL is the externally visible base URL (used in generated
+	// configs, and as the OAuth issuer and MCP resource identifier).
+	// Optional, but set it on servers reached through a proxy or a public
+	// name.
 	PublicURL       string   `toml:"public_url" env:"QUIPU_PUBLIC_URL"`
 	ShutdownTimeout Duration `toml:"shutdown_timeout" env:"QUIPU_SHUTDOWN_TIMEOUT"`
 }
@@ -162,6 +166,7 @@ func Default(home string) *Config {
 		Auth:      defaultAuth(),
 		Capture:   defaultCapture(),
 		Inject:    defaultInject(),
+		OAuth:     defaultOAuth(),
 	}
 }
 
@@ -323,6 +328,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := c.Inject.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.OAuth.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {

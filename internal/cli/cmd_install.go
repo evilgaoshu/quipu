@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 
 	"github.com/evilgaoshu/quipu/internal/app"
@@ -28,9 +27,9 @@ func init() {
 }
 
 type installFlags struct {
-	scope, server, hookMode, keyEnv, apiKey, agentName string
-	codexHome, projectDir, bin                         string
-	dryRun, approveWrites, noTrust, createAgent, print bool
+	scope, server, hookMode, keyEnv, apiKey, agentName, mcpAuth string
+	codexHome, projectDir, bin                                  string
+	dryRun, approveWrites, noTrust, createAgent, print          bool
 }
 
 // resolveServer picks the server URL for installers: --server, then
@@ -100,7 +99,12 @@ in place. --dry-run prints the diff without writing anything.
 
 --create-agent creates an agent and API key for this harness (needs the local
 Quipu database, i.e. run it where the server runs) and stores the key in
-<home>/client.toml for the hook client.`
+<home>/client.toml for the hook client. On another machine, run
+"quipu login <server-url>" first: install then uses the current profile's
+server and key.
+
+--mcp-auth oauth writes the MCP entry without an API key; the harness signs
+in to Quipu with OAuth itself (Claude Code: /mcp; Codex: codex mcp login quipu).`
 	if uninstall {
 		use, short = "uninstall <harness>", "Remove Quipu's hooks and MCP server from a harness"
 		long = `Remove only what "quipu install" added: hooks that run "quipu hook" or post to
@@ -142,6 +146,7 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 		fl.StringVar(&f.agentName, "agent-name", "", "name of the agent created by --create-agent (default <harness>@<hostname>)")
 		fl.StringVar(&f.apiKey, "api-key", "", "save this API key to <home>/client.toml for the hook client")
 		fl.BoolVar(&f.print, "print", false, "mcp: print the generic MCP configuration snippet")
+		fl.StringVar(&f.mcpAuth, "mcp-auth", "key", "how the harness authenticates to /mcp: key (API key from --key-env) or oauth (the harness signs in itself)")
 	}
 	return cmd
 }
@@ -170,7 +175,7 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 	}
 	opts := install.Options{
 		Harness: h, Scope: install.Scope(f.scope), ProjectDir: f.projectDir, CodexHome: f.codexHome,
-		QuipuHome: quipuHome, QuipuBin: bin, ServerURL: server, KeyEnv: f.keyEnv, HookMode: f.hookMode,
+		QuipuHome: quipuHome, QuipuBin: bin, ServerURL: server, KeyEnv: f.keyEnv, HookMode: f.hookMode, MCPAuth: f.mcpAuth,
 		ApproveWrites: f.approveWrites, TrustHooks: !f.noTrust,
 	}
 	// Antigravity cannot read the key from the environment (undocumented),
@@ -263,6 +268,12 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 	for _, n := range plan.Notes {
 		fmt.Fprintln(out, "note: "+n)
 	}
+	if !uninstall && f.mcpAuth != install.MCPAuthOAuth && h != harness.Antigravity {
+		if st, err := hook.LoadSettingsFor(quipuHome, os.Getenv, h); err == nil && st.Profile != "" {
+			fmt.Fprintf(out, "note: profile %q (%s): the hooks use its key from %s; for MCP, export %s=<that key> or reinstall with --mcp-auth oauth.\n",
+				st.Profile, st.URL, hook.ClientConfigPath(quipuHome), f.keyEnv)
+		}
+	}
 	if key != "" && f.createAgent {
 		fmt.Fprintf(out, "\nAPI key (shown once): %s\nexport %s=%s\n", key, f.keyEnv, key)
 	}
@@ -319,34 +330,17 @@ func createAgentWithKey(ctx context.Context, a *app.App, h harness.Name, name st
 
 // saveClientConfig merges server_url and the harness's key ([keys]) into
 // <home>/client.toml (mode 0600); api_key is set when there is none yet.
+// With an active profile (quipu login) the key goes into that profile.
 func saveClientConfig(home, server, h, key string) (string, error) {
-	path := filepath.Join(home, hook.ClientFile)
-	var cc hook.ClientConfig
-	if b, err := os.ReadFile(path); err == nil {
-		if _, err := toml.Decode(string(b), &cc); err != nil {
-			return "", fmt.Errorf("%s: %w", path, err)
-		}
+	cc, err := hook.LoadClientConfig(home)
+	if err != nil {
+		return "", err
 	}
-	if server != "" {
-		cc.ServerURL = server
-	}
-	if cc.Keys == nil {
-		cc.Keys = map[string]string{}
-	}
-	cc.Keys[h] = key
-	if cc.APIKey == "" {
-		cc.APIKey = key
+	if err := cc.SetHarnessKey(os.Getenv, server, h, key); err != nil {
+		return "", err
 	}
 	if err := config.EnsureHome(home); err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	b.WriteString("# Quipu hook client settings (written by `quipu install`). Keep this file private.\n")
-	if err := toml.NewEncoder(&b).Encode(cc); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
-		return "", err
-	}
-	return path, os.Chmod(path, 0o600)
+	return hook.SaveClientConfig(home, cc)
 }

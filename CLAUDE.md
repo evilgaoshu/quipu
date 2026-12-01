@@ -4,7 +4,7 @@
 
 ## 技术栈（2026-11-28 定，取代设计文档中的 Python 方案）
 
-- **服务端和 CLI：Go，单二进制** `quipu`。子命令：`serve`、`init`、`hook <event>`、`install <harness>`、`agent`、`import`、`export`、`reindex`、`doctor`、`version`。
+- **服务端和 CLI：Go，单二进制** `quipu`。子命令：`serve`、`init`、`hook <event>`、`install <harness>`、`agent`、`import`、`export`、`reindex`、`doctor`、`version`、`login`、`logout`、`profile`。
 - **主存储：SQLite**，驱动 `modernc.org/sqlite`（纯 Go，无 CGO），WAL 模式，FTS5 做关键词检索。`CGO_ENABLED=0` 必须能编译。
 - **向量**：默认存在 SQLite（float32 BLOB）里，进程内暴力余弦检索，规模目标是单实例十万条以内。Qdrant 作为可选后端（`internal/index` 接口）。没有配置 Embedding 时退化为纯 FTS5 检索，不能报错。
 - **LLM / Embedding provider**：默认支持两种
@@ -35,6 +35,7 @@ internal/extract      会话提炼
 internal/tokens       token 估算
 internal/secrets      秘钥扫描与脱敏
 internal/api          REST handler
+internal/oauth        MCP OAuth 2.1 授权服务器（元数据、注册、授权码+PKCE、令牌、吊销、同意页模板）；HTTP 在 internal/api/oauthapi
 internal/mcpserver    MCP 工具
 internal/webui        embed 的前端产物
 internal/hook         hook 客户端（调用服务端，必须快）
@@ -56,7 +57,7 @@ web/  site/  evals/  docs/  integrations/
 
 - **REST 路由**：新建 `internal/api/<feature>/`，在 `init()` 里 `api.RegisterModule("<feature>", Register)`，`Register(r *api.Router, a *app.App)` 里用 `r.Handle("GET /v1/...", handler)` 挂路由（默认要求认证，公开路由加 `api.Public()`）。handler 返回 error 即可，领域错误自动映射为 `{"error":{"code","message"}}`。再加一个一行文件 `internal/server/module_<feature>.go`：`import _ ".../internal/api/<feature>"`。参考 `internal/api/projects`。
 - **MCP 工具**：在 `internal/mcpserver/tool_<name>.go` 里 `init()` 调 `RegisterTools("<name>", fn)`，`fn` 里用 `AddTool(s, a, &mcp.Tool{...}, func(ctx, p *domain.Principal, in In) (Out, error))`。输入输出结构体只用普通 JSON 类型（时间用 string，权限用 []string）。参考 `tool_memory_get.go`。
-- **认证方式**：Web 会话等新认证用 `api.RegisterAuthenticator(name, order, fn)`，Bearer API Key 内置且最先尝试。
+- **认证方式**：Web 会话等新认证用 `api.RegisterAuthenticator(name, order, fn)`，Bearer API Key 内置且最先尝试；其他前缀的 Bearer 令牌（OAuth `qpa_`）用 `api.RegisterBearerPrefix(prefix, fn)`。服务端渲染的页面和静态资源用 `api.Internal()` 标记，不进入接口契约。
 - **依赖**：每个工作流一个 `internal/app/wire_<area>.go`（retrieval、api、hooks、teams、web），里面是嵌入 `App` 的依赖结构体和 `init<Area>`。只改自己的文件；后台 goroutine 用 `a.AddBackground`，清理用 `a.OnClose`。
 - **记忆变更钩子**：`a.Memories.AddHook(func(ctx, q *store.Q, ev service.MemoryEvent) error)` 在同一事务内执行（outbox：入队索引 job 等）。
 - **CLI**：每个子命令一个 `internal/cli/cmd_<name>.go`，`init()` 里 `addCommand(...)`。占位命令（hook、install、import、export、reindex）各自一个文件，实现时直接替换。
@@ -75,7 +76,8 @@ web/  site/  evals/  docs/  integrations/
 | 0040–0049 | 团队功能 |
 | 0050–0059 | Web UI（登录会话等） |
 | 0060–0069 | v0.3 后端：统计、记忆衰减、记忆关系（0060 memory_relations、0061 stats） |
-| 0070+ | 之后按需分配，先在此表登记 |
+| 0070–0079 | v1.0 MCP OAuth 授权服务器与多机登录（0070 oauth：clients、grants、codes、tokens；`internal/oauth`） |
+| 0080+ | 之后按需分配，先在此表登记 |
 
 分支可能以任意顺序合入，编号较小但未执行的迁移也会被执行，所以各区段的迁移只能依赖核心区段（0001–0009），不能依赖其他区段。
 

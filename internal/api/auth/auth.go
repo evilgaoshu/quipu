@@ -216,6 +216,15 @@ func currentSession(req *http.Request, a *app.App) *service.WebSession {
 	return sess
 }
 
+// SetSessionCookie sets the session cookie after a sign-in made outside
+// this package (the OAuth sign-in page).
+func SetSessionCookie(w http.ResponseWriter, req *http.Request, a *app.App, token string, expires time.Time) {
+	http.SetCookie(w, sessionCookie(req, a, token, expires))
+}
+
+// SecureRequest reports whether cookies set for req must be Secure.
+func SecureRequest(req *http.Request, a *app.App) bool { return secureRequest(req, a) }
+
 func sessionCookie(req *http.Request, a *app.App, value string, expires time.Time) *http.Cookie {
 	c := &http.Cookie{
 		Name:     CookieName,

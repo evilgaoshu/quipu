@@ -26,7 +26,7 @@ Quipu plugs into coding-agent harnesses in two ways:
    quipu install claude-code --create-agent
    ```
 
-   This creates an agent named `claude-code@<hostname>` with `read, inject, write, update` on your personal projects, stores its key in `~/.quipu/client.toml` (mode 0600, under `[keys]`, one key per harness) and prints it once. If the server runs elsewhere, create the agent in the Web UI (or with `quipu agent create`) and pass `--api-key qp_...` instead.
+   This creates an agent named `claude-code@<hostname>` with `read, inject, write, update` on your personal projects, stores its key in `~/.quipu/client.toml` (mode 0600, under `[keys]`, one key per harness) and prints it once. If the server runs elsewhere, run `quipu login <server-url>` first (see [Multiple machines](#multiple-machines-and-a-remote-server)), or create the agent in the Web UI (or with `quipu agent create`) and pass `--api-key qp_...`.
 
 4. Export the key where you start the harness. The MCP connection (and Claude Code's http hook) read it from the environment:
 
@@ -46,6 +46,7 @@ Common flags:
 | `--server URL` | Server URL (default: `client.toml`'s `server_url`, then `server.public_url`, then the listen address). |
 | `--approve-writes` | Also pre-approve `memory_add`, `memory_update` and `memory_archive`. Read-only tools are always pre-approved. |
 | `--create-agent`, `--agent-name`, `--api-key` | See above. |
+| `--mcp-auth key\|oauth` | `key` (default): the MCP entry sends `Authorization: Bearer ${QUIPU_API_KEY}`. `oauth`: no key in the MCP entry; the harness signs in to Quipu with OAuth itself ([OAuth](#oauth)). Not for Antigravity. |
 | `--dry-run` | Print the diff only. |
 
 ## Claude Code
@@ -171,7 +172,7 @@ It prints the URL (`<server>/mcp`), the header (`Authorization: Bearer <key>`) a
 }
 ```
 
-**Zed**, `context_servers` in `settings.json` ([docs](https://zed.dev/docs/ai/mcp)). The documentation does not mention environment variables in headers, so use the literal key (Zed falls back to MCP OAuth when there is no `Authorization` header, which Quipu does not offer yet):
+**Zed**, `context_servers` in `settings.json` ([docs](https://zed.dev/docs/ai/mcp)). The documentation does not mention environment variables in headers, so use the literal key, or leave out `headers` and let Zed use MCP OAuth (see [OAuth](#oauth); not tested):
 
 ```json
 {
@@ -199,6 +200,56 @@ It prints the URL (`<server>/mcp`), the header (`Authorization: Bearer <key>`) a
 ```
 
 Older Windsurf versions read `~/.codeium/windsurf/mcp_config.json`; check your version's documentation for the field names.
+
+## OAuth
+
+Quipu has a built-in OAuth 2.1 authorization server, so MCP clients that support MCP authorization can connect **without an API key**: add the server by URL only, and the client discovers Quipu's authorization server from the `401` on `/mcp`, registers itself, opens Quipu's sign-in and consent page in your browser, and stores the tokens it gets. API keys keep working; both can be used side by side.
+
+```sh
+quipu install claude-code --mcp-auth oauth   # MCP entry without a key; hooks unchanged
+# then in Claude Code: /mcp -> quipu -> Authenticate   (or: claude mcp login quipu)
+
+quipu install codex --mcp-auth oauth
+codex mcp login quipu
+```
+
+Or by hand: `claude mcp add --transport http quipu https://quipu.example.com/mcp`, and the same URL without headers in other clients.
+
+On the consent page you see the client's name, where the answer is sent (its redirect URI) and the requested scope, and you choose:
+
+- **the agent** the client acts as: a new agent (default) or one of your existing agents (for example the one `quipu login` created for this machine, so MCP and hooks report as the same agent);
+- **the projects** it gets: your personal projects are preselected, team projects must be ticked;
+- **the permissions**: `read` and `inject` are preselected; `write`, `update` and `delete` must be ticked.
+
+OAuth does not bypass Quipu's permissions: a token can do at most what its agent's grants allow, capped by your role in the project, and capped again by the permissions you approved for that client. Access tokens are short-lived (1 hour); clients renew them with a refresh token, which rotates on every use. Each authorization is listed per agent (`GET /v1/agents/{id}/oauth-grants`) and can be revoked there (`DELETE …/oauth-grants/{grant_id}`), which signs the client out immediately.
+
+Tested on 2026-11-30: Claude Code 2.1.332 and Codex CLI 0.172.0 both identify themselves with a Client ID Metadata Document (an `https://` client id), signed in through the consent page and called Quipu's tools; Claude Code also renewed its token with the refresh token. Clients that only support Dynamic Client Registration use `POST /oauth/register`. Gemini CLI and Cursor support MCP OAuth too but were not tested. Hooks never use OAuth tokens: they use the API key in `~/.quipu/client.toml` (see the next section).
+
+## Multiple machines and a remote server
+
+Quipu does not synchronise databases. To use your memory on several machines, run **one** Quipu server that all of them reach, a personal VPS or a team server behind HTTPS (see [deploy.md](deploy.md)), and point each machine's hooks and MCP connection at it. Each machine (and, if you like, each harness on it) is its own agent with its own key, so you can see which machine wrote what and revoke one machine without touching the others. When the server is unreachable, the hooks stay silent and the harness works as usual.
+
+On each machine:
+
+```sh
+quipu login https://quipu.example.com        # opens the browser: sign in, approve
+quipu install claude-code                    # uses the logged-in server and key
+quipu install codex --mcp-auth oauth         # optional: MCP signs in with OAuth itself
+```
+
+`quipu login` runs the OAuth authorization code flow with PKCE against the server (a loopback redirect to `127.0.0.1`, so the browser must run on the same machine), with the built-in client `quipu-cli`. On the consent page, pick the agent this machine acts as (a new agent named after the host, or an existing one), its projects and permissions (tick `write` if you want sessions to be extracted into memories), and keep **Issue an API key for this computer's hook client** checked. The command then exchanges its short-lived token for a long-lived API key of that agent, revokes the OAuth tokens, and saves the key in `~/.quipu/client.toml` as a **profile** named after the server's host (`--profile NAME` to choose). The hook client and `quipu install` use the current profile's server and key.
+
+Why an API key for hooks rather than OAuth tokens: hooks are short, concurrent processes that must never prompt. Rotating refresh tokens would have to be rewritten into `client.toml` by whichever hook process refreshes first, and two processes refreshing with the same token would trip the server's reuse detection and revoke the whole authorization. A per-machine key, revocable on the server, has none of these problems. The MCP connection, which belongs to the harness, can use OAuth (`--mcp-auth oauth`) or the same key through `QUIPU_API_KEY`.
+
+```sh
+quipu profile list                 # * marks the current profile; keys are never printed
+quipu profile use team             # switch; QUIPU_PROFILE=team selects one per process
+quipu logout                       # revoke this machine's key on the server, remove the profile
+```
+
+Without a browser on the machine (SSH): `quipu login https://quipu.example.com --no-browser --port 8765`, forward the port (`ssh -L 8765:127.0.0.1:8765 host`) and open the printed URL locally. Or create a key in the Web UI and run `quipu login https://quipu.example.com --api-key-stdin < keyfile`.
+
+If the server answers with another name than the one you typed (`server.public_url`), `quipu login` stops and tells you which URL to use. When a profile's key is revoked, `~/.quipu/hook.log` says so and suggests running `quipu login` again.
 
 ## What gets injected
 
@@ -234,6 +285,6 @@ Hooks never block the harness: if the server is down, the key is wrong or a call
 - **`~/.quipu/hook.log`** has the hook client's errors (connection refused, 401, timeouts). Set `QUIPU_HOOK_LOG=debug` in the harness's environment to also log every call with its latency.
 - **Nothing injected?** Check that the agent has the `inject` permission on the project, that the project applies (no bindings, or a binding that matches the repository's git remote or the directory), that the memory is `pinned` or `auto` and its scope matches, and the project's `inject_trust`. Prompt injection needs a reasonably similar memory: very short prompts and slash commands are skipped.
 - **Codex runs but Quipu sees nothing:** the hooks are probably untrusted; run `quipu install codex` again or approve them with `/hooks`.
-- **MCP tools fail with 401:** `QUIPU_API_KEY` is not set in the environment that starts the harness.
+- **MCP tools fail with 401:** `QUIPU_API_KEY` is not set in the environment that starts the harness. With `--mcp-auth oauth`, authenticate the client (`/mcp` in Claude Code, `codex mcp login quipu`); if the authorization was revoked or its refresh token reused, sign in again.
 - **Wrong project:** `project_list` with `repo`/`cwd` shows which project `memory_add` would choose; add a binding (`POST /v1/projects/{id}/bindings`) for the repository.
 - **Undo:** `quipu uninstall <harness>`, or restore one of the `*.quipu-backup-*` files.

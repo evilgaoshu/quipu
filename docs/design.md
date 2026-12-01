@@ -1,6 +1,6 @@
 # Quipu 设计文档
 
-> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）；2026-11-29 补充 v0.2 团队功能的实现（第 2、3、6、10、13 节，待决问题 2 关闭）；2026-11-30 补充 v0.3 后端：记忆关系与衰减（4.4、4.5，待决问题 1、6 关闭）、Qdrant 后端（5.2、5.3）、统计（8.3）
+> 状态：草案 v0.1 · 2026-11-28（技术栈改为 Go 单二进制，见第 5 节与 CLAUDE.md）；2026-11-29 补充 v0.2 团队功能的实现（第 2、3、6、10、13 节，待决问题 2 关闭）；2026-11-30 补充 v0.3 后端：记忆关系与衰减（4.4、4.5，待决问题 1、6 关闭）、Qdrant 后端（5.2、5.3）、统计（8.3）；2026-11-30 补充 v1.0：MCP OAuth 授权服务器（3.2、9.4、10.1）与多机方案（11.1，待决问题 4 关闭）
 >
 > Quipu（奇普）是印加人的结绳记事：主绳挂分支绳，绳结记录信息，由记录官保管、供社群查阅。
 > 本项目借这个结构：**Project 是主绳，标签是分支绳，每条记忆是一个绳结，Agent 是持证的记录官。**
@@ -84,7 +84,10 @@ Instance（一次部署）
 
 ```
 有效权限(agent, project) = Grant(agent, project) ∩ 角色权限(agent.owner, project)
+有效权限(OAuth token)    = Grant(agent, project) ∩ 角色权限(agent.owner, project) ∩ 同意时批准的权限位
 ```
+
+- **OAuth（v1.0）**：MCP 客户端经 OAuth 取得的 token 映射到用户的某个 Agent（同意页上新建或绑定已有 Agent），不是新的主体类型；它的权限在 Agent 的有效权限上再与同意时批准的权限位（scope）取交集，所以 OAuth 永远不会比同一 Agent 的 API Key 权限更大，也不绕过 authz（`Principal.PermCap`，在 `authz.Input` / `Accessible` 里统一施加）。
 
 - **Personal Project**：只有属主名下的 Agent 能被授权。
 - **Team Project**：角色权限上限如下。
@@ -473,7 +476,7 @@ SessionEnd ──（结束会话）───────────────
 | `memory_archive(id, reason)` | update | |
 | `project_list()` | — | 列出当前 Agent 可访问的 Project 及其权限 |
 
-认证方式：Streamable HTTP 请求头 `Authorization: Bearer qp_…`。MCP OAuth 留待后续版本。
+认证方式：Streamable HTTP 请求头 `Authorization: Bearer qp_…`（API Key），或 `Bearer qpa_…`（OAuth access token，见 9.4）。两者并存。
 
 服务端以无状态模式运行（每个 POST 自成一体，不需要会话粘连，吊销 Key 在下一次调用即生效），响应为 `application/json`。工具错误（无权限、不存在、参数无效）以 `isError` 的工具结果返回，内部错误只返回通用信息。
 
@@ -494,6 +497,8 @@ Hooks       POST /hooks/{harness}（claude-code | codex | gemini-cli，按 hook_
 统计        GET /stats/overview  /stats/injections  /stats/usage
 设置        /settings/providers   POST /settings/providers/{id}/test
 健康检查    GET /healthz（不在 /v1 下，无需认证）
+OAuth       GET /agents/{id}/oauth-grants   DELETE /agents/{id}/oauth-grants/{grant_id}
+            （授权服务器端点 /.well-known/oauth-*、/oauth/* 不在 /v1 下，见 9.4）
 ```
 
 - 错误统一为 `{"error": {"code": "...", "message": "..."}}`，`code` 取值：`invalid_argument`、`invalid_json`、`unauthenticated`、`forbidden`、`not_found`、`conflict`、`method_not_allowed`、`payload_too_large`、`internal`。领域错误自动映射到对应 HTTP 状态码；未知路由返回 JSON 404，路径存在但方法不对返回 405 并带 `Allow` 头。
@@ -520,7 +525,24 @@ quipu serve --init                 容器用：首次启动时完成 init（管�
 quipu healthcheck                  探测 /healthz（容器健康检查）
 quipu reindex                      重建向量索引
 quipu doctor                       检查配置、连通性、索引一致性
+quipu login <url>                  OAuth（loopback + PKCE）登录远程服务端，为本机换取 agent API Key，写入 client.toml 的 profile
+quipu logout | profile list|use    吊销本机 Key 并删除 profile；列出 / 切换 profile
 ```
+
+`quipu install <harness> --mcp-auth oauth` 写入不带 Key 的 MCP 条目，由 harness 自己走 OAuth。
+
+### 9.4 MCP OAuth（v1.0，issue #29）
+
+按 MCP Authorization 规范（2026-07-28 版，2026-11-30 查阅 modelcontextprotocol.io）实现内置授权服务器，代码在 `internal/oauth`（协议、表、页面模板）和 `internal/api/oauthapi`（路由），迁移 0070。
+
+- **发现**：`/mcp` 的 401 带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`；受保护资源元数据（RFC 9728）在该路径和根路径都提供；授权服务器元数据（RFC 8414）在 `/.well-known/oauth-authorization-server`。issuer = `server.public_url`（未配置时取请求的 scheme + Host），resource = `<base>/mcp`。
+- **客户端注册**三种：Client ID Metadata Documents（`https://` URL 作 client_id，服务端抓取元数据，只连公网地址、64 KiB、5 秒、不跟随重定向、缓存 10 分钟；规范 2026-07-28 起推荐的方式，Claude Code 与 Codex 实测都用它）、动态注册 RFC 7591（规范已标为 deprecated，但保留兼容；可关闭、按 IP 限速、30 天未使用自动删除）、内置公开客户端 `quipu-cli`（`quipu login` 用，只允许 loopback 回调）。
+- **授权码 + PKCE**：只支持 `response_type=code`、`S256`；redirect_uri 必须精确匹配注册值，loopback http 可换端口（RFC 8252），其他必须 https；client 或 redirect_uri 不可信时只显示错误页、绝不重定向（防开放重定向）；授权响应带 `iss`（RFC 9207）；`resource`（RFC 8707）必须是本服务的 `/mcp`，缺省时按它处理（Codex 实测不发 `resource`）。
+- **同意页**：服务端渲染的 `html/template`（不放进 `web/` SPA，避免和 Web UI 的开发冲突；套用 Web UI 的配色变量，CSS 是独立文件，无内联脚本）。未登录先到 `/oauth/login`（同一会话 Cookie，双提交 CSRF Cookie，登录限速，`return` 只允许 `/oauth/authorize?…`）。同意表单用会话的 CSRF token 并拒绝跨站提交；`Content-Security-Policy: frame-ancestors 'none'` + `X-Frame-Options: DENY` 防点击劫持，`form-action` 只放行本站和该客户端的 redirect origin。用户选择：新建 Agent 或绑定已有 Agent；project（默认个人 project）；权限位（默认 read+inject，写入类需勾选）。绑定已有 Agent 时只给选中的 project 增加权限位，不削减原有 grant。
+- **令牌**：access token（`qpa_`，默认 1 小时）、refresh token（`qpr_`，默认 90 天未用过期）、授权码（`qpc_`，2 分钟、单次）都是不透明随机串，只存 SHA-256。refresh 每次轮换；同一授权码派生的 token 是一个 family，已轮换的 refresh token 或已兑换的授权码再次出现即判为泄露，吊销整个 family 并审计（`oauth.refresh_replay` / `oauth.code_replay`）。access token 只在 `/mcp` 有效（audience 校验），`/v1` 不接受，防止 token 被挪作他用。
+- **管理**：`GET /v1/agents/{id}/oauth-grants` 列出授权（客户端、scope、活跃 token 数、最后使用），`DELETE` 立即吊销授权及其 token；`/oauth/revoke`（RFC 7009）吊销 token 链。Web 页面留到以后。
+- **审计**：注册、同意/拒绝、签发、刷新、吊销、重放检测、agent key 签发全部写 `audit_log`。
+
 
 ---
 
@@ -535,7 +557,8 @@ quipu doctor                       检查配置、连通性、索引一致性
 | 越权读取 | 检索结果回到 SQLite 复核；Grant 与角色权限取交集；权限相关代码有专门的测试覆盖 |
 | API Key 泄露 | 只存哈希；可随时吊销；支持过期时间；记录最后使用时间；Web 上标出长期未使用的 Key |
 | Web 漏洞 | 按 OWASP ASVS 实现：密码用 argon2id，会话 Cookie 设置 HttpOnly / Secure / SameSite，CSRF Token，登录限速，记忆正文按纯文本或消毒后的 Markdown 渲染 |
-| SSRF（Provider 的 base_url） | 只有管理员能配置 Provider；可选的内网地址白名单 |
+| OAuth 授权被滥用（钓鱼客户端、授权码截获、token 泄露、点击劫持） | 同意页显示客户端名与回调地址（loopback 额外提示），默认只读；PKCE S256 强制；redirect_uri 精确匹配；授权码单次 2 分钟；refresh 轮换 + 重放吊销整条链；token 绑定 audience；CSRF + `frame-ancestors 'none'`；注册与 token 请求限速；全部写审计（9.4） |
+| SSRF（Provider 的 base_url；OAuth 客户端元数据 URL） | 只有管理员能配置 Provider；可选的内网地址白名单；抓取 Client ID Metadata Document 时拒绝私有、回环、链路本地地址，不跟随重定向，限 64 KiB / 5 秒 |
 | 数据外泄（导出） | 导出只允许用户（Agent Key 403），只含有 read 权限的 Project，不含 Agent Key 和 Provider 秘钥，并写入审计日志 |
 | 越权管理团队 | 只有 owner 能动 owner 角色；最后一个 owner 不可移除；邀请码一次性、有有效期、只存哈希 |
 
@@ -588,6 +611,13 @@ quipu doctor                       检查配置、连通性、索引一致性
 - **MCP 会话关联**：Codex 的 `tools/call` 在 `_meta["x-codex-turn-metadata"]` 里带 `session_id`，`memory_add` 据此关联 hook 会话（repo、branch、`source.session_id`）。Claude Code 的 `_meta` 只有 `claudecode/toolUseId`，模型不传 `repo` 时 `memory_add` 写成无 scope 的记忆（实测一次）；后续可以按 cwd 匹配最近的 hook 会话来补齐。
 - **降级**：服务端不可用时两家都正常工作（实测：Codex 3.1 s、Claude Code 2.0 s 完成一次 `exec`/`-p`，hook 显示 Completed、stderr 无 hook 报错，错误只在 `~/.quipu/hook.log`）；Codex 自己的 MCP 客户端会在 stderr 打印连接失败。
 - hooks 不可用或不可靠的 harness（目前是 Cursor）降级为"仅 MCP"：在规则文件里引导模型先调用 `memory_search`。
+
+### 11.1 多台机器（v1.0，issue #31）
+
+- **共用服务端，不做同步**：一个人的多台机器（或一个团队）共用一个 Quipu 服务端（个人 VPS 或团队服务器，HTTPS，部署清单见 deploy.md）。同步方案（多主复制、冲突合并）与"透明、可审计、单一事实来源"的定位相悖，也会让审核队列和版本历史分叉，所以不做。
+- **每台机器一个 Agent**：hook 客户端和 MCP 都指向这个服务端，按机器（必要时按 harness）用各自的 Agent 和 Key，便于区分来源、单独吊销。服务端不可用时 hook 静默放行（已有行为），MCP 工具调用失败由 harness 报告。
+- **`quipu login <url>`**：内置客户端 `quipu-cli` 走 OAuth 授权码 + PKCE（loopback `127.0.0.1` 回调，打开浏览器，打不开就打印 URL；SSH 场景用 `--no-browser --port N` 配合端口转发），同意页上选择新建或绑定 Agent、project 和权限，并勾选"为本机 hook 客户端签发 API Key"（scope `agent_key`，只有 `quipu-cli` 能申请）。CLI 用 access token 调 `POST /oauth/agent-key` 换取该 Agent 的长期 API Key（每个授权一次），随后吊销这条 OAuth token 链，把 Key 写进 `~/.quipu/client.toml` 的 `[profiles.<名字>]` 并设为当前 profile（`--profile` 指定名字，默认取服务端主机名；`QUIPU_PROFILE` 临时切换）。`quipu install <harness>` 默认使用当前 profile 的 URL 和 Key；`quipu logout` 通过 `/oauth/revoke` 吊销 Key 并删除 profile；`--api-key-stdin` 可直接保存在 Web UI 创建的 Key。
+- **为什么 hook 用 API Key 而不是 OAuth token**：hook 是短命、并发、不能交互的进程。若存 OAuth token，refresh token 每次轮换都要写回 client.toml，多个 hook 进程同时刷新时会用同一个旧 refresh token——这正是服务端的重放检测要拦截的情形，会吊销整条链，hook 随之全部失效；而每台机器一把可吊销的 Key 没有这些问题，hook 路径也保持零额外请求。harness 的 MCP 连接属于 harness 自己，可以用 OAuth（`--mcp-auth oauth`，由 harness 存储和刷新 token），也可以用同一把 Key（`QUIPU_API_KEY`）。
 
 ---
 
@@ -716,6 +746,6 @@ quipu/
 1. ~~**记忆衰减**~~：已决定（2026-11-30）——project 策略 `decay = off|flag|demote`，默认 `flag`（只标记 stale），`demote` 每天把 stale 的 agent 记忆降为 manual（有版本、可恢复），人确认过的只标记。见 4.5 节。
 2. ~~**个人记忆提升为团队记忆**~~：已决定（2026-11-29）——复制到团队 Project，新记忆 `trust=human` 并记录 `promoted_from`，原记忆保留并标记、可选归档；Agent 不能提升，只能提议。见 3.4 节。
 3. ~~**会话片段保留**~~（已决，M4）：原始片段（已脱敏）默认保留 7 天，`[capture] retain_days` 可配；`[capture] retain = "none"` 时提炼完成后立即删除原文，只保留记忆和来源摘录。来源摘录随记忆长期保存，但必须经过秘钥脱敏。见 7.2、10.2。
-4. **多实例同步**：个人在多台机器上使用时，是共用一个服务端，还是需要同步机制？
+4. ~~**多实例同步**~~：已决定（2026-11-30，issue #31）——多台机器共用同一个服务端（个人 VPS 或团队服务器，经 HTTPS 访问），不做数据同步；每台机器（或每个 harness）是各自的 Agent、各自的 Key；`quipu login <url>` 为本机取得凭据并写入 client.toml 的命名 profile。见 11.1。
 5. **默认 Embedding 模型**：Embedding 改为调用 provider（openai 兼容 / gemini），不再内置本地模型；默认推荐哪个模型和维度，需要通过中英文检索评测来决定。
 6. ~~**关系**~~：已决定（2026-11-30）——`memory_relations` 表，类型 `supersedes | related | contradicts`；被取代的记忆不注入、检索降权；不做图数据库。见 4.4 节。

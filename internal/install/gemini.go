@@ -65,9 +65,11 @@ func planGemini(o *Options, remove bool) (*Plan, error) {
 	} else {
 		srv := NewObject()
 		srv.Set("httpUrl", o.ServerURL+"/mcp")
-		hdr := NewObject()
-		hdr.Set("Authorization", "Bearer $"+o.KeyEnv)
-		srv.Set("headers", hdr)
+		if !o.oauthMCP() {
+			hdr := NewObject()
+			hdr.Set("Authorization", "Bearer $"+o.KeyEnv)
+			srv.Set("headers", hdr)
+		}
 		// trust skips confirmation for every tool of the server, so it is
 		// only set when writes are pre-approved too.
 		srv.Set("trust", o.ApproveWrites)
@@ -87,9 +89,12 @@ func planGemini(o *Options, remove bool) (*Plan, error) {
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: []string{path},
 			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin}
-		p.Notes = append(p.Notes,
-			fmt.Sprintf("Gemini CLI expands $%s in the MCP headers; export it in the shell that starts gemini.", o.KeyEnv),
-			"Gemini CLI runs hooks only in trusted folders (headless: GEMINI_CLI_TRUST_WORKSPACE=true or --skip-trust).")
+		if o.oauthMCP() {
+			p.Notes = append(p.Notes, "MCP uses OAuth: Gemini CLI discovers Quipu's authorization server on the first 401; authenticate with /mcp auth quipu.")
+		} else {
+			p.Notes = append(p.Notes, fmt.Sprintf("Gemini CLI expands $%s in the MCP headers; export it in the shell that starts gemini.", o.KeyEnv))
+		}
+		p.Notes = append(p.Notes, "Gemini CLI runs hooks only in trusted folders (headless: GEMINI_CLI_TRUST_WORKSPACE=true or --skip-trust).")
 		if !o.ApproveWrites {
 			p.Notes = append(p.Notes, "Gemini CLI asks before each Quipu tool call (per-server trust only); --approve-writes sets trust=true.")
 		}

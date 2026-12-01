@@ -20,8 +20,12 @@ info:
       tried first) or the Web session cookie `quipu_session`. With the cookie,
       every request other than GET/HEAD/OPTIONS must send `X-CSRF-Token` with
       the `csrf_token` returned by login or `GET /v1/auth/me`; otherwise 403
-      `csrf_failed`. The cookie is only accepted under `/v1`; `/mcp` only
-      takes API keys.
+      `csrf_failed`. The cookie is only accepted under `/v1`; `/mcp` takes
+      API keys and OAuth access tokens (`qpa_…`, see the `oauth` tag), which
+      in turn are refused under `/v1`.
+    - The OAuth authorization server for MCP clients lives outside `/v1`
+      (`/.well-known/oauth-*`, `/oauth/*`); it is part of this contract and
+      uses OAuth's own error format (`{"error","error_description"}`).
     - Errors are `{"error":{"code","message","field?"}}`. `field` names the
       request field a validation error refers to. Codes and statuses:
       `invalid_argument` 400, `invalid_json` 400/415, `unauthenticated` 401,
@@ -80,6 +84,12 @@ tags:
     description: The audit log.
   - name: import-export
     description: Import and export of memories.
+  - name: oauth
+    description: |
+      The built-in OAuth 2.1 authorization server for MCP clients (outside
+      `/v1`): metadata, client registration, authorization, tokens,
+      revocation, and the management of an agent's OAuth authorizations.
+      OAuth access tokens are only accepted by `/mcp` and `/oauth/agent-key`.
   - name: stats
     description: |
       Usage statistics for people (agents get 403). All three take
@@ -1696,6 +1706,279 @@ paths:
               schema: {type: string, contentMediaType: application/zip}
         default: {$ref: "#/components/responses/Error"}
 
+  # ---------------------------------------------------------------- oauth
+  /v1/agents/{id}/oauth-grants:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [oauth]
+      operationId: listAgentOAuthGrants
+      summary: List an agent's OAuth authorizations
+      description: |
+        Users only (the agent's owner). Every consent given on the OAuth
+        consent page that maps a client to this agent, newest first, with the
+        approved scope and the number of live (unexpired, unrevoked, unrotated)
+        tokens. Revoked authorizations stay listed with `revoked_at`.
+      responses:
+        "200":
+          description: Authorizations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/OAuthGrant"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{id}/oauth-grants/{grant_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+      - {name: grant_id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [oauth]
+      operationId: revokeAgentOAuthGrant
+      summary: Revoke an OAuth authorization
+      description: |
+        Users only. Revokes the authorization and every access and refresh
+        token issued under it, immediately (the client must sign in again).
+        An API key issued through it by `quipu login` is a separate credential
+        and stays valid; revoke it under `/v1/agents/{id}/keys`.
+      responses:
+        "204": {description: Revoked.}
+        default: {$ref: "#/components/responses/Error"}
+
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [oauth]
+      operationId: getProtectedResourceMetadata
+      summary: Protected resource metadata of the MCP endpoint (RFC 9728)
+      description: |
+        Public. Describes `/mcp` as an OAuth protected resource. `resource` is
+        `<base>/mcp`, where the base is `server.public_url` or, when unset,
+        the request's scheme and `Host`. A `401` from `/mcp` points here with
+        `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`.
+        404 when `oauth.enabled` is false.
+      security: []
+      responses:
+        "200":
+          description: The metadata.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthResourceMetadata"}
+        default: {$ref: "#/components/responses/Error"}
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [oauth]
+      operationId: getProtectedResourceMetadataMCP
+      summary: Protected resource metadata at the MCP endpoint's path (RFC 9728 §3.1)
+      description: Public. Same document as `/.well-known/oauth-protected-resource`.
+      security: []
+      responses:
+        "200":
+          description: The metadata.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthResourceMetadata"}
+        default: {$ref: "#/components/responses/Error"}
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [oauth]
+      operationId: getAuthorizationServerMetadata
+      summary: Authorization server metadata (RFC 8414)
+      description: |
+        Public. The issuer is the base URL (see above). Only the
+        authorization code grant with PKCE `S256` and refresh tokens are
+        supported; `registration_endpoint` is omitted when
+        `oauth.dynamic_registration` is false.
+      security: []
+      responses:
+        "200":
+          description: The metadata.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthServerMetadata"}
+        default: {$ref: "#/components/responses/Error"}
+  /oauth/register:
+    post:
+      tags: [oauth]
+      operationId: registerOAuthClient
+      summary: Dynamic client registration (RFC 7591)
+      description: |
+        Public; disabled (403 `access_denied`) when
+        `oauth.dynamic_registration` is false, and limited per client IP
+        (`oauth.registration_rate` per hour, then 429 `too_many_requests`).
+        Redirect URIs must be `https`, or `http` on a loopback address
+        (`127.0.0.1`, `[::1]`, `localhost`), whose port may then vary at
+        authorization time (RFC 8252). The server always grants
+        `authorization_code` and `refresh_token`. `client_secret_basic` and
+        `client_secret_post` clients get a `client_secret`; `none` (the
+        default) is a public client. Unused registrations are deleted after
+        30 days. Errors use the OAuth format.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OAuthClientRegistration"}
+      responses:
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthClientRegistered"}
+        default: {$ref: "#/components/responses/OAuthError"}
+  /oauth/authorize:
+    get:
+      tags: [oauth]
+      operationId: authorize
+      summary: Authorization endpoint (sign-in and consent page)
+      description: |
+        Public; HTML for a browser. Validates the request first: an unknown
+        `client_id` or a `redirect_uri` that is not registered for the client
+        shows an error page and never redirects. Other errors redirect to
+        the client with `error`, `state` and `iss`. Without a Web session the
+        browser is sent to a sign-in page first and comes back. The consent
+        page shows the client, its redirect URI and the requested scope, and
+        lets the user pick the agent (new, or an existing one), the projects
+        and the permissions (`read` and `inject` preselected; `write`,
+        `update`, `delete` only when ticked). On approval the browser is
+        redirected (303) to `redirect_uri?code=…&state=…&iss=<issuer>`
+        (RFC 9207); the code is single use and expires after 2 minutes.
+        The page sends `Content-Security-Policy: frame-ancestors 'none'` and
+        `X-Frame-Options: DENY`.
+      security: []
+      parameters:
+        - {name: response_type, in: query, required: true, schema: {type: string, enum: [code]}}
+        - {name: client_id, in: query, required: true, description: "A registered client id, `quipu-cli`, or an https URL of a Client ID Metadata Document.", schema: {type: string}}
+        - {name: redirect_uri, in: query, description: Required unless exactly one is registered., schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code_challenge, in: query, required: true, description: "PKCE: base64url SHA-256 of the code verifier.", schema: {type: string}}
+        - {name: code_challenge_method, in: query, required: true, schema: {type: string, enum: [S256]}}
+        - {name: scope, in: query, description: "Space separated: read inject write update delete (agent_key for quipu-cli only). Default read inject.", schema: {type: string}}
+        - {name: resource, in: query, description: "RFC 8707: must be `<base>/mcp` (the default).", schema: {type: string}}
+        - {name: quipu_agent, in: query, description: Suggested name for a new agent (quipu-cli only)., schema: {type: string}}
+      responses:
+        "200":
+          description: The consent page.
+          content:
+            text/html:
+              schema: {type: string}
+        "302":
+          description: To the sign-in page, or back to the client with an error.
+        "400":
+          description: Unknown client or unregistered redirect URI (an HTML error page).
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      tags: [oauth]
+      operationId: authorizeDecision
+      summary: Submit the consent decision
+      description: |
+        Public, but needs the Web session cookie and the session's CSRF token
+        in the `csrf` field; cross-site posts (`Sec-Fetch-Site`, `Origin`) are
+        refused. The authorization request parameters are repeated as form
+        fields and validated again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/OAuthConsentForm"}
+      responses:
+        "303":
+          description: Back to the client with `code` (or `error=access_denied`), `state` and `iss`.
+        "400":
+          description: Invalid choice (the consent page again, with the message).
+          content:
+            text/html:
+              schema: {type: string}
+        "403":
+          description: CSRF check failed.
+          content:
+            text/html:
+              schema: {type: string}
+  /oauth/token:
+    post:
+      tags: [oauth]
+      operationId: token
+      summary: Token endpoint
+      description: |
+        Public (client authentication: `none` with `client_id`,
+        `client_secret_basic` or `client_secret_post`). Grants:
+
+        - `authorization_code`: needs `code`, `redirect_uri` (as in the
+          request), `code_verifier` (PKCE S256) and optionally `resource`.
+          Redeeming a code twice fails and revokes the tokens issued for it.
+        - `refresh_token`: rotates the refresh token. Presenting an already
+          rotated refresh token is treated as theft: the whole chain (every
+          access and refresh token issued from the same code) is revoked.
+          `scope` may only narrow the scope.
+
+        Access tokens (`qpa_…`) are opaque, valid for
+        `oauth.access_token_ttl` (default 1 h) and bound to `<base>/mcp`;
+        refresh tokens (`qpr_…`) for `oauth.refresh_token_ttl` (default 90 days)
+        after their last use. Only SHA-256 hashes are stored. Failed requests
+        are rate limited per client IP. Errors use the OAuth format
+        (`invalid_request`, `invalid_client` 401, `invalid_grant`,
+        `invalid_target`, `invalid_scope`, `unsupported_grant_type`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/OAuthTokenRequest"}
+      responses:
+        "200":
+          description: Tokens.
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthTokenResponse"}
+        default: {$ref: "#/components/responses/OAuthError"}
+  /oauth/revoke:
+    post:
+      tags: [oauth]
+      operationId: revokeToken
+      summary: Token revocation (RFC 7009)
+      description: |
+        Public. Revoking a refresh token revokes its whole chain; an access
+        token only itself. An agent API key (`qp_…`) may be revoked here by
+        whoever holds it (`quipu logout`), without client authentication.
+        Unknown tokens and other clients' tokens are answered with 200 too.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/OAuthRevokeRequest"}
+      responses:
+        "200": {description: Revoked (or nothing to revoke).}
+        default: {$ref: "#/components/responses/OAuthError"}
+  /oauth/agent-key:
+    post:
+      tags: [oauth]
+      operationId: issueAgentKey
+      summary: Exchange an OAuth token for the agent's API key (quipu login)
+      description: |
+        Needs an OAuth access token of the built-in `quipu-cli` client whose
+        approved scope includes `agent_key`. Creates a long-lived API key of
+        the token's agent for this machine's hook client, once per
+        authorization (403 afterwards). API keys and Web sessions are refused.
+      security: [{oauthToken: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OAuthAgentKeyRequest"}
+      responses:
+        "201":
+          description: The key, shown once.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OAuthAgentKey"}
+        default: {$ref: "#/components/responses/Error"}
+
 components:
   securitySchemes:
     apiKey:
@@ -1708,6 +1991,11 @@ components:
       in: cookie
       name: quipu_session
       description: Web session from `POST /v1/auth/login`. Non-GET requests also need the `X-CSRF-Token` header.
+    oauthToken:
+      type: http
+      scheme: bearer
+      bearerFormat: qpa_<access token>
+      description: An OAuth access token from `POST /oauth/token` (audience `<base>/mcp`). Accepted by `/mcp` and `/oauth/agent-key` only.
 
   headers:
     Redacted:
@@ -1801,6 +2089,11 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorResponse"}
+    OAuthError:
+      description: An OAuth error (RFC 6749 §5.2).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/OAuthError"}
     MemoryOK:
       description: The memory after the change.
       content:
@@ -3131,3 +3424,161 @@ components:
         extraction_by_model: {type: array, items: {$ref: "#/components/schemas/ExtractionStats"}}
         extraction_series: {type: array, items: {$ref: "#/components/schemas/ExtractionDay"}}
         providers: {$ref: "#/components/schemas/ProviderStats"}
+
+    # ---- oauth
+    OAuthError:
+      type: object
+      required: [error]
+      description: An OAuth error (RFC 6749 §5.2), used by the `/oauth/*` endpoints except `/oauth/agent-key`.
+      properties:
+        error: {type: string, description: "`invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`, `invalid_scope`, `unsupported_grant_type`, `invalid_redirect_uri`, `invalid_client_metadata`, `access_denied`, `too_many_requests`, `server_error`."}
+        error_description: {type: string}
+    OAuthResourceMetadata:
+      type: object
+      required: [resource, authorization_servers, scopes_supported, bearer_methods_supported, resource_name]
+      properties:
+        resource: {type: string, description: "`<base>/mcp`"}
+        authorization_servers: {type: array, items: {type: string}}
+        scopes_supported: {type: array, items: {type: string}}
+        bearer_methods_supported: {type: array, items: {type: string}}
+        resource_name: {type: string}
+        resource_documentation: {type: string}
+    OAuthServerMetadata:
+      type: object
+      required: [issuer, authorization_endpoint, token_endpoint, revocation_endpoint, scopes_supported, response_types_supported,
+        response_modes_supported, grant_types_supported, token_endpoint_auth_methods_supported,
+        revocation_endpoint_auth_methods_supported, code_challenge_methods_supported,
+        authorization_response_iss_parameter_supported, client_id_metadata_document_supported]
+      properties:
+        issuer: {type: string}
+        authorization_endpoint: {type: string}
+        token_endpoint: {type: string}
+        registration_endpoint: {type: string}
+        revocation_endpoint: {type: string}
+        scopes_supported: {type: array, items: {type: string}}
+        response_types_supported: {type: array, items: {type: string}}
+        response_modes_supported: {type: array, items: {type: string}}
+        grant_types_supported: {type: array, items: {type: string}}
+        token_endpoint_auth_methods_supported: {type: array, items: {type: string}}
+        revocation_endpoint_auth_methods_supported: {type: array, items: {type: string}}
+        code_challenge_methods_supported: {type: array, items: {type: string}}
+        authorization_response_iss_parameter_supported: {type: boolean}
+        client_id_metadata_document_supported: {type: boolean}
+        service_documentation: {type: string}
+    OAuthClientRegistration:
+      type: object
+      required: [redirect_uris]
+      description: RFC 7591 client metadata. Unknown fields are ignored.
+      properties:
+        redirect_uris: {type: array, items: {type: string}, maxItems: 10}
+        client_name: {type: string}
+        client_uri: {type: string}
+        grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        response_types: {type: array, items: {type: string, enum: [code]}}
+        token_endpoint_auth_method: {type: string, enum: [none, client_secret_basic, client_secret_post]}
+        scope: {type: string}
+        software_id: {type: string}
+        software_version: {type: string}
+        application_type: {type: string}
+    OAuthClientRegistered:
+      type: object
+      required: [client_id, client_id_issued_at, redirect_uris, grant_types, response_types, token_endpoint_auth_method]
+      properties:
+        client_id: {type: string}
+        client_secret: {type: string, description: "Only for client_secret_* methods; shown once."}
+        client_id_issued_at: {type: integer}
+        client_secret_expires_at: {type: integer, description: 0 (never).}
+        redirect_uris: {type: array, items: {type: string}}
+        client_name: {type: string}
+        client_uri: {type: string}
+        grant_types: {type: array, items: {type: string}}
+        response_types: {type: array, items: {type: string}}
+        token_endpoint_auth_method: {type: string}
+        scope: {type: string}
+        software_id: {type: string}
+        software_version: {type: string}
+    OAuthConsentForm:
+      type: object
+      required: [csrf, action, response_type, client_id, code_challenge, code_challenge_method]
+      description: The consent page's form; the authorization request parameters are repeated.
+      properties:
+        csrf: {type: string}
+        action: {type: string, enum: [approve, deny]}
+        agent_mode: {type: string, enum: [new, existing]}
+        agent_name: {type: string}
+        agent_id: {type: string}
+        project: {type: array, items: {type: string}}
+        perm: {type: array, items: {type: string, enum: [read, inject, write, update, delete]}}
+        agent_key: {type: string, enum: ["1"]}
+        response_type: {type: string}
+        client_id: {type: string}
+        redirect_uri: {type: string}
+        state: {type: string}
+        code_challenge: {type: string}
+        code_challenge_method: {type: string}
+        scope: {type: string}
+        resource: {type: string}
+        quipu_agent: {type: string}
+    OAuthTokenRequest:
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type: {type: string, enum: [authorization_code, refresh_token]}
+        code: {type: string}
+        redirect_uri: {type: string}
+        code_verifier: {type: string}
+        refresh_token: {type: string}
+        scope: {type: string}
+        resource: {type: string}
+        client_id: {type: string}
+        client_secret: {type: string}
+    OAuthTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: {type: string, description: "qpa_…"}
+        token_type: {type: string, enum: [Bearer]}
+        expires_in: {type: integer}
+        refresh_token: {type: string, description: "qpr_…"}
+        scope: {type: string}
+    OAuthRevokeRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string}
+        token_type_hint: {type: string, description: "`access_token`, `refresh_token` or `api_key`; ignored."}
+        client_id: {type: string}
+        client_secret: {type: string}
+    OAuthAgentKeyRequest:
+      type: object
+      properties:
+        name: {type: string, description: "Label of the new key (default `quipu login`)."}
+    OAuthAgentKey:
+      type: object
+      required: [api_key, key_id, agent_id, agent_name, user_id, username, created_at]
+      properties:
+        api_key: {type: string, description: "qp_…, shown once."}
+        key_id: {type: string}
+        agent_id: {type: string}
+        agent_name: {type: string}
+        user_id: {type: string}
+        username: {type: string}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    OAuthGrant:
+      type: object
+      required: [id, agent_id, client_id, client_name, client_kind, redirect_uri, scope, resource, active_tokens, created_at]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        client_id: {type: string}
+        client_name: {type: string}
+        client_kind: {type: string, enum: [builtin, dynamic, metadata_document]}
+        client_uri: {type: string}
+        redirect_uri: {type: string}
+        scope: {type: array, items: {type: string}}
+        resource: {type: string}
+        active_tokens: {type: integer}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        last_used_at: {$ref: "#/components/schemas/Timestamp"}
+        key_issued_at: {$ref: "#/components/schemas/Timestamp"}
+        revoked_at: {$ref: "#/components/schemas/Timestamp"}

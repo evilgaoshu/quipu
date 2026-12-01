@@ -86,6 +86,9 @@ type Route struct {
 	Public bool
 	// Deprecated routes answer with Deprecation (and Sunset) headers.
 	Deprecated bool
+	// Internal routes serve the server-rendered Web pages (sign-in form,
+	// stylesheet) and are not part of the documented interface.
+	Internal bool
 }
 
 // Routes returns the routes registered so far, sorted by path then method.
@@ -135,6 +138,7 @@ func (r *Router) App() *app.App { return r.app }
 
 type routeOptions struct {
 	public     bool
+	internal   bool
 	deprecated *Deprecation
 }
 
@@ -143,6 +147,11 @@ type RouteOption func(*routeOptions)
 
 // Public marks a route as not requiring authentication.
 func Public() RouteOption { return func(o *routeOptions) { o.public = true } }
+
+// Internal marks a route as a Web page or asset outside the documented
+// interface (docs/compatibility.md: the Web UI is not public); the contract
+// test skips it.
+func Internal() RouteOption { return func(o *routeOptions) { o.internal = true } }
 
 // Deprecation describes a deprecated route (docs/compatibility.md).
 type Deprecation struct {
@@ -210,7 +219,7 @@ func (r *Router) HandleHTTP(pattern string, h http.Handler, opts ...RouteOption)
 	}
 	r.mux.Handle(pattern, h)
 	r.mu.Lock()
-	r.routes = append(r.routes, Route{Method: method, Path: path, Public: o.public, Deprecated: o.deprecated != nil})
+	r.routes = append(r.routes, Route{Method: method, Path: path, Public: o.public, Deprecated: o.deprecated != nil, Internal: o.internal})
 	r.mu.Unlock()
 }
 

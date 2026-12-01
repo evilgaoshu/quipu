@@ -6,7 +6,7 @@ Quipu follows [Semantic Versioning](https://semver.org/). From 1.0 on, every 1.x
 
 | Interface | Frozen for 1.x | Machine-checked by |
 |---|---|---|
-| **REST API** under `/v1` | paths and methods, request fields and query parameters, response fields and their types, status codes, error `code` values, which routes need authentication, the documented headers (`Authorization`, `X-CSRF-Token`, `Quipu-Api-Version`, `X-Quipu-Redacted`, `Deprecation`, `Sunset`) | [`openapi.yaml`](openapi.yaml), compared with the registered routes and Go types on every change |
+| **REST API** under `/v1`, and the OAuth authorization server for MCP clients (`/.well-known/oauth-*`, `/oauth/*`, except the sign-in and consent pages' HTML) | paths and methods, request fields and query parameters, response fields and their types, status codes, error `code` values, which routes need authentication, the documented headers (`Authorization`, `X-CSRF-Token`, `Quipu-Api-Version`, `X-Quipu-Redacted`, `Deprecation`, `Sunset`) | [`openapi.yaml`](openapi.yaml), compared with the registered routes and Go types on every change |
 | **MCP tools** at `/mcp` | tool names, parameter names and types, which parameters are required, output fields | `internal/contract/testdata/mcp-tools.golden.json` |
 | **CLI** | command and subcommand names, positional arguments, flag names, shorthands and types, exit status 0 on success and non-zero on failure, the fields of `--json` output | `internal/contract/testdata/cli-commands.golden.json` |
 | **Configuration** | keys of `config.toml` and `client.toml`, the `QUIPU_*` environment variables and their meaning ([configuration reference](configuration.md)) | review |
@@ -86,7 +86,7 @@ Never remove a version from the list.
 
 The tests in `internal/contract` fail when the code and the recorded interfaces disagree:
 
-- `TestRESTRoutesMatchOpenAPI` enumerates every route registered under `/v1` (and `/healthz`) and compares it with `docs/openapi.yaml` in both directions, including whether it needs authentication (`security: []` marks public operations) and whether it is deprecated. `TestOpenAPISchemasMatchGoTypes` compares the properties of the component schemas with the JSON fields of the Go types that produce them.
+- `TestRESTRoutesMatchOpenAPI` enumerates every route registered under `/v1`, `/oauth/` and `/.well-known/` (and `/healthz`; routes marked `api.Internal()`, such as the sign-in page and its stylesheet, are skipped) and compares it with `docs/openapi.yaml` in both directions, including whether it needs authentication (`security: []` marks public operations) and whether it is deprecated. `TestOpenAPISchemasMatchGoTypes` compares the properties of the component schemas with the JSON fields of the Go types that produce them.
 - `TestRESTRoutesGolden`, `TestMCPToolsGolden` and `TestCLICommandTreeGolden` compare the route list, the MCP tools (names, input and output schemas) and the CLI command tree (commands, usage, flags) with the files in `internal/contract/testdata/`.
 
 When you add an endpoint, a tool, a command or a flag:
