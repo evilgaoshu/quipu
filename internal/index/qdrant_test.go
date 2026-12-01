@@ -23,9 +23,10 @@ import (
 // in memory (cosine distance, "must" filters of "match any" conditions,
 // set_payload batches that fail with 404 on a missing point like Qdrant).
 type fakeQdrant struct {
-	mu   sync.Mutex
-	key  string
-	cols map[string]*fakeCollection
+	mu           sync.Mutex
+	key          string
+	cols         map[string]*fakeCollection
+	searchParams []map[string]any // recorded per points/search call (nil when omitted)
 }
 
 type fakeCollection struct {
@@ -39,11 +40,25 @@ type fakePoint struct {
 	payload map[string]any
 }
 
-func newFakeQdrant(t *testing.T, key string) string {
+func newFakeQdrantServer(t *testing.T, key string) (*fakeQdrant, string) {
 	f := &fakeQdrant{key: key, cols: map[string]*fakeCollection{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return srv.URL
+	return f, srv.URL
+}
+
+func newFakeQdrant(t *testing.T, key string) string {
+	_, u := newFakeQdrantServer(t, key)
+	return u
+}
+
+func (f *fakeQdrant) lastSearchParams() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.searchParams) == 0 {
+		return nil
+	}
+	return f.searchParams[len(f.searchParams)-1]
 }
 
 func (f *fakeQdrant) reply(w http.ResponseWriter, status int, result any) {
@@ -184,6 +199,11 @@ func (f *fakeQdrant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.reply(w, 200, map[string]any{"points": out, "next_page_offset": nil})
 	case rest == "points/search":
+		var params map[string]any
+		if raw, ok := body["params"]; ok {
+			_ = json.Unmarshal(raw, &params)
+		}
+		f.searchParams = append(f.searchParams, params)
 		var vec []float32
 		var limit int
 		json.Unmarshal(body["vector"], &vec)
@@ -277,6 +297,179 @@ func TestQdrantNaming(t *testing.T) {
 	if _, err := index.NewQdrant(nil, index.QdrantOptions{URL: "localhost:6333"}, nil); err == nil {
 		t.Error("url without scheme accepted")
 	}
+	if _, err := index.NewQdrant(nil, index.QdrantOptions{URL: "http://127.0.0.1:6333", HNSWEf: -1}, nil); err == nil {
+		t.Error("negative hnsw_ef accepted")
+	}
+	if _, err := index.NewQdrant(nil, index.QdrantOptions{URL: "http://127.0.0.1:6333", ExactThreshold: -1}, nil); err == nil {
+		t.Error("negative exact_threshold accepted")
+	}
+}
+
+func TestQdrantSearchParams(t *testing.T) {
+	fk, url := newFakeQdrantServer(t, "")
+	e := newEnv(t)
+	ctx := context.Background()
+	log := slog.New(slog.DiscardHandler)
+
+	open := func(ef, exact int) index.Index {
+		t.Helper()
+		x, err := index.Open(e.st, config.IndexConfig{
+			Backend:              "qdrant",
+			QdrantURL:            url,
+			QdrantPrefix:         "quipu",
+			QdrantHNSWEf:         ef,
+			QdrantExactThreshold: exact,
+		}, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+
+	assertParams := func(label string, want map[string]any) {
+		t.Helper()
+		got := fk.lastSearchParams()
+		gb, _ := json.Marshal(got)
+		wb, _ := json.Marshal(want)
+		if string(gb) != string(wb) {
+			t.Errorf("%s: params = %s, want %s", label, gb, wb)
+		}
+	}
+
+	// Start with memories only in project A (projA = 100% of space).
+	m1 := e.insert(t, "a", "one")
+	m2 := e.insert(t, "a", "two")
+	x := open(0, config.DefaultQdrantExactThreshold)
+	s, err := x.EnsureSpace(ctx, modelA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Upsert(ctx, s.ID, []index.Item{
+		{MemoryID: m1.ID, ContentHash: m1.ContentHash, Vector: unit(1, 0, 0)},
+		{MemoryID: m2.ID, ContentHash: m2.ContentHash, Vector: unit(0, 1, 0)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single project holds 100% of vectors: broad search omits params.
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("all vectors in one project", nil)
+
+	// Add a memory to project B: now projA is a narrowed subset (2 of 3 <= 10000).
+	m3 := e.insert(t, "b", "three")
+	if _, err := x.Upsert(ctx, s.ID, []index.Item{
+		{MemoryID: m3.ID, ContentHash: m3.ContentHash, Vector: unit(0, 0, 1)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Narrowed project <= exactThreshold uses exact scan.
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("narrowed subset <= exact threshold", map[string]any{"exact": true})
+
+	// All projects (including duplicate IDs): broad search omits params.
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB, e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("all projects with duplicate id", nil)
+
+	// All projects + kind filter: narrowed! With total=3 <= 10000 uses exact.
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB}, Kinds: []string{"fact"}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("all projects + kind <= exact threshold", map[string]any{"exact": true})
+
+	// Narrowed subset > exactThreshold (threshold=1, projA has 2): auto-raised hnsw_ef.
+	xLowExact := open(0, 1)
+	if _, err := xLowExact.EnsureSpace(ctx, modelA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := xLowExact.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("narrowed > exact threshold (k=50)", map[string]any{"hnsw_ef": 512})
+
+	// Large k scales auto-raised hnsw_ef to 4*k.
+	if _, err := xLowExact.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 200); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("narrowed > exact threshold (k=200)", map[string]any{"hnsw_ef": 800})
+
+	// All projects + kind filter when total=3 > exactThreshold=1: auto-raised hnsw_ef.
+	if _, err := xLowExact.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB}, Kinds: []string{"fact"}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("all projects + kind > exact threshold", map[string]any{"hnsw_ef": 512})
+
+	// Exact disabled (0) + auto hnsw_ef (0): broad omits params, narrowed raises hnsw_ef.
+	xNoExact := open(0, 0)
+	if _, err := xNoExact.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("exact=0 broad", nil)
+	if _, err := xNoExact.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("exact=0 narrowed", map[string]any{"hnsw_ef": 512})
+
+	// Explicit hnsw_ef is always sent on HNSW searches (both broad and narrowed).
+	xExplicit := open(256, 0)
+	if _, err := xExplicit.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("explicit hnsw_ef broad", map[string]any{"hnsw_ef": 256})
+	if _, err := xExplicit.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("explicit hnsw_ef narrowed", map[string]any{"hnsw_ef": 256})
+
+	// Explicit hnsw_ef with exactThreshold enabled: broad uses explicit ef, narrow <= threshold uses exact.
+	xBoth := open(256, config.DefaultQdrantExactThreshold)
+	if _, err := xBoth.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA, e.projB}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("explicit hnsw_ef + exact: broad", map[string]any{"hnsw_ef": 256})
+	if _, err := xBoth.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 50); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("explicit hnsw_ef + exact: narrowed", map[string]any{"exact": true})
+
+	// Cache invalidation on SyncMetadata: moving m3 into projA makes projA 100% of space.
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET project_id = ? WHERE id = ?`, e.projA, m3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SyncMetadata(ctx, s.ID, []string{m3.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("after SyncMetadata moves m3 to projA", nil)
+
+	// Move m3 back to projB, then test Delete invalidation.
+	if _, err := e.st.Exec(ctx, `UPDATE memories SET project_id = ? WHERE id = ?`, e.projB, m3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SyncMetadata(ctx, s.ID, []string{m3.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("after SyncMetadata moves m3 back to projB", map[string]any{"exact": true})
+
+	// Cache invalidation on Delete: removing m3 makes projA 100% of space again.
+	if err := x.Delete(ctx, []string{m3.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	assertParams("after delete makes projA broad again", nil)
 }
 
 // runQdrantSuite exercises the Qdrant backend against a server (the fake,
@@ -285,7 +478,13 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	e := newEnv(t)
 	ctx := context.Background()
 	log := slog.New(slog.DiscardHandler)
-	cfg := config.IndexConfig{Backend: "qdrant", QdrantURL: url, QdrantKey: key, QdrantPrefix: prefix}
+	cfg := config.IndexConfig{
+		Backend:              "qdrant",
+		QdrantURL:            url,
+		QdrantKey:            key,
+		QdrantPrefix:         prefix,
+		QdrantExactThreshold: config.DefaultQdrantExactThreshold,
+	}
 	open := func() index.Index {
 		t.Helper()
 		x, err := index.Open(e.st, cfg, log)
@@ -335,6 +534,33 @@ func runQdrantSuite(t *testing.T, url, key, prefix string) {
 	}
 	if len(hits) != 2 || hits[0].MemoryID != m1.ID || hits[1].MemoryID != m2.ID || math.Abs(float64(hits[0].Score)-0.995) > 0.01 {
 		t.Fatalf("hits = %+v", hits)
+	}
+	// Verify explicit hnsw_ef and auto-raised filtered hnsw_ef against the
+	// server (both fake and real Qdrant accept these SearchParams).
+	for _, tc := range []struct {
+		name  string
+		ef    int
+		exact int
+	}{
+		{"explicit-ef", 256, 0},
+		{"auto-filtered-ef", 0, 1},
+		{"exact-fallback", 0, config.DefaultQdrantExactThreshold},
+	} {
+		qx, err := index.Open(e.st, config.IndexConfig{
+			Backend:              "qdrant",
+			QdrantURL:            url,
+			QdrantKey:            key,
+			QdrantPrefix:         prefix,
+			QdrantHNSWEf:         tc.ef,
+			QdrantExactThreshold: tc.exact,
+		}, log)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		h, err := qx.Search(ctx, s.ID, unit(1, 0.1, 0), index.Filter{ProjectIDs: []string{e.projA}}, 10)
+		if err != nil || len(h) != 2 || h[0].MemoryID != m1.ID || h[1].MemoryID != m2.ID {
+			t.Fatalf("%s search: hits=%+v err=%v", tc.name, h, err)
+		}
 	}
 	if hits, _ := x.Search(ctx, s.ID, unit(1, 0, 0), index.Filter{}, 10); len(hits) != 0 {
 		t.Error("empty filter must match nothing")

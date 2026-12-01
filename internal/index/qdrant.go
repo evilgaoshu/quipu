@@ -51,18 +51,43 @@ import (
 // exactly those memories; points whose payload is out of date (written by an
 // older version, or a missed update) are corrected.
 type Qdrant struct {
-	st     *store.Store
-	log    *slog.Logger
-	base   string
-	key    string
-	prefix string
-	http   *http.Client
+	st             *store.Store
+	log            *slog.Logger
+	base           string
+	key            string
+	prefix         string
+	hnswEf         int
+	exactThreshold int
+	http           *http.Client
 
 	mu sync.Mutex // serialises writes
 	// ready holds the collections reconciled by this process: their payload
 	// is complete, so searches may filter on kind, mode and trust there.
 	ready sync.Map
+
+	// counts caches per-project vector counts per space (from SQLite
+	// bookkeeping rows) so Search can pick selectivity-aware Qdrant params
+	// without querying SQLite on every call. Never holds mu.
+	countsMu sync.RWMutex
+	counts   map[int64]*spaceCounts
 }
+
+type spaceCounts struct {
+	total     int
+	byProject map[string]int
+	at        time.Time
+}
+
+const (
+	// defaultFilteredHNSWEf is the minimum params.hnsw_ef sent automatically
+	// when HNSWEf is 0 (auto) and a search is narrowed by filters but exceeds
+	// ExactThreshold.
+	defaultFilteredHNSWEf = 512
+
+	// spaceCountsTTL bounds how long cached per-project counts are reused
+	// before refreshing from SQLite (external processes may write).
+	spaceCountsTTL = 30 * time.Second
+)
 
 // payloadIndexes are the payload fields with a keyword index: the fields
 // that searches filter on.
@@ -89,6 +114,14 @@ type QdrantOptions struct {
 	APIKey string
 	// Prefix of collection names (default "quipu").
 	Prefix string
+	// HNSWEf sets params.hnsw_ef on HNSW searches. 0 (default) leaves
+	// broad searches at Qdrant's default and automatically raises hnsw_ef
+	// on narrowed filtered HNSW searches.
+	HNSWEf int
+	// ExactThreshold enables params.exact = true on narrowed filtered
+	// searches when the filtered projects hold at most this many vectors.
+	// 0 disables exact fallback.
+	ExactThreshold int
 	// HTTPClient overrides the client (tests); Timeout applies otherwise.
 	HTTPClient *http.Client
 	Timeout    time.Duration
@@ -110,6 +143,12 @@ func NewQdrant(st *store.Store, opts QdrantOptions, log *slog.Logger) (*Qdrant, 
 	if strings.Contains(opts.Prefix, "/") {
 		return nil, fmt.Errorf("index: qdrant collection prefix %q must not contain '/'", opts.Prefix)
 	}
+	if opts.HNSWEf < 0 {
+		return nil, fmt.Errorf("index: qdrant_hnsw_ef %d must be >= 0", opts.HNSWEf)
+	}
+	if opts.ExactThreshold < 0 {
+		return nil, fmt.Errorf("index: qdrant_exact_threshold %d must be >= 0", opts.ExactThreshold)
+	}
 	c := opts.HTTPClient
 	if c == nil {
 		t := opts.Timeout
@@ -118,7 +157,17 @@ func NewQdrant(st *store.Store, opts QdrantOptions, log *slog.Logger) (*Qdrant, 
 		}
 		c = &http.Client{Timeout: t}
 	}
-	return &Qdrant{st: st, log: log, base: strings.TrimRight(u.String(), "/"), key: opts.APIKey, prefix: opts.Prefix, http: c}, nil
+	return &Qdrant{
+		st:             st,
+		log:            log,
+		base:           strings.TrimRight(u.String(), "/"),
+		key:            opts.APIKey,
+		prefix:         opts.Prefix,
+		hnswEf:         opts.HNSWEf,
+		exactThreshold: opts.ExactThreshold,
+		http:           c,
+		counts:         map[int64]*spaceCounts{},
+	}, nil
 }
 
 // CollectionName returns the collection of a space's model.
@@ -647,6 +696,7 @@ func (x *Qdrant) reconcile(ctx context.Context, s *Space) error {
 		x.log.Info("index: updated qdrant payloads", "collection", name, "points", len(stale))
 	}
 	x.ready.Store(name, true)
+	_, _ = x.refreshSpaceCounts(ctx, s.ID)
 	return nil
 }
 
@@ -809,6 +859,9 @@ func (x *Qdrant) Upsert(ctx context.Context, spaceID int64, items []Item) (int, 
 			x.log.Warn("index: qdrant cleanup", "err", err)
 		}
 	}
+	if written > 0 {
+		x.invalidateCounts(spaceID)
+	}
 	return written, nil
 }
 
@@ -838,6 +891,7 @@ func (x *Qdrant) Delete(ctx context.Context, memoryIDs []string) error {
 			return fmt.Errorf("index: delete: %w", err)
 		}
 	}
+	x.invalidateAllCounts()
 	return nil
 }
 
@@ -856,6 +910,7 @@ func (x *Qdrant) Prune(ctx context.Context) (int, int, error) {
 			return 0, 0, fmt.Errorf("index: delete qdrant collection %s: %w", name, err)
 		}
 	}
+	x.invalidateAllCounts()
 	return x.sqlite().Prune(ctx)
 }
 
@@ -891,12 +946,16 @@ func (x *Qdrant) Search(ctx context.Context, spaceID int64, vec []float32, f Fil
 			MemoryID string `json:"memory_id"`
 		} `json:"payload"`
 	}
-	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/search", map[string]any{
+	req := map[string]any{
 		"vector":       vec,
 		"limit":        k,
 		"with_payload": []string{"memory_id"},
 		"filter":       map[string]any{"must": must},
-	}, &res)
+	}
+	if params := x.searchParams(ctx, spaceID, f, len(must) > 1, k); params != nil {
+		req["params"] = params
+	}
+	err = x.do(ctx, http.MethodPost, "/collections/"+url.PathEscape(name)+"/points/search", req, &res)
 	if err != nil {
 		return nil, fmt.Errorf("index: qdrant search: %w", err)
 	}
@@ -907,6 +966,100 @@ func (x *Qdrant) Search(ctx context.Context, spaceID int64, vec []float32, f Fil
 		}
 	}
 	return out, nil
+}
+
+// searchParams chooses Qdrant SearchParams for a query:
+//   - Narrowed searches whose filtered projects hold at most exactThreshold
+//     vectors use exact scan (params.exact = true) for perfect recall without
+//     slowing down broad queries.
+//   - Otherwise, an explicit hnswEf (> 0) is sent as params.hnsw_ef.
+//   - With hnswEf == 0 (auto), broad searches omit params (fast Qdrant
+//     default), while narrowed HNSW searches automatically raise hnsw_ef.
+func (x *Qdrant) searchParams(ctx context.Context, spaceID int64, f Filter, hasExtraFilter bool, k int) map[string]any {
+	narrowed := hasExtraFilter
+	projectTotal := 0
+	spaceTotal := 0
+
+	if c, err := x.getSpaceCounts(ctx, spaceID); err == nil && c != nil {
+		spaceTotal = c.total
+		seen := make(map[string]struct{}, len(f.ProjectIDs))
+		for _, pid := range f.ProjectIDs {
+			if _, ok := seen[pid]; ok {
+				continue
+			}
+			seen[pid] = struct{}{}
+			projectTotal += c.byProject[pid]
+		}
+		if spaceTotal > 0 && projectTotal < spaceTotal {
+			narrowed = true
+		}
+	} else if err != nil {
+		x.log.Debug("index: qdrant count estimate failed", "space_id", spaceID, "err", err)
+	}
+
+	if narrowed && x.exactThreshold > 0 && spaceTotal > 0 && projectTotal <= x.exactThreshold {
+		return map[string]any{"exact": true}
+	}
+	if x.hnswEf > 0 {
+		return map[string]any{"hnsw_ef": x.hnswEf}
+	}
+	if narrowed {
+		return map[string]any{"hnsw_ef": max(defaultFilteredHNSWEf, 4*k)}
+	}
+	return nil
+}
+
+func (x *Qdrant) getSpaceCounts(ctx context.Context, spaceID int64) (*spaceCounts, error) {
+	if x.st == nil {
+		return nil, nil
+	}
+	x.countsMu.RLock()
+	c := x.counts[spaceID]
+	x.countsMu.RUnlock()
+	if c != nil && time.Since(c.at) < spaceCountsTTL {
+		return c, nil
+	}
+	return x.refreshSpaceCounts(ctx, spaceID)
+}
+
+func (x *Qdrant) refreshSpaceCounts(ctx context.Context, spaceID int64) (*spaceCounts, error) {
+	if x.st == nil {
+		return nil, nil
+	}
+	rows, err := x.st.Query(ctx, `SELECT project_id, count(*) FROM memory_embeddings WHERE space_id = ? GROUP BY project_id`, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	c := &spaceCounts{byProject: map[string]int{}, at: time.Now()}
+	for rows.Next() {
+		var pid string
+		var n int
+		if err := rows.Scan(&pid, &n); err != nil {
+			return nil, err
+		}
+		c.byProject[pid] = n
+		c.total += n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	x.countsMu.Lock()
+	x.counts[spaceID] = c
+	x.countsMu.Unlock()
+	return c, nil
+}
+
+func (x *Qdrant) invalidateCounts(spaceID int64) {
+	x.countsMu.Lock()
+	delete(x.counts, spaceID)
+	x.countsMu.Unlock()
+}
+
+func (x *Qdrant) invalidateAllCounts() {
+	x.countsMu.Lock()
+	clear(x.counts)
+	x.countsMu.Unlock()
 }
 
 func matchAny(key string, vals []string) map[string]any {
@@ -946,7 +1099,9 @@ func (x *Qdrant) SyncMetadata(ctx context.Context, spaceID int64, memoryIDs []st
 		}
 	}
 	// The bookkeeping row follows the project too.
-	return x.sqlite().SyncMetadata(ctx, spaceID, memoryIDs)
+	err = x.sqlite().SyncMetadata(ctx, spaceID, memoryIDs)
+	x.invalidateCounts(spaceID)
+	return err
 }
 
 var _ Index = (*Qdrant)(nil)

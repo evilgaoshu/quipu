@@ -2,11 +2,12 @@
 
 // Package qdrantscale compares the two vector backends at scale: the
 // built-in SQLite index (exact brute-force cosine in process) and Qdrant
-// (HNSW over HTTP), on synthetic clustered vectors, through the same
-// index.Index interface the search engine uses. It reports ingest time,
-// query latency (p50 / p95) and recall against the exact answer, for three
-// filters: every project, one project (5% of the memories) and one project
-// plus one kind (1%). Results: evals/reports/qdrant-scale.md.
+// (HNSW + selectivity-aware exact scan over HTTP), on synthetic clustered
+// vectors, through the same index.Index interface the search engine uses. It
+// reports ingest time, query latency (p50 / p95) and recall against the exact
+// answer, for four filters: every project, four projects (20%), one project
+// (5% of the memories) and one project plus one kind (1%). Results:
+// evals/reports/qdrant-scale.md.
 //
 // Not part of the default test run (build tag qdrant, needs a real Qdrant):
 //
@@ -74,10 +75,10 @@ func TestQdrantScale(t *testing.T) {
 }
 
 type query struct {
-	vec     []float32
-	filter  index.Filter
-	project int32
-	kind    int8 // -1: any
+	vec      []float32
+	filter   index.Filter
+	projMask uint32 // 0: any project; bit i: project i allowed
+	kind     int8   // -1: any
 }
 
 func runScale(t *testing.T, url, key string, n int) []string {
@@ -170,17 +171,30 @@ func runScale(t *testing.T, url, key string, n int) []string {
 	t.Logf("sqlite: %d vectors stored in %s, loaded into memory in %s", n, sqliteIngest.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 
 	// Queries: perturbed stored vectors (a question near existing
-	// memories), for three filters.
+	// memories), for four filters spanning broad, medium and narrow
+	// selectivities.
 	filters := []struct {
 		name string
-		mk   func(p int32, kd int8) (index.Filter, int32, int8)
+		mk   func(p int32, kd int8) (index.Filter, uint32, int8)
 	}{
-		{"all projects", func(int32, int8) (index.Filter, int32, int8) { return index.Filter{ProjectIDs: projectIDs}, -1, -1 }},
-		{"1 project (5%)", func(p int32, _ int8) (index.Filter, int32, int8) {
-			return index.Filter{ProjectIDs: []string{projectIDs[p]}}, p, -1
+		{"all projects", func(int32, int8) (index.Filter, uint32, int8) {
+			return index.Filter{ProjectIDs: projectIDs}, 0, -1
 		}},
-		{"1 project + kind (1%)", func(p int32, kd int8) (index.Filter, int32, int8) {
-			return index.Filter{ProjectIDs: []string{projectIDs[p]}, Kinds: []string{string(kinds[kd])}}, p, kd
+		{"4 projects (20%)", func(p int32, _ int8) (index.Filter, uint32, int8) {
+			var ps []string
+			var mask uint32
+			for off := int32(0); off < 4; off++ {
+				idx := (p + off) % projects
+				ps = append(ps, projectIDs[idx])
+				mask |= 1 << idx
+			}
+			return index.Filter{ProjectIDs: ps}, mask, -1
+		}},
+		{"1 project (5%)", func(p int32, _ int8) (index.Filter, uint32, int8) {
+			return index.Filter{ProjectIDs: []string{projectIDs[p]}}, 1 << p, -1
+		}},
+		{"1 project + kind (1%)", func(p int32, kd int8) (index.Filter, uint32, int8) {
+			return index.Filter{ProjectIDs: []string{projectIDs[p]}, Kinds: []string{string(kinds[kd])}}, 1 << p, kd
 		}},
 	}
 	type exact struct{ top []string }
@@ -189,8 +203,8 @@ func runScale(t *testing.T, url, key string, n int) []string {
 	for fi, f := range filters {
 		for qi := 0; qi < nq; qi++ {
 			src := rng.IntN(n)
-			fl, p, kd := f.mk(proj[src], kind[src])
-			q := query{vec: randUnit(rng, dim, vecs[src], 0.7), filter: fl, project: p, kind: kd}
+			fl, mask, kd := f.mk(proj[src], kind[src])
+			q := query{vec: randUnit(rng, dim, vecs[src], 0.7), filter: fl, projMask: mask, kind: kd}
 			queries[fi] = append(queries[fi], q)
 			truth[fi] = append(truth[fi], exact{bruteForce(q, vecs, proj, kind, ids)})
 		}
@@ -231,7 +245,13 @@ func runScale(t *testing.T, url, key string, n int) []string {
 	// Qdrant: the backend switch uploads the vectors from SQLite (the
 	// migration path), then Qdrant builds the HNSW graph in the background.
 	prefix := fmt.Sprintf("quipu_scale_%d", time.Now().UnixNano())
-	qx, err := index.Open(st, config.IndexConfig{Backend: "qdrant", QdrantURL: url, QdrantKey: key, QdrantPrefix: prefix}, log)
+	baseCfg := config.Default("").Index
+	baseCfg.Backend = "qdrant"
+	baseCfg.QdrantURL = url
+	baseCfg.QdrantKey = key
+	baseCfg.QdrantPrefix = prefix
+
+	qx, err := index.Open(st, baseCfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +294,31 @@ func runScale(t *testing.T, url, key string, n int) []string {
 	}
 	t.Logf("qdrant: %d vectors moved from SQLite in %s (payload indexes %v), HNSW ready %s later (%d of %d indexed)",
 		info.Points, upload.Round(time.Millisecond), info.PayloadIndexes, time.Since(start).Round(time.Second), info.Indexed, info.Points)
-	measure("qdrant", qx)
+
+	// Measure default config (auto hnsw_ef + exact<=10k) and HNSW-only
+	// profiles on the same built collection for an apples-to-apples view.
+	measure("qdrant (default)", qx)
+	for _, prof := range []struct {
+		name  string
+		ef    int
+		exact int
+	}{
+		{"qdrant (ef=100, exact=0)", 100, 0},
+		{"qdrant (ef=256, exact=0)", 256, 0},
+		{"qdrant (auto ef, exact=0)", 0, 0},
+	} {
+		cfg := baseCfg
+		cfg.QdrantHNSWEf = prof.ef
+		cfg.QdrantExactThreshold = prof.exact
+		px, err := index.Open(st, cfg, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := px.EnsureSpace(ctx, model); err != nil {
+			t.Fatal(err)
+		}
+		measure(prof.name, px)
+	}
 	return rows
 }
 
@@ -287,7 +331,7 @@ func bruteForce(q query, vecs [][]float32, proj []int32, kind []int8, ids []stri
 	}
 	var all []sc
 	for i, v := range vecs {
-		if q.project >= 0 && proj[i] != q.project {
+		if q.projMask != 0 && q.projMask&(1<<proj[i]) == 0 {
 			continue
 		}
 		if q.kind >= 0 && kind[i] != q.kind {

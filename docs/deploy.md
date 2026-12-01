@@ -133,6 +133,8 @@ backend = "qdrant"
 qdrant_url = "http://127.0.0.1:6333"
 # qdrant_api_key = ""              # or QUIPU_QDRANT_API_KEY
 # qdrant_collection_prefix = "quipu"
+# qdrant_hnsw_ef = 0               # 0 = auto; set > 0 to override HNSW ef
+# qdrant_exact_threshold = 10000   # exact scan for narrowed filters up to N vectors (0 = off)
 ```
 
 How it behaves:
