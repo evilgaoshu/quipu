@@ -8,20 +8,24 @@ Quipu remembers what your coding agents learn (conventions, decisions, procedure
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
-Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **0.1**, early but usable; see the [roadmap](#roadmap).
+Website: [quipumem.com](https://quipumem.com) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **1.0**, stable: the REST API, MCP tools, CLI and configuration only change compatibly within 1.x ([compatibility](docs/compatibility.md), [changelog](CHANGELOG.md)).
 
 ## Features
 
 - **Harness-native.** `quipu install claude-code` (or `codex`, `gemini-cli`, `antigravity`; `cursor` and other MCP clients get the MCP server only) adds hooks and the MCP server to the harness. Relevant memories are injected at session start and per prompt within a token budget; sessions are reported and durable knowledge is extracted after they end. The agent can also search and edit memories through six MCP tools.
 - **Auditable.** Every change creates a version with its author (user or agent), session, repository, branch and an excerpt of the evidence. Diff and restore any version. Agents cannot silently overwrite human-confirmed memories: their changes go to a review queue.
-- **Permissioned.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`). Personal projects and team projects with owner/admin/member/viewer roles.
-- **Implicit and on-demand memory.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search.
+- **Permissioned.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`). Personal projects and team projects with owner/admin/member/viewer roles, invitations, and promotion of personal memories into a team project.
+- **OAuth for MCP.** A built-in OAuth 2.1 authorization server (MCP Authorization specification): MCP clients such as Claude Code and Codex can connect by URL alone and sign in through a consent page where you pick the agent, projects and permissions. API keys keep working.
+- **Several machines, one server.** `quipu login https://quipu.example.com` signs a machine in from the browser and stores its own agent key in a profile; `quipu profile`, `quipu logout`. Each machine is a separate, revocable agent.
+- **Implicit and on-demand memory.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
+- **Memory hygiene.** Relations between memories (`supersedes`, `related`, `contradicts`; superseded memories are no longer injected), and decay that flags `auto` memories nobody has used for a while or demotes them to `manual`.
 - **Secret redaction** in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
 - **Hybrid search.** SQLite FTS5 (with CJK bigrams) plus vector search, fused with RRF. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
 - **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings.
-- **Web console** embedded in the binary: memories with version history, review queue, agents and grants, teams and invitations, audit log, import/export, provider settings with a connectivity test.
-- **Import and export**: lossless quipu-jsonl, Mem0 / OpenMemory exports, Markdown.
-- **Zero dependencies.** One binary for Linux, macOS and Windows (amd64 and arm64), pure Go, SQLite in WAL mode. A container image and Compose file for teams.
+- **Web console** embedded in the binary: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
+- **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run.
+- **Zero dependencies.** One binary for Linux, macOS and Windows (amd64 and arm64), pure Go, SQLite in WAL mode; Qdrant is an optional vector backend. A Dockerfile and Compose file for team servers.
+- **Safe upgrades.** Migrations only move forward, and Quipu backs up the database before applying them; `quipu migrate --dry-run` shows what an upgrade will do.
 
 ## Quickstart
 
@@ -33,7 +37,7 @@ About five minutes, most of it reading prompts.
 curl -fsSL https://quipumem.com/install.sh | sh
 ```
 
-The script downloads the latest release for your OS and CPU from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases), verifies its SHA-256 checksum (and the cosign signature if `cosign` is installed) and puts `quipu` in `~/.local/bin`. It needs no root and does not edit your shell profile; it tells you if `~/.local/bin` is not on your `PATH`. Pin a version with `QUIPU_VERSION=0.1.0`, choose the directory with `QUIPU_INSTALL_DIR`. You can also download an archive by hand and check it against `checksums.txt`.
+The script downloads the latest release for your OS and CPU from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases), verifies its SHA-256 checksum (and the cosign signature if `cosign` is installed) and puts `quipu` in `~/.local/bin`. It needs no root and does not edit your shell profile; it tells you if `~/.local/bin` is not on your `PATH`. Pin a version with `QUIPU_VERSION=1.0.0`, choose the directory with `QUIPU_INSTALL_DIR`. You can also download an archive from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases) by hand and check it against `checksums.txt` ([verifying releases](SECURITY.md#verifying-releases)).
 
 With a Go toolchain (1.25+) instead:
 
@@ -42,6 +46,8 @@ go install github.com/evilgaoshu/quipu/cmd/quipu@latest
 ```
 
 `go install` builds without the Web UI (the console shows a placeholder page; the REST API, MCP and hooks are complete). Use a release binary for the Web UI, or build from source with `make web build`.
+
+For a server shared by a team or by several of your machines, build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy: see [docs/deploy.md](docs/deploy.md).
 
 **2. Initialise**
 
@@ -94,6 +100,8 @@ quipu doctor
 
 Codex CLI and Gemini CLI work the same way: `quipu install codex --create-agent`, `quipu install gemini-cli --create-agent`. `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
 
+**Another machine, or a remote server.** Instead of `--create-agent`, run `quipu login https://quipu.example.com` on that machine: it signs in through the browser, creates (or picks) the machine's agent and stores its key. Then `quipu install claude-code`. Add `--mcp-auth oauth` to let the harness sign in to the MCP server with OAuth instead of `QUIPU_API_KEY`. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
+
 ## Harness support
 
 | Harness | Injection (hooks) | Session capture and extraction | MCP tools | Setup |
@@ -125,12 +133,12 @@ Details, per-harness caveats and troubleshooting: [docs/harness-setup.md](docs/h
 
 Providers saved in the Web UI or by `quipu init` take precedence over the file. The full reference, including every environment variable: [docs/configuration.md](docs/configuration.md).
 
-**Teams and servers.** For a shared instance, run the container image behind a TLS reverse proxy: [docs/deploy.md](docs/deploy.md) (Dockerfile, Docker Compose, Caddy, nginx). Manage people with `quipu user`, `quipu team` or the Web UI.
+**Teams and servers.** For a shared instance, run the container image behind a TLS reverse proxy: [docs/deploy.md](docs/deploy.md) (Dockerfile, Docker Compose, Caddy, nginx, and a checklist for servers reachable from the internet). Manage people with `quipu user`, `quipu team` or the Web UI.
 
 ## Security model
 
 - **Local by default.** The server listens on `127.0.0.1`. Expose it only behind TLS.
-- **Agents are not users.** Each agent authenticates with its own API key (only a SHA-256 hash is stored) and gets explicit per-project permission bits: `read` (search and get), `inject` (receive memories automatically through hooks), `write` (add), `update`, `delete`. An agent's effective permission is the intersection of its grant and its owner's role in the project. Agents never manage projects, grants or reviews.
+- **Agents are not users.** Each agent authenticates with its own API key (only a SHA-256 hash is stored) or, for MCP, an OAuth token that never exceeds the agent's grants or the scope you approved, and gets explicit per-project permission bits: `read` (search and get), `inject` (receive memories automatically through hooks), `write` (add), `update`, `delete`. An agent's effective permission is the intersection of its grant and its owner's role in the project. Agents never manage projects, grants or reviews.
 - **Trust levels.** Memories are `trust=human` (written or approved by a person) or `trust=agent`. In team projects only human-confirmed memories are injected into other people's sessions by default, and agent writes go to review; personal projects are more permissive and configurable per project. This limits memory poisoning by one agent or teammate.
 - **Nothing silent.** Every change is a new version, every state change is in the audit log, deletion is soft and reversible.
 - **Secrets.** Detected secrets (provider API keys, tokens, private keys, JWTs, passwords in URLs, flags and assignments, ...) are replaced with `[REDACTED:<type>]` on the client, on the server, before LLM calls and on every write. Provider API keys are stored encrypted with a per-instance key.
@@ -164,10 +172,14 @@ Where others are ahead: Mem0 has a much larger ecosystem, SDKs for many language
 
 ## Roadmap
 
-- **0.1** (this release): single binary, hooks and MCP for Claude Code, Codex and Gemini CLI, Web console, teams, audit log, import/export.
-- **0.2**: injection log in the Web UI (which memories were injected, why, at what token cost), team workflows from real use, container image releases.
-- **0.3**: usage statistics, more harnesses, an evaluation suite, memory decay, optional Qdrant backend.
-- **1.0**: frozen REST and MCP interfaces, MCP OAuth, documentation site.
+1.0 completes the original plan; the 0.2 and 0.3 milestones shipped together in 1.0:
+
+- **0.1**: single binary, hooks and MCP for Claude Code, Codex and Gemini CLI, Web console, teams, audit log, import/export.
+- **0.2 milestone**: injection log in the Web UI (which memories were injected, why, at what token cost), teams, invitations, users, audit log, import/export and promotion in the Web UI.
+- **0.3 milestone**: usage statistics, more harnesses (Antigravity, Cursor, any MCP client), an evaluation suite in CI, memory decay and relations, optional Qdrant backend.
+- **1.0** (this release): frozen REST and MCP interfaces with an OpenAPI specification, forward-only migrations with automatic backups, MCP OAuth, several machines per server, documentation site.
+
+What comes next is driven by feedback: open an [issue](https://github.com/evilgaoshu/quipu/issues).
 
 Details (Chinese): [docs/roadmap.md](docs/roadmap.md) and the [design document](docs/design.md). The REST API is specified in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1, rendered at [quipumem.com/docs/api](https://quipumem.com/docs/api/)); what stays stable across 1.x releases is in [docs/compatibility.md](docs/compatibility.md).
 

@@ -5,6 +5,8 @@
 > 每个阶段在 GitHub 上对应一个 Milestone，每项任务对应一个 issue。本文档只记录范围和验收标准，进度以 issue 为准。
 >
 > 2026-11-28 更新：技术栈改为 **Go 单二进制 + SQLite（modernc，WAL）+ FTS5**，LLM / Embedding 默认支持 OpenAI 兼容接口和 Gemini，工程约定见仓库根目录 `CLAUDE.md`。另增官网 quipumem.com。
+>
+> 2026-12-01 状态：**v1.0 已完成**，本文档的规划全部落地。v0.1.0 于 2026-11-29 发布；v0.2、v0.3 没有单独发版，其范围与 v1.0 的接口冻结（`docs/openapi.yaml` + 契约测试）、只前滚的迁移与迁移前自动备份、MCP OAuth、多机方案（`quipu login`）、文档站一起在 **1.0.0** 发布，详见 `CHANGELOG.md`。1.x 内的兼容承诺见 [compatibility.md](compatibility.md)。之后的工作以 GitHub issue 为准，本文档不再更新具体任务。
 
 ## 总体节奏
 

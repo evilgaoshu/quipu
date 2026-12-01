@@ -15,7 +15,7 @@ We aim to acknowledge a report within 3 working days and to agree on a fix and d
 
 ## Supported versions
 
-Quipu is pre-1.0. Security fixes go into the latest minor release (currently 0.1.x); please upgrade before reporting if you can.
+Security fixes go into the latest 1.x minor release (currently 1.0.x). Upgrades within 1.x are backward compatible ([compatibility](docs/compatibility.md)), so please upgrade before reporting if you can.
 
 ## Scope
 

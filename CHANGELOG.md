@@ -2,11 +2,43 @@
 
 All notable changes to Quipu are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-[Semantic Versioning](https://semver.org/). Before 1.0, minor versions may
-change the REST API, MCP tools and configuration; such changes are called out
-under **Changed**. GitHub Releases also carry a generated list of commits.
+[Semantic Versioning](https://semver.org/). From 1.0 on, the REST API, MCP
+tools, CLI, configuration, hook entry points and data directory only change in
+backward-compatible ways within a major version; deprecations are announced
+here under **Deprecated** at least one minor release before removal (see
+[docs/compatibility.md](docs/compatibility.md)). Before 1.0, minor versions
+could change these interfaces; such changes were called out under **Changed**.
+GitHub Releases also carry a generated list of commits.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-01
+
+The first stable release. Everything planned for 0.2 (team workflows in the
+Web UI, injection log), 0.3 (statistics, decay, relations, more harnesses,
+evaluations) and 1.0 (frozen interfaces, safe upgrades, MCP OAuth, several
+machines per server, documentation site) ships in this release; there were no
+separate 0.2 or 0.3 releases.
+
+**Compatibility promise.** From 1.0.0 on, the REST API under `/v1` (described
+in `docs/openapi.yaml`), the MCP tools, the CLI commands and flags, the
+configuration keys and `QUIPU_*` variables, the hook entry points and the data
+directory only change in backward-compatible ways within 1.x. Anything that
+will go away is deprecated for at least one minor release first. The details,
+and what is not covered (the Web UI, `internal/` packages, human-readable
+output, ranking details, the database schema), are in
+[docs/compatibility.md](docs/compatibility.md).
+
+**Upgrading from 0.1.0.** Replace the binary (or rebuild the image) and
+restart. On the first start, Quipu copies the database to
+`quipu.db.bak-<schema version>-<UTC time>` in the data directory and then
+applies the new migrations; if the copy cannot be written, it stops without
+touching the database. Run `quipu migrate --dry-run` with the new binary to
+see the pending migrations first. Downgrading is not supported: to go back,
+restore the backup as `quipu.db` and start the old version. Existing hooks,
+MCP entries, API keys and `client.toml` keep working without reinstalling.
+Existing projects get the new `decay = flag` setting, which only marks stale
+`auto` memories; nothing is demoted unless you choose `demote`.
 
 ### Added
 
@@ -25,6 +57,28 @@ under **Changed**. GitHub Releases also carry a generated list of commits.
 - Every `/v1` response carries `Quipu-Api-Version: 1`; `GET /healthz` reports `api_version`.
 - **Safer upgrades.** Before migrating a database that holds data, Quipu copies it to `quipu.db.bak-<schema version>-<UTC time>` (newest three kept). New `quipu migrate` command: `--dry-run` lists pending migrations, `--no-backup`, `--json`. Databases made by every release since 0.1.0 are migrated and exercised in CI.
 - **Documentation site** at [quipumem.com/docs](https://quipumem.com/docs/): quickstart, harness setup, configuration, deployment, the REST API reference rendered from the OpenAPI specification, compatibility, evaluations and security, with search.
+- **Web UI pages** for the team features that the 0.1.0 backend already had, and for everything above: injection log (sessions, each injection with its memories, token costs, ranking signals in plain language, dropped candidates and extraction runs), teams with members, roles and one-time invitations (public `/invite/<code>` page), users (administrators), audit log with filters, import and export with a dry-run preview, promotion of personal memories into team projects, a statistics page with charts (each with a data table), memory relations, stale and superseded badges, per-memory injection history and project decay settings. In 0.1.0 these navigation entries showed a placeholder page.
+- Reviews record whether an approved add with proposed `supersedes` actually replaced the old memory (`ReviewView.supersede`); the injection log's `memories` map also covers dropped candidates (#34).
+
+### Changed
+
+- Memories that another memory supersedes are no longer injected automatically and rank lower in search (score halved, `signals.superseded`); they stay readable and searchable.
+- The hook client and `quipu install` read the server URL and key from the current `client.toml` profile when one exists; a `client.toml` written by 0.1.0 (top-level `server_url`, `api_key`, `[keys]`) is still read as before.
+- Release binaries and the container image are built with Go 1.26.11 (`toolchain` line in `go.mod`); the minimum Go version for building from source stays 1.25, and the `go` command downloads the pinned toolchain automatically.
+- Web UI pages are loaded on demand, which makes the initial download smaller.
+
+### Security
+
+- Password hashing (argon2id, about 19 MiB per hash) is limited to a few concurrent hashes, so the public sign-in, invitation sign-up and OAuth sign-in pages cannot be used to exhaust memory.
+- Invitation sign-up checks the invitation code before hashing the password.
+- Hook requests relayed by a reverse proxy (with forwarding headers) are no longer treated as coming from the server's own machine: the server no longer reads `.git` from the client-supplied working directory for them (command hooks send the repository and branch themselves, as before).
+- The provider HTTP client follows redirects only to the configured host and never from `https` to `http`, so provider API keys (including Gemini's `x-goog-api-key` header) cannot be sent elsewhere.
+- Built with a supported Go toolchain (1.26.11): Go 1.25 is out of support, and `govulncheck` reported reachable standard-library vulnerabilities that are fixed only in 1.26.
+- The OAuth authorization server follows the MCP Authorization specification: PKCE S256 is mandatory, refresh tokens rotate and a replayed refresh token or authorization code revokes the authorization, tokens are bound to the `/mcp` resource and never exceed the agent's grants, the user's role or the approved scope, Client ID Metadata Documents are never fetched from private, loopback or link-local addresses, and sign-in is rate limited. See the public deployment checklist in `docs/deploy.md`.
+
+### Fixed
+
+- `make build` computes the version correctly when `/bin/sh` is dash.
 
 ## [0.1.0] - 2026-11-29
 
@@ -46,5 +100,6 @@ First public release: a single binary for one person or a small team.
 - **CLI.** `init` (interactive or fully non-interactive: admin password, model provider), `serve` (prints the Web UI and MCP addresses and next steps), `service install` (systemd user unit or launchd agent), `agent`, `doctor`, `healthcheck`, `version`.
 - **Deployment.** Release archives for Linux, macOS and Windows on amd64 and arm64 with `checksums.txt`, SBOMs and a keyless cosign signature; `install.sh` (`curl -fsSL https://quipumem.com/install.sh | sh`); a Dockerfile, Docker Compose file and reverse proxy examples (`docs/deploy.md`).
 
-[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/evilgaoshu/quipu/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/evilgaoshu/quipu/releases/tag/v0.1.0

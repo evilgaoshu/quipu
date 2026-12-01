@@ -2,7 +2,7 @@
 # Quipu installer: https://quipumem.com/install.sh
 #
 #   curl -fsSL https://quipumem.com/install.sh | sh
-#   curl -fsSL https://quipumem.com/install.sh | QUIPU_VERSION=0.1.0 sh
+#   curl -fsSL https://quipumem.com/install.sh | QUIPU_VERSION=1.0.0 sh
 #
 # Downloads a release archive from GitHub Releases, verifies its SHA-256
 # against the release's checksums.txt, and installs the quipu binary into
@@ -10,7 +10,7 @@
 # if the directory is not on PATH it tells you what to add.
 #
 # Environment:
-#   QUIPU_VERSION        version to install, e.g. 0.1.0 or v0.1.0 (default: latest release)
+#   QUIPU_VERSION        version to install, e.g. 1.0.0 or v1.0.0 (default: latest release)
 #   QUIPU_INSTALL_DIR    where to put the binary (default: ~/.local/bin)
 #   QUIPU_DOWNLOAD_BASE  download the archive and checksums.txt from this URL
 #                        prefix instead of the GitHub release (mirrors, testing)
