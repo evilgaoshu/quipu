@@ -175,7 +175,7 @@ test('full flow against the real server', async ({ page, request }) => {
   await shot(page, '08-settings')
 
   // Sign out clears the session.
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Sign in to Quipu' })).toBeVisible()
   expect(errors).toEqual([])
 })
