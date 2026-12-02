@@ -30,6 +30,7 @@ func (a *App) initHooks(ctx context.Context) error {
 		a.Search.SetMemoryDecorator(a.Memories.DecorateProvenance)
 	}
 	cs := capture.New(a.Store, a.Authz, a.Projects, a.Jobs, a.Config.Capture, a.Logger)
+	cs.SetHasLLM(func() bool { return a.LLM() != nil })
 	inj := inject.New(a.Store, a.Authz, a.Search, a.Config.Inject, a.Logger)
 	x := extract.New(a.Store, a.Memories, cs, a.Search, func() provider.LLM { return a.LLM() }, a.Config.Capture, a.Logger)
 	x.Register(a.Jobs)

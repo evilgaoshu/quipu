@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/capture"
@@ -48,14 +49,15 @@ const (
 
 // Extractor runs extract_session jobs.
 type Extractor struct {
-	st       *store.Store
-	memories *service.MemoryService
-	capture  *capture.Service
-	search   *search.Engine
-	llm      func() provider.LLM
-	cfg      config.CaptureConfig
-	log      *slog.Logger
-	now      func() time.Time
+	st         *store.Store
+	memories   *service.MemoryService
+	capture    *capture.Service
+	search     *search.Engine
+	llm        func() provider.LLM
+	cfg        config.CaptureConfig
+	log        *slog.Logger
+	now        func() time.Time
+	submitting sync.Map // in-flight client lease IDs
 }
 
 // New returns an Extractor. llm returns the current LLM (nil when none is
@@ -180,6 +182,10 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 	targets := x.targets(ctx, sess)
 	if len(targets) == 0 {
 		return finish(RunSkipped, "extraction is off for the session's projects (or none is writable)", last)
+	}
+	if x.cfg.Extractor == config.ExtractorClient {
+		// Keep the fragments (subject to retention) for the client worker.
+		return finish(RunSkipped, "extractor is set to client mode", 0)
 	}
 	llm := x.llm()
 	if llm == nil {

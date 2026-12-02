@@ -1355,6 +1355,65 @@ paths:
                   - {$ref: "#/components/schemas/HookClientResponse"}
                   - {type: object, additionalProperties: true, description: Harness hook output (may be empty).}
         default: {$ref: "#/components/responses/Error"}
+  /v1/extract/claim:
+    post:
+      tags: [hooks]
+      operationId: claimClientExtraction
+      summary: Claim a client extraction chunk (Experimental)
+      description: |
+        Experimental (may change in 1.x).
+
+        Agent-only endpoint used by `quipu extract-worker` when
+        `[capture] extractor` is `client` or `auto` without a configured server
+        LLM. Leases the next unextracted chunk of one of the calling agent's
+        sessions and returns the server-rendered extraction prompt v2 (including
+        related existing memories). Returns `{"work": null}` when no claimable
+        chunk is pending.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExtractClaimRequest"}
+      responses:
+        "200":
+          description: "A leased extraction work item, or {\"work\": null} when none is pending."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ExtractClaimResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/extract/leases/{id}/submit:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+        description: Extraction lease id returned by `POST /v1/extract/claim`.
+    post:
+      tags: [hooks]
+      operationId: submitClientExtraction
+      summary: Submit client extraction output (Experimental)
+      description: |
+        Experimental (may change in 1.x).
+
+        Agent-only endpoint used by `quipu extract-worker` to submit raw LLM
+        output (or a client execution error) for a leased chunk. The server
+        validates the lease token, parses proposals with `ParseProposals`, and
+        runs all security and policy checks server-side (secret redaction,
+        deduplication, conflict detection, poisoning defense, review queue,
+        provenance) before recording `extraction_runs` and advancing
+        `sessions.extracted_seq`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExtractSubmitRequest"}
+      responses:
+        "200":
+          description: The recorded extraction run and whether the session cursor advanced.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ExtractSubmitResponse"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sessions:
     get:
       tags: [hooks]
@@ -3230,8 +3289,60 @@ components:
         last_event_offset: {type: integer}
         appended: {type: integer}
         extract_queued: {type: boolean}
+        extract_client_pending:
+          type: boolean
+          description: "Experimental (may change in 1.x). True when the server expects the client's local harness worker to extract pending fragments."
         injected: {type: integer}
         server_ms: {type: integer}
+    ExtractClaimRequest:
+      type: object
+      description: "Experimental (may change in 1.x). Optional selector for claiming client extraction work."
+      properties:
+        session_id: {type: string, description: "Prefer claiming work for this session id."}
+        harness: {type: string, description: "Calling harness name (informational)."}
+    ExtractClaimWork:
+      type: object
+      description: "Experimental (may change in 1.x). Server-rendered extraction prompt and lease credentials."
+      required: [lease_id, lease_token, session_id, from_seq, to_seq, system_prompt, user_prompt, expires_at, more_chunks]
+      properties:
+        lease_id: {type: string}
+        lease_token: {type: string}
+        session_id: {type: string}
+        from_seq: {type: integer}
+        to_seq: {type: integer}
+        system_prompt: {type: string}
+        user_prompt: {type: string}
+        expires_at: {$ref: "#/components/schemas/Timestamp"}
+        more_chunks: {type: boolean}
+    ExtractClaimResponse:
+      type: object
+      description: "Experimental (may change in 1.x)."
+      required: [work]
+      properties:
+        work:
+          oneOf:
+            - {$ref: "#/components/schemas/ExtractClaimWork"}
+            - {type: "null"}
+    ExtractSubmitRequest:
+      type: object
+      description: "Experimental (may change in 1.x). Raw client extraction output or error."
+      required: [lease_token]
+      properties:
+        lease_token: {type: string}
+        raw_output: {type: string, description: "Raw LLM JSON reply text; parsed and validated server-side."}
+        harness: {type: string, description: "Local harness CLI used (e.g. claude-code, codex)."}
+        model: {type: string, description: "Model identifier reported by the local harness (sanitized server-side)."}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        duration_ms: {type: integer}
+        error: {type: string, description: "Client execution error if the local harness failed."}
+    ExtractSubmitResponse:
+      type: object
+      description: "Experimental (may change in 1.x)."
+      required: [run, advanced]
+      properties:
+        run: {$ref: "#/components/schemas/ExtractionRun"}
+        advanced: {type: boolean, description: "True when sessions.extracted_seq advanced past the leased chunk."}
     SessionEventStats:
       type: object
       required: [count, max_seq, tokens, unextracted_count, unextracted_tokens, unextracted_user_messages]

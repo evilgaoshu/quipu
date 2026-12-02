@@ -140,6 +140,8 @@ Session capture from harness hooks and automatic extraction.
 |---|---|---|---|
 | `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. |
 | `retain_days` | `QUIPU_CAPTURE_RETAIN_DAYS` | `7` | Retention of raw fragments. |
+| `extractor` | `QUIPU_CAPTURE_EXTRACTOR` | `server` | **Experimental (may change in 1.x).** Where extraction LLM calls run: `server` (configured platform LLM), `auto` (server if a platform LLM is configured, otherwise local client worker), or `client` (always local client worker via `quipu extract-worker`). |
+| `client_lease` | `QUIPU_CAPTURE_CLIENT_LEASE` | `5m` | **Experimental (may change in 1.x).** Lease duration for client extraction claims before another worker may reclaim the chunk. |
 | `extract_tokens` | `QUIPU_CAPTURE_EXTRACT_TOKENS` | `8000` | Extract at the end of a turn once this many unextracted tokens have accumulated (compaction and session end always trigger extraction). |
 | `idle_timeout` | `QUIPU_CAPTURE_IDLE_TIMEOUT` | `30m` | Close and extract sessions that stopped reporting. |
 | `chunk_tokens` | `QUIPU_CAPTURE_CHUNK_TOKENS` | `12000` | Transcript size of one extraction call. |
@@ -289,6 +291,10 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_PROFILE` | hook client, `quipu install` | Use this `client.toml` profile instead of the current one. |
 | `QUIPU_HOOK_TIMEOUT` | hook client | One timeout for every hook call (defaults: 2 s for injection, 5 s for reporting). |
 | `QUIPU_HOOK_LOG` | hook client | `debug` also logs every call with its latency to `hook.log`. |
+| `QUIPU_HOOK_DISABLE` | hook client | `1` or `true`: exit 0 immediately without talking to the server. Set automatically on headless client extraction subprocesses to prevent recursion. |
+| `QUIPU_EXTRACT_WORKER_DISABLE` | hook client | **Experimental (may change in 1.x).** `1` or `true`: do not spawn detached `quipu extract-worker` when the server signals `extract_client_pending`. |
+| `QUIPU_EXTRACT_HARNESS` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override local harness CLI (`claude-code` or `codex`). |
+| `QUIPU_EXTRACT_MODEL` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override model passed to the local harness CLI (default `haiku` for `claude-code`). |
 
 ## `client.toml`
 
@@ -299,6 +305,8 @@ server_url = "http://127.0.0.1:7737"
 api_key = "qp_..."            # fallback key
 inject_timeout = "2s"         # optional
 report_timeout = "5s"         # optional
+# extract_harness = "claude-code"  # Experimental (may change in 1.x): claude-code | codex
+# extract_model = "haiku"          # Experimental (may change in 1.x)
 
 [keys]                        # one key per harness, so each reports as its own agent
 claude-code = "qp_..."

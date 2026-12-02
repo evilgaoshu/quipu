@@ -196,4 +196,108 @@ func TestLoadSettings(t *testing.T) {
 	if s.URL != "http://e" || s.Key != "qp_env" {
 		t.Fatalf("%+v", s)
 	}
+	os.WriteFile(filepath.Join(home, ClientFile), []byte("api_key = \"qp_file\"\nextract_harness = \"codex\"\nextract_model = \"sonnet\"\n"), 0o600)
+	s, _ = LoadSettings(home, env(nil))
+	if s.ExtractHarness != "codex" || s.ExtractModel != "sonnet" {
+		t.Fatalf("client.toml extract settings: %+v", s)
+	}
+	s, _ = LoadSettings(home, env(map[string]string{EnvExtractHarness: "claude-code", EnvExtractModel: "haiku"}))
+	if s.ExtractHarness != "claude-code" || s.ExtractModel != "haiku" {
+		t.Fatalf("env extract settings: %+v", s)
+	}
+}
+
+func TestHookRecursionGuard(t *testing.T) {
+	srv := newFake(t)
+	srv.set(`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"secret"}}`, 0)
+	home := t.TempDir()
+	for _, val := range []string{"1", "true", "TRUE", "yes"} {
+		in, _ := json.Marshal(map[string]any{"session_id": "rec-1", "hook_event_name": "SessionStart"})
+		var out bytes.Buffer
+		spawned := false
+		code := Run(context.Background(), Options{
+			Harness: harness.ClaudeCode,
+			Event:   "SessionStart",
+			Stdin:   bytes.NewReader(in),
+			Stdout:  &out,
+			Home:    home,
+			Getenv: env(map[string]string{
+				"QUIPU_URL":     srv.URL,
+				"QUIPU_API_KEY": "qp_test",
+				EnvHookDisable:  val,
+			}),
+			SpawnWorker: func(_ context.Context, _ SpawnWorkerRequest) error {
+				spawned = true
+				return nil
+			},
+		})
+		if code != 0 || out.Len() != 0 || spawned {
+			t.Fatalf("QUIPU_HOOK_DISABLE=%s: code=%d out=%q spawned=%v", val, code, out.String(), spawned)
+		}
+	}
+	srv.mu.Lock()
+	calls := len(srv.bodies)
+	srv.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("QUIPU_HOOK_DISABLE allowed %d HTTP calls to server", calls)
+	}
+}
+
+func TestHookSpawnsDetachedWorkerWhenPending(t *testing.T) {
+	var pending bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"output":                 nil,
+			"session_id":             "sess-xyz",
+			"extract_client_pending": pending,
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	getenv := env(map[string]string{"QUIPU_URL": srv.URL, "QUIPU_API_KEY": "qp_test"})
+
+	// Pending=true on Stop -> spawns worker with session_id.
+	pending = true
+	var got []SpawnWorkerRequest
+	in, _ := json.Marshal(map[string]any{"session_id": "ext-1", "hook_event_name": "Stop", "last_assistant_message": "done"})
+	var out bytes.Buffer
+	Run(context.Background(), Options{
+		Harness: harness.ClaudeCode, Event: "Stop", Stdin: bytes.NewReader(in), Stdout: &out, Home: home, Getenv: getenv,
+		SpawnWorker: func(_ context.Context, req SpawnWorkerRequest) error {
+			got = append(got, req)
+			return nil
+		},
+	})
+	if len(got) != 1 || got[0].SessionID != "sess-xyz" || got[0].Harness != harness.ClaudeCode {
+		t.Fatalf("spawned = %+v", got)
+	}
+
+	// Pending=true on SessionStart (injection event) -> never spawns worker.
+	got = nil
+	in, _ = json.Marshal(map[string]any{"session_id": "ext-1", "hook_event_name": "SessionStart"})
+	Run(context.Background(), Options{
+		Harness: harness.ClaudeCode, Event: "SessionStart", Stdin: bytes.NewReader(in), Stdout: &out, Home: home, Getenv: getenv,
+		SpawnWorker: func(_ context.Context, req SpawnWorkerRequest) error {
+			got = append(got, req)
+			return nil
+		},
+	})
+	if len(got) != 0 {
+		t.Fatalf("SessionStart must not spawn worker: %+v", got)
+	}
+
+	// QUIPU_EXTRACT_WORKER_DISABLE=1 suppresses spawn.
+	in, _ = json.Marshal(map[string]any{"session_id": "ext-1", "hook_event_name": "SessionEnd"})
+	Run(context.Background(), Options{
+		Harness: harness.ClaudeCode, Event: "SessionEnd", Stdin: bytes.NewReader(in), Stdout: &out, Home: home,
+		Getenv: env(map[string]string{"QUIPU_URL": srv.URL, "QUIPU_API_KEY": "qp_test", EnvExtractWorkerDisable: "1"}),
+		SpawnWorker: func(_ context.Context, req SpawnWorkerRequest) error {
+			got = append(got, req)
+			return nil
+		},
+	})
+	if len(got) != 0 {
+		t.Fatalf("disabled worker still spawned: %+v", got)
+	}
 }

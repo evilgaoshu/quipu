@@ -41,8 +41,11 @@ type ClientResponse struct {
 	LastEventOffset int64           `json:"last_event_offset"`
 	Appended        int             `json:"appended"`
 	ExtractQueued   bool            `json:"extract_queued"`
-	Injected        int             `json:"injected"`
-	ServerMS        int64           `json:"server_ms"`
+	// ExtractClientPending is true when the server expects the client's local
+	// harness to run extraction for this session (Experimental, may change in 1.x).
+	ExtractClientPending bool  `json:"extract_client_pending,omitempty"`
+	Injected             int   `json:"injected"`
+	ServerMS             int64 `json:"server_ms"`
 }
 
 // Register mounts the routes.
@@ -51,6 +54,7 @@ func Register(r *api.Router, a *app.App) {
 		return handleHook(a, w, req)
 	})
 	registerSessions(r, a)
+	registerExtract(r, a)
 }
 
 func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
@@ -76,10 +80,10 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		return api.Errorf(http.StatusBadRequest, api.CodeInvalidJSON, "%v", err)
 	}
 	clientMode := in.Quipu != nil || req.URL.Query().Get("client") != ""
-	reply := func(output []byte, sess *store.HarnessSession, appended int, queued bool, injected int) error {
+	reply := func(output []byte, sess *store.HarnessSession, appended int, queued, clientPending bool, injected int) error {
 		if clientMode {
 			resp := ClientResponse{Output: json.RawMessage("null"), Appended: appended, ExtractQueued: queued,
-				Injected: injected, ServerMS: time.Since(start).Milliseconds()}
+				ExtractClientPending: clientPending, Injected: injected, ServerMS: time.Since(start).Milliseconds()}
 			if len(output) > 0 {
 				resp.Output = output
 			}
@@ -99,7 +103,7 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 	}
 	kind, ok := harness.KindOf(h, in.HookEventName)
 	if !ok {
-		return reply(nil, nil, 0, false, 0) // an event Quipu does not use
+		return reply(nil, nil, 0, false, false, 0) // an event Quipu does not use
 	}
 	p := api.PrincipalFrom(ctx)
 	log := api.LoggerFrom(ctx)
@@ -135,12 +139,12 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		if err != nil {
 			// Fail open: never break the harness because injection failed.
 			log.Error("hooks: session-start injection failed", "err", err)
-			return reply(nil, sess, 0, false, 0)
+			return reply(nil, sess, 0, false, false, 0)
 		}
 		if res.Text == "" {
-			return reply(nil, sess, 0, false, 0)
+			return reply(nil, sess, 0, false, false, 0)
 		}
-		return reply(harness.InjectOutput(h, event, res.Text), sess, 0, false, len(res.Items))
+		return reply(harness.InjectOutput(h, event, res.Text), sess, 0, false, false, len(res.Items))
 	case harness.Prompt:
 		if err := a.Capture.RememberPrompt(ctx, sess, in.Prompt); err != nil {
 			log.Warn("hooks: remember prompt", "err", err)
@@ -148,12 +152,12 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		res, err := a.Inject.Prompt(ctx, p, sess, in.Prompt)
 		if err != nil {
 			log.Error("hooks: prompt injection failed", "err", err)
-			return reply(nil, sess, 0, false, 0)
+			return reply(nil, sess, 0, false, false, 0)
 		}
 		if res.Text == "" {
-			return reply(nil, sess, 0, false, 0)
+			return reply(nil, sess, 0, false, false, 0)
 		}
-		return reply(harness.InjectOutput(h, event, res.Text), sess, 0, false, len(res.Items))
+		return reply(harness.InjectOutput(h, event, res.Text), sess, 0, false, false, len(res.Items))
 	default: // turn-end, pre-compact, session-end
 		frag := a.Capture.TurnFragment(ctx, sess, in)
 		n, err := a.Capture.Append(ctx, sess, frag)
@@ -165,11 +169,11 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 				return err
 			}
 		}
-		queued, err := a.Capture.MaybeExtract(ctx, sess, kind)
+		queued, clientPending, err := a.Capture.MaybeExtractMode(ctx, sess, kind)
 		if err != nil {
 			log.Warn("hooks: queue extraction", "err", err)
 		}
-		return reply(nil, sess, n, queued, 0)
+		return reply(nil, sess, n, queued, clientPending, 0)
 	}
 }
 

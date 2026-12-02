@@ -42,6 +42,7 @@ type Service struct {
 	projects *service.ProjectService
 	q        *jobs.Queue
 	cfg      config.CaptureConfig
+	hasLLM   func() bool
 	log      *slog.Logger
 	now      func() time.Time
 }
@@ -53,6 +54,23 @@ func New(st *store.Store, az *authz.Authorizer, projects *service.ProjectService
 		log = slog.Default()
 	}
 	return &Service{st: st, az: az, projects: projects, q: q, cfg: cfg, log: log.With("component", "capture"), now: domain.Now}
+}
+
+// SetHasLLM sets the callback used in [capture] extractor = "auto" mode to
+// determine whether a platform LLM is currently configured.
+func (s *Service) SetHasLLM(fn func() bool) { s.hasLLM = fn }
+
+// UseClientExtractor reports whether extraction should be handled by a local
+// client worker rather than the server LLM.
+func (s *Service) UseClientExtractor() bool {
+	switch s.cfg.Extractor {
+	case config.ExtractorClient:
+		return true
+	case config.ExtractorAuto:
+		return s.hasLLM == nil || !s.hasLLM()
+	default:
+		return false
+	}
 }
 
 // Config returns the capture configuration.
@@ -286,25 +304,54 @@ func (s *Service) End(ctx context.Context, sess *store.HarnessSession) error {
 // MaybeExtract queues extraction when the event warrants it: always at
 // pre-compact and session end (if anything is pending), at a turn end only
 // once ExtractTokens unextracted tokens have accumulated (debounce: not
-// every turn). It reports whether a job was queued.
+// every turn). It reports whether a server job was queued.
 func (s *Service) MaybeExtract(ctx context.Context, sess *store.HarnessSession, kind harness.Kind) (bool, error) {
+	queued, _, err := s.MaybeExtractMode(ctx, sess, kind)
+	return queued, err
+}
+
+// MaybeExtractMode is like MaybeExtract but also reports when client-side
+// extraction is pending (Experimental, may change in 1.x).
+func (s *Service) MaybeExtractMode(ctx context.Context, sess *store.HarnessSession, kind harness.Kind) (queued bool, clientPending bool, err error) {
 	stats, err := s.st.SessionEventStats(ctx, sess.ID, sess.ExtractedSeq)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if stats.UnextractedCount == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	switch kind {
 	case harness.PreCompact, harness.SessionEnd:
 	case harness.TurnEnd:
 		if s.cfg.ExtractTokens <= 0 || stats.UnextractedTokens < s.cfg.ExtractTokens {
-			return false, nil
+			return false, false, nil
 		}
 	default:
-		return false, nil
+		return false, false, nil
 	}
-	return s.Enqueue(ctx, sess.ID, string(kind))
+	if s.UseClientExtractor() {
+		if stats.UnextractedUserMsg == 0 || !s.CaptureEnabled(ctx, sess) {
+			return false, false, nil
+		}
+		now := s.now()
+		active, err := s.st.HasActiveExtractionLease(ctx, sess.ID, now)
+		if err != nil {
+			return false, false, err
+		}
+		if active {
+			return false, false, nil
+		}
+		failed, err := s.st.CountFailedExtractionLeases(ctx, sess.ID, sess.ExtractedSeq, stats.MaxSeq)
+		if err != nil {
+			return false, false, err
+		}
+		if failed >= 3 {
+			return false, false, nil
+		}
+		return false, true, nil
+	}
+	q, err := s.Enqueue(ctx, sess.ID, string(kind))
+	return q, false, err
 }
 
 // Enqueue queues an extraction job for a session (coalesced per session).
@@ -325,16 +372,23 @@ const SweepInterval = time.Minute
 // every SweepInterval while the server is up.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.now()
+	if _, err := s.st.ExpireExtractionLeases(ctx, now); err != nil {
+		return err
+	}
 	if s.cfg.IdleTimeout.D() > 0 {
 		idle, err := s.st.SessionsToExtract(ctx, now.Add(-s.cfg.IdleTimeout.D()), 100)
 		if err != nil {
 			return err
 		}
+		clientMode := s.UseClientExtractor()
 		for _, sess := range idle {
 			if sess.EndedAt == nil {
 				if err := s.End(ctx, sess); err != nil {
 					return err
 				}
+			}
+			if clientMode {
+				continue
 			}
 			if _, err := s.Enqueue(ctx, sess.ID, "idle"); err != nil {
 				return err

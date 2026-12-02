@@ -38,6 +38,8 @@
   "DELETE /v1/auth/sessions/{id}",
   "GET /v1/demo (public)",
   "GET /v1/export",
+  "POST /v1/extract/claim",
+  "POST /v1/extract/leases/{id}/submit",
   "POST /v1/hooks/{harness}",
   "POST /v1/import",
   "POST /v1/index/rebuild",

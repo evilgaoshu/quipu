@@ -485,3 +485,29 @@ password = "quipu-demo"
 		t.Errorf("from env = %+v", cfg.Demo)
 	}
 }
+
+func TestCaptureExtractorConfig(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Capture.Extractor != ExtractorServer || cfg.Capture.ClientLease.D() != 5*time.Minute {
+		t.Fatalf("defaults = %+v", cfg.Capture)
+	}
+	for _, mode := range []string{"server", "auto", "client", " AUTO "} {
+		c, err := Load(Options{Home: home, Getenv: envMap(map[string]string{
+			"QUIPU_CAPTURE_EXTRACTOR":    mode,
+			"QUIPU_CAPTURE_CLIENT_LEASE": "2m",
+		})})
+		if err != nil {
+			t.Fatalf("mode %q: %v", mode, err)
+		}
+		if c.Capture.Extractor != strings.ToLower(strings.TrimSpace(mode)) || c.Capture.ClientLease.D() != 2*time.Minute {
+			t.Fatalf("mode %q: %+v", mode, c.Capture)
+		}
+	}
+	if _, err := Load(Options{Home: home, Getenv: envMap(map[string]string{"QUIPU_CAPTURE_EXTRACTOR": "invalid"})}); err == nil {
+		t.Fatal("expected error for invalid capture.extractor")
+	}
+}

@@ -167,6 +167,48 @@
     ]
   },
   {
+    "path": "quipu extract-worker",
+    "use": "extract-worker",
+    "flags": [
+      {
+        "name": "bin",
+        "type": "string"
+      },
+      {
+        "name": "harness",
+        "type": "string"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "max-chunks",
+        "type": "int",
+        "default": "10"
+      },
+      {
+        "name": "model",
+        "type": "string"
+      },
+      {
+        "name": "once",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "session",
+        "type": "string"
+      },
+      {
+        "name": "timeout",
+        "type": "duration",
+        "default": "3m0s"
+      }
+    ]
+  },
+  {
     "path": "quipu healthcheck",
     "use": "healthcheck",
     "flags": [

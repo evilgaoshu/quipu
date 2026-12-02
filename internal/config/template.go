@@ -63,6 +63,8 @@ backend = "sqlite"             # sqlite | qdrant [QUIPU_INDEX_BACKEND]
 [capture]
 # retain = "days"              # days: keep redacted session fragments retain_days; none: delete them once extracted [QUIPU_CAPTURE_RETAIN]
 # retain_days = 7              # [QUIPU_CAPTURE_RETAIN_DAYS]
+# extractor = "server"         # server | auto | client (Experimental, may change in 1.x) [QUIPU_CAPTURE_EXTRACTOR]
+# client_lease = "5m"          # lease duration for client extraction claims (Experimental, may change in 1.x) [QUIPU_CAPTURE_CLIENT_LEASE]
 # extract_tokens = 8000        # extract at a turn end once this many tokens are pending [QUIPU_CAPTURE_EXTRACT_TOKENS]
 # idle_timeout = "30m"         # close and extract sessions that stop reporting [QUIPU_CAPTURE_IDLE_TIMEOUT]
 
