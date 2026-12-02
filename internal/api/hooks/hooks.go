@@ -24,6 +24,8 @@ import (
 	"github.com/evilgaoshu/quipu/internal/capture"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/inject"
+	"github.com/evilgaoshu/quipu/internal/rulesync"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -129,9 +131,17 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 	if _, internal := harness.KindOf("", event); internal && harness.Kind(event) == kind {
 		event = harness.HookEventName(h, kind)
 	}
+	var ruleIDs []string
+	if in.Quipu != nil {
+		ruleIDs = in.Quipu.RuleMemoryIDs
+	} else if kind.Injects() && in.Cwd != "" && fromLoopback(req) {
+		// Local http hooks do not run the hook client; read repo rule files
+		// directly on loopback only.
+		ruleIDs = rulesync.ReadRepoRuleMemoryIDs(ti.Root, in.Cwd)
+	}
 	switch kind {
 	case harness.SessionStart:
-		res, err := a.Inject.SessionStart(ctx, p, sess)
+		res, err := a.Inject.SessionStart(ctx, p, sess, inject.WithRuleMemoryIDs(ruleIDs))
 		if err != nil {
 			// Fail open: never break the harness because injection failed.
 			log.Error("hooks: session-start injection failed", "err", err)
@@ -145,7 +155,7 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		if err := a.Capture.RememberPrompt(ctx, sess, in.Prompt); err != nil {
 			log.Warn("hooks: remember prompt", "err", err)
 		}
-		res, err := a.Inject.Prompt(ctx, p, sess, in.Prompt)
+		res, err := a.Inject.Prompt(ctx, p, sess, in.Prompt, inject.WithRuleMemoryIDs(ruleIDs))
 		if err != nil {
 			log.Error("hooks: prompt injection failed", "err", err)
 			return reply(nil, sess, 0, false, 0)

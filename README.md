@@ -30,7 +30,7 @@ Website: [quipumem.com](https://quipumem.com) · Live demo: [demo.quipumem.com](
 - **Secret redaction** in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
 - **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings.
 - **Web console**: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
-- **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run.
+- **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run. Confirmed project memories can also be synced into managed blocks in `CLAUDE.md` / `AGENTS.md` with `quipu sync rules` (experimental), with automatic hook deduplication.
 - **Installation.** Release binaries for Linux, macOS and Windows (amd64 and arm64) through the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files for servers (Quipu plus Qdrant, or Quipu alone). The database is SQLite in WAL mode, the source of truth with either vector backend.
 - **Safe upgrades.** Migrations only move forward, and Quipu backs up the database before applying them; `quipu migrate --dry-run` shows what an upgrade will do.
 

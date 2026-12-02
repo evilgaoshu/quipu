@@ -3221,6 +3221,10 @@ components:
               content: {type: string}
               at: {$ref: "#/components/schemas/Timestamp"}
         redactions: {type: array, items: {type: string}}
+        rule_memory_ids:
+          type: array
+          description: "Experimental (may change in 1.x). Memory IDs already present in managed blocks of repository rule files (CLAUDE.md, AGENTS.md, .cursor/rules/quipu.mdc); excluded from injection to avoid duplication."
+          items: {type: string}
     HookClientResponse:
       type: object
       required: [output, session_id, last_event_offset, appended, extract_queued, injected, server_ms]
@@ -3360,6 +3364,9 @@ components:
         chars: {type: integer}
         mode: {type: string}
         skipped: {type: integer}
+        excluded_by_rules:
+          type: integer
+          description: "Experimental (may change in 1.x). Count of eligible memories excluded from injection because they are already present in repository rule files."
         pinned_over_budget: {type: boolean}
         min_score: {type: number, description: The vector similarity threshold of a prompt injection.}
         items: {type: array, items: {$ref: "#/components/schemas/InjectionItem"}}
@@ -3373,7 +3380,7 @@ components:
               mode: {$ref: "#/components/schemas/MemoryMode"}
               tokens: {type: integer}
               score: {type: number}
-              reason: {type: string, enum: [budget, limit, char_cap]}
+              reason: {type: string, enum: [budget, limit, char_cap, in_rules_file]}
     InjectionItem:
       type: object
       additionalProperties: true

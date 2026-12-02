@@ -282,7 +282,12 @@ function InjectionEntry({
   )
 }
 
-const DROP_REASON = { budget: 'inj.drop.budget', limit: 'inj.drop.limit', char_cap: 'inj.drop.char_cap' } as const
+const DROP_REASON = {
+  budget: 'inj.drop.budget',
+  limit: 'inj.drop.limit',
+  char_cap: 'inj.drop.char_cap',
+  in_rules_file: 'inj.drop.in_rules_file',
+} as const
 
 /** Candidates that were ranked but left out, and why (details.dropped, v0.3). */
 function Dropped({ inj, lookup }: { inj: Injection; lookup: MemoryLookup }) {

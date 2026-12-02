@@ -526,6 +526,66 @@
     "use": "uninstall"
   },
   {
+    "path": "quipu sync",
+    "use": "sync"
+  },
+  {
+    "path": "quipu sync rules",
+    "use": "rules",
+    "flags": [
+      {
+        "name": "allow-personal",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "api-key",
+        "type": "string"
+      },
+      {
+        "name": "check",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "dir",
+        "type": "string"
+      },
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "file",
+        "type": "stringSlice",
+        "default": "[]"
+      },
+      {
+        "name": "include",
+        "type": "string",
+        "default": "human,pinned"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      },
+      {
+        "name": "project",
+        "type": "string"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "path": "quipu team",
     "use": "team",
     "flags": [

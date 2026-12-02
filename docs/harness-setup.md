@@ -267,6 +267,34 @@ To look up more, call the quipu MCP tool memory_search; if an entry is wrong or 
 
 Every injection is logged with the token cost and the reason each memory was chosen: `GET /v1/sessions/{id}` and `GET /v1/injections?session_id=...`.
 
+## Syncing memories to CLAUDE.md / AGENTS.md
+
+> **Experimental (may change in 1.x).**
+
+Repository rule files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/quipu.mdc`) already give you git history, pull-request review and repository permissions with zero server overhead. Quipu complements them: sessions accumulate candidate memories automatically, you confirm the durable ones in Quipu, and `quipu sync rules` writes them into a managed block inside your repository's rule files so changes go through normal code review.
+
+Recommended workflow:
+
+1. **Review in the Web UI**: approve or confirm the memories worth sharing with everyone working on the repository (or pin them).
+2. **Sync into the repository**:
+
+   ```sh
+   quipu sync rules                       # updates existing CLAUDE.md and/or AGENTS.md
+   quipu sync rules --file CLAUDE.md      # target an explicit file (creates it if absent)
+   quipu sync rules --dry-run             # preview changes without writing
+   quipu sync rules --check               # exit non-zero when out of date (CI / pre-commit)
+   ```
+
+3. **Review and commit**: inspect `git diff` and open a pull request as usual.
+
+How `quipu sync rules` behaves:
+
+- **Works against a remote server**: reads projects and memories over REST using your active `quipu login` profile (or `QUIPU_API_KEY` / `--server` / `--profile`). No local database is required on your workstation.
+- **Conservative defaults**: resolves the project from the repository's git remote or path bindings (same rules as hooks), excludes personal projects by default so personal memories are not written into shared repositories (pass `--allow-personal` to opt in), and selects active, non-superseded, non-expired memories with `trust=human` or `mode=pinned` (adjust with `--include human,pinned|pinned|human|agent|all`). If neither `CLAUDE.md` nor `AGENTS.md` exists, nothing is created until you pass `--file`.
+- **Managed block only**: updates only the section between `<!-- quipu:begin project=<id> ... -->` and `<!-- quipu:end -->` (appending it if absent). Bytes outside the block — including trailing newlines — are left untouched. Output is deterministic with no timestamps; unchanged files are not rewritten and keep their mtime.
+- **Secret check**: scans selected memories and the rendered block before writing; any detected secret aborts the write and reports the memory ID and secret type.
+- **No duplicate injection**: when hooks run in a repository with a synced managed block, `quipu hook` reads the `quipu:id` tags from `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/quipu.mdc` directly (without running `git`) and sends them to the server so those memories are skipped during injection. Excluded memories appear in the injection log with reason `in_rules_file`.
+
 ## What gets extracted
 
 When a session ends (or is compacted, or has accumulated about 8k tokens since the last extraction, or has been idle for 30 minutes), the server sends the new part of the session to the LLM and applies the proposals: duplicates are dropped, suspected contradictions and every change to an existing memory go to the review queue, suggested `pinned` memories are stored as `auto` (you can pin them in review), and the project's `extraction` setting decides whether new memories are stored directly (`on`), all reviewed (`review`) or not extracted at all (`off`).

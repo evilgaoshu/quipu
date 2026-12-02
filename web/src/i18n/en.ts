@@ -1204,6 +1204,7 @@ export const en = {
   'inj.drop.budget': 'Did not fit the remaining token budget ({tokens} tokens).',
   'inj.drop.limit': 'Over the project\'s limit on auto memories per injection.',
   'inj.drop.char_cap': 'Would have made the injection block longer than the character cap ([inject] max_chars).',
+  'inj.drop.in_rules_file': 'Already present in the repository rule file (CLAUDE.md / AGENTS.md); skipped to avoid duplication.',
   'inj.drop.other': 'Left out.',
   'sessions.lastFailed': 'Last extraction failed',
 

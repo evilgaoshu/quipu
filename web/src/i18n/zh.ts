@@ -1204,6 +1204,7 @@ export const zh: Record<MessageKey, string> = {
   'inj.drop.budget': '剩余的 token 预算放不下（{tokens} token）。',
   'inj.drop.limit': '超过了 Project 每次注入自动记忆的条数上限。',
   'inj.drop.char_cap': '放进去会让注入块超过字符上限（[inject] max_chars）。',
+  'inj.drop.in_rules_file': '已在仓库规则文件（CLAUDE.md / AGENTS.md）受管区块里，跳过以避免重复注入。',
   'inj.drop.other': '未注入。',
   'sessions.lastFailed': '最近一次提炼失败',
 

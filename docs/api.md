@@ -255,8 +255,11 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 "quipu": {"client": "quipu-hook/0.1.0", "repo": "github.com/org/repo", "branch": "main", "commit": "daed53e…", "root": "/abs/repo",
           "transcript": true, "offset_from": 1200, "offset_to": 5310,
           "messages": [{"role": "user|assistant|tool", "content": "…（已在本地脱敏）", "at": "…"}],
-          "redactions": ["aws_access_key"]}
+          "redactions": ["aws_access_key"],
+          "rule_memory_ids": ["01JD..."]}
 ```
+
+`rule_memory_ids`（**Experimental (may change in 1.x)**）：注入类事件时，`quipu hook` 从当前仓库规则文件（`CLAUDE.md`、`AGENTS.md`、`.cursor/rules/quipu.mdc`）的受管区块里读出的 `quipu:id`，服务端注入时排除这些记忆，避免与规则文件重复。本机回环的 `type: http` hook 也会直接读取。
 
 按 `hook_event_name` 分派到内部事件：
 
@@ -297,7 +300,8 @@ SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在�
 
 v0.3 补充：
 
-- `details.dropped`：没放进去的候选（最多 20 条）`[{"id","mode","tokens","score","reason":"budget|limit|char_cap"}]`——`budget` 超出 token 预算（含 pinned 超预算），`limit` 超过 `auto_inject_limit`，`char_cap` 超过 `[inject] max_chars`。
+- `details.dropped`：没放进去的候选（最多 20 条）`[{"id","mode","tokens","score","reason":"budget|limit|char_cap|in_rules_file"}]`——`budget` 超出 token 预算（含 pinned 超预算），`limit` 超过 `auto_inject_limit`，`char_cap` 超过 `[inject] max_chars`，`in_rules_file`（**Experimental (may change in 1.x)**）表示记忆已同步在仓库规则文件的受管区块里，跳过以避免重复注入。
+- `details.excluded_by_rules`（**Experimental (may change in 1.x)**）：因已在仓库规则文件里而被排除的候选条数；即使本次实际注入为 0 条，只要排除了记忆也会记一条日志，便于核对。
 - `details.min_score`：prompt 注入当时的向量相似度阈值（`[inject] min_score`），会话开始的注入没有。
 - `memories`：`{"<memory id>":{"kind","mode","status","project_id","content"（当前正文，截断到 200 字符）,"hit?":{"at","via":"transcript|mcp"}}}`，覆盖 `memory_ids` 和 `details.dropped` 里的全部记忆（被丢弃的候选没有 `hit`），读取时从记忆表取（不在注入日志里存正文，硬删除后就没有了）；调用者不可读的记忆不出现。`hit` 的定义见"统计"。
 - 新增的记忆在被取代（`superseded_by` 非空）后不再注入。
