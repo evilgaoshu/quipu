@@ -511,3 +511,57 @@ func TestCaptureExtractorConfig(t *testing.T) {
 		t.Fatal("expected error for invalid capture.extractor")
 	}
 }
+
+func TestSetCaptureExtractor(t *testing.T) {
+	// 1. From fresh template: uncomments extractor under [capture] and preserves mode 0600.
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, FileName)
+	if err := SetCaptureExtractor(cfgPath, ExtractorAuto); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, want 0600", st.Mode().Perm())
+	}
+	cfg, err := Load(Options{Home: home, File: cfgPath, Getenv: envMap(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Capture.Extractor != ExtractorAuto {
+		t.Fatalf("loaded extractor = %q, want auto", cfg.Capture.Extractor)
+	}
+
+	// 2. Updating an already-active line replaces it in place without duplicating keys.
+	if err := SetCaptureExtractor(cfgPath, ExtractorClient); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(cfgPath)
+	if strings.Count(string(b), "extractor =") != 1 {
+		t.Fatalf("expected single extractor line:\n%s", string(b))
+	}
+	cfg, err = Load(Options{Home: home, File: cfgPath, Getenv: envMap(nil)})
+	if err != nil || cfg.Capture.Extractor != ExtractorClient {
+		t.Fatalf("loaded = %q err=%v", cfg.Capture.Extractor, err)
+	}
+
+	// 3. Minimal file without [capture] appends section cleanly.
+	minPath := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(minPath, []byte("[server]\nlisten = \"127.0.0.1:7737\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetCaptureExtractor(minPath, ExtractorAuto); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(Options{Home: filepath.Dir(minPath), File: minPath, Getenv: envMap(nil)})
+	if err != nil || cfg.Capture.Extractor != ExtractorAuto {
+		t.Fatalf("minimal loaded = %q err=%v", cfg.Capture.Extractor, err)
+	}
+
+	// 4. Rejects invalid mode.
+	if err := SetCaptureExtractor(cfgPath, "bogus"); err == nil {
+		t.Fatal("expected error for bogus mode")
+	}
+}

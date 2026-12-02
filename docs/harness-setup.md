@@ -19,7 +19,9 @@ Quipu plugs into coding-agent harnesses in two ways:
 ## Before you start
 
 1. A running server: `quipu init` once, then `quipu serve` (default `http://127.0.0.1:7737`).
-2. Optional but recommended: an LLM provider for automatic extraction and an embedding provider for semantic retrieval (asked by `quipu init`, or the Web UI settings, or `[llm]` and `[embedding]` in `~/.quipu/config.toml`; see [configuration.md](configuration.md)). Without an LLM, sessions are still recorded but nothing is extracted; without embeddings, injection and search use keyword matching only. `quipu doctor` tells you which is the case.
+2. Extraction & search:
+   - **Zero extra API keys (Experimental, may change in 1.x):** if you already have `claude` or `codex` signed in locally, run `quipu init --provider none --extractor auto` (or confirm the interactive prompt during `quipu init`). Report hooks (`Stop`, `PreCompact`, `SessionEnd`) always run as local `quipu hook` command hooks and automatically launch `quipu extract-worker` in the background; without an embedding provider, retrieval uses FTS5 keyword search.
+   - **Platform providers (optional):** configure an LLM provider for server-side extraction and an embedding provider for semantic retrieval (asked by `quipu init`, or in the Web UI settings, or `[llm]` / `[embedding]` in `~/.quipu/config.toml`; see [configuration.md](configuration.md)). `quipu doctor` reports the effective extractor mode, local CLI availability, and the latest extraction run.
 3. An agent and API key for the harness. The simplest way, on the machine where the server runs:
 
    ```sh

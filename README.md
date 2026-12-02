@@ -36,80 +36,54 @@ Website: [quipumem.com](https://quipumem.com) · Live demo: [demo.quipumem.com](
 
 ## Quickstart
 
-About five minutes, most of it reading prompts.
+Under five minutes with **zero extra API keys** if you already use Claude Code or Codex CLI (no LLM key, no embedding key, no separate server setup).
 
 Want to explore the Web console first? Open the [live demo](https://demo.quipumem.com) and sign in with username `demo` and password `quipu-demo` (seeded with sample memories, version history, relations, reviews, injection logs and statistics; data resets every hour).
 
-**1. Install**
+### Personal setup (zero extra API keys)
+
+Already signed in to `claude` (or `codex`)? Four commands get automatic memory extraction and injection running locally:
 
 ```sh
+# 1. Install the quipu binary (~/.local/bin)
 curl -fsSL https://quipumem.com/install.sh | sh
+
+# 2. Initialise (creates ~/.quipu and enables background extraction via your local Claude Code / Codex CLI)
+quipu init --provider none --extractor auto
+
+# 3. Start the local server (or run `quipu service install` to keep it running in the background)
+quipu serve
+
+# 4. In another terminal: connect Claude Code (or `codex`), export the printed key, and verify
+quipu install claude-code --create-agent
+export QUIPU_API_KEY=qp_...        # add to your shell profile so MCP and prompt hooks see it
+quipu doctor
 ```
 
-The script downloads the latest release for your OS and CPU from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases), verifies its SHA-256 checksum (and the cosign signature if `cosign` is installed) and puts `quipu` in `~/.local/bin`. It needs no root and does not edit your shell profile; it tells you if `~/.local/bin` is not on your `PATH`. Pin a version with `QUIPU_VERSION=1.0.0`, choose the directory with `QUIPU_INSTALL_DIR`. You can also download an archive from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases) by hand and check it against `checksums.txt` ([verifying releases](SECURITY.md#verifying-releases)).
+How this works without any API keys:
 
-With a Go toolchain (1.25+) instead:
+- **Automatic extraction (Experimental, may change in 1.x):** `--extractor auto` (or running `quipu init` interactively, pressing Enter to skip the Web password if you only want CLI/hooks for now, choosing `none`, and confirming the prompt) writes `extractor = "auto"` to `~/.quipu/config.toml`. After a session ends, the local `Stop` / `PreCompact` / `SessionEnd` command hooks spawn `quipu extract-worker` in the background using your existing `claude` / `codex` subscription (this consumes subscription quota; the global default remains `server`).
+- **Search without embeddings:** without an embedding provider, Quipu automatically uses SQLite FTS5 keyword search (with CJK bigrams and compound identifiers) — nothing breaks.
+- **Check health anytime:** `quipu doctor` reports the effective extractor mode, whether `claude`/`codex` is on `PATH`, hook activity, and the latest extraction run (warning if extraction is silently skipped).
 
-```sh
-go install github.com/evilgaoshu/quipu/cmd/quipu@latest
-```
+Codex CLI and Gemini CLI work the same way: `quipu install codex --create-agent`, `quipu install gemini-cli --create-agent`. `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
 
-`go install` builds without the Web UI (the console shows a placeholder page; the REST API, MCP and hooks are complete). Use a release binary for the Web UI, or build from source with `make web build`.
+### Optional: Platform LLM / Embedding providers
 
-For a server shared by a team or by several of your machines, build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy: see [docs/deploy.md](docs/deploy.md). The default Compose file includes Qdrant, the recommended vector backend for servers.
-
-**2. Initialise**
-
-```sh
-quipu init
-```
-
-This creates `~/.quipu` (config, SQLite database, an admin user and a personal project) and asks for:
-
-- the admin's **Web login password**, and
-- an optional **model provider**: `openai` (any OpenAI-compatible API), `gemini` or `none`, with its base URL, API key, a chat model (for extracting memories from sessions) and an embedding model (for semantic search). It tests the provider once. The key is stored encrypted; you can change all of this later in the Web UI.
-
-Everything can be passed non-interactively as well, e.g. for provisioning scripts:
+To use an OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini for server-side extraction and semantic (vector) search, run `quipu init` interactively and choose `openai` or `gemini`, configure it later in the Web UI (`http://127.0.0.1:7737/`, set a password with `quipu user passwd` if you skipped it), or pass everything non-interactively:
 
 ```sh
 QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive \
   --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small
 ```
 
-**3. Start the server**
+When a platform LLM is configured, `extractor = "auto"` automatically switches to server-side extraction.
 
-```sh
-quipu serve
-```
+### Alternative installs, multiple machines, and team deployments
 
-It prints the addresses and what to do next:
-
-```text
-  Web UI  http://127.0.0.1:7737/
-  MCP     http://127.0.0.1:7737/mcp  (Streamable HTTP, Authorization: Bearer <agent API key>)
-  REST    http://127.0.0.1:7737/v1
-```
-
-Open the Web UI and sign in as the admin. To keep the server running in the background, `quipu service install` sets up a systemd user unit (Linux) or a launchd agent (macOS).
-
-**4. Connect Claude Code**
-
-In another terminal:
-
-```sh
-quipu install claude-code --create-agent
-export QUIPU_API_KEY=qp_...        # the key it printed; add it to your shell profile
-```
-
-This creates an agent `claude-code@<hostname>` with `read, inject, write, update` on your personal project, merges the hooks into `~/.claude/settings.json` and the MCP server into `~/.claude.json` (backing up both), and stores the key for the hook client in `~/.quipu/client.toml`. Start `claude` from a shell with `QUIPU_API_KEY` set, and check with:
-
-```sh
-quipu doctor
-```
-
-Codex CLI and Gemini CLI work the same way: `quipu install codex --create-agent`, `quipu install gemini-cli --create-agent`. `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
-
-**Another machine, or a remote server.** Instead of `--create-agent`, run `quipu login https://quipu.example.com` on that machine: it signs in through the browser, creates (or picks) the machine's agent and stores its key. Then `quipu install claude-code`. Add `--mcp-auth oauth` to let the harness sign in to the MCP server with OAuth instead of `QUIPU_API_KEY`. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
+- **Install verification & `go install`:** `install.sh` downloads the latest release from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases), verifies SHA-256 (and cosign if installed), and needs no root (`QUIPU_VERSION=1.0.0`, `QUIPU_INSTALL_DIR=...`; [verifying releases](SECURITY.md#verifying-releases)). With Go 1.25+, `go install github.com/evilgaoshu/quipu/cmd/quipu@latest` installs the CLI/server without the embedded Web UI (build from source with `make web build` to include the UI).
+- **Another machine or remote server:** run `quipu login https://quipu.example.com` on that machine (signs in through the browser and stores a per-machine agent key), then `quipu install claude-code`. Add `--mcp-auth oauth` to authenticate MCP with OAuth instead of `QUIPU_API_KEY`. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
+- **Teams and shared servers:** build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy; the default Compose file includes Qdrant, the recommended vector backend for team servers. See [docs/deploy.md](docs/deploy.md).
 
 ## Harness support
 

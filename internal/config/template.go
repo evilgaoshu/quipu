@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Template is the commented config.toml written by `quipu init`.
@@ -115,4 +116,96 @@ func WriteTemplate(path string) (bool, error) {
 		return false, err
 	}
 	return true, f.Close()
+}
+
+// SetCaptureExtractor updates or adds `extractor = "<mode>"` under [capture]
+// in config.toml while preserving existing comments and file mode (0600).
+// mode must be one of ExtractorServer, ExtractorAuto, or ExtractorClient.
+func SetCaptureExtractor(path, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case ExtractorServer, ExtractorAuto, ExtractorClient:
+	default:
+		return fmt.Errorf("capture.extractor %q: want server|auto|client", mode)
+	}
+	if _, err := WriteTemplate(path); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	perm := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		perm = st.Mode().Perm()
+	}
+
+	lineText := fmt.Sprintf("extractor = %q           # server | auto | client (Experimental, may change in 1.x) [QUIPU_CAPTURE_EXTRACTOR]", mode)
+	lines := strings.Split(string(raw), "\n")
+	inCapture := false
+	captureIdx := -1
+	replaced := false
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") && strings.HasSuffix(trimmed, "]") {
+			if trimmed == "[capture]" {
+				inCapture = true
+				captureIdx = i
+			} else {
+				inCapture = false
+			}
+			continue
+		}
+		if !inCapture {
+			continue
+		}
+		// Match active `extractor = ...` or template's commented `# extractor = ...`.
+		candidate := trimmed
+		if strings.HasPrefix(candidate, "#") {
+			candidate = strings.TrimSpace(strings.TrimPrefix(candidate, "#"))
+		}
+		if key, _, ok := strings.Cut(candidate, "="); ok && strings.TrimSpace(key) == "extractor" {
+			lines[i] = lineText
+			replaced = true
+			break
+		}
+	}
+
+	if !replaced {
+		if captureIdx >= 0 {
+			out := make([]string, 0, len(lines)+1)
+			out = append(out, lines[:captureIdx+1]...)
+			out = append(out, lineText)
+			out = append(out, lines[captureIdx+1:]...)
+			lines = out
+		} else {
+			if len(lines) > 0 && lines[len(lines)-1] != "" {
+				lines = append(lines, "")
+			}
+			lines = append(lines, "[capture]", lineText, "")
+		}
+	}
+
+	content := strings.Join(lines, "\n")
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config.toml.quipu-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(content); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

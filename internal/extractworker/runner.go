@@ -67,7 +67,8 @@ func NewRunner(h harness.Name, bin string) (Runner, error) {
 }
 
 // ClaudeRunner invokes `claude -p` in an isolated temporary directory with
-// user settings, plugins, hooks and MCP servers disabled.
+// hooks and MCP servers disabled while preserving user authentication and
+// environment settings from ~/.claude/settings.json.
 type ClaudeRunner struct {
 	Bin string
 }
@@ -76,7 +77,7 @@ type ClaudeRunner struct {
 func (r *ClaudeRunner) Harness() harness.Name { return harness.ClaudeCode }
 
 // Run executes `claude -p --model <model> --output-format json` with
-// QUIPU_HOOK_DISABLE=1, --setting-sources project, empty --settings, and
+// QUIPU_HOOK_DISABLE=1, --settings disabling all hooks, and
 // --strict-mcp-config with empty --mcp-config.
 func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	tmpDir, err := os.MkdirTemp("", "quipu-claude-extract-*")
@@ -87,7 +88,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 
 	settingsPath := filepath.Join(tmpDir, "settings.json")
 	mcpPath := filepath.Join(tmpDir, "mcp.json")
-	if err := os.WriteFile(settingsPath, []byte(`{"hooks":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(settingsPath, []byte(`{"disableAllHooks":true,"hooks":{}}`), 0o600); err != nil {
 		return nil, fmt.Errorf("write settings: %w", err)
 	}
 	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
@@ -103,7 +104,6 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 		"--model", model,
 		"--output-format", "json",
 		"--system-prompt", req.SystemPrompt,
-		"--setting-sources", "project",
 		"--settings", settingsPath,
 		"--strict-mcp-config",
 		"--mcp-config", mcpPath,
@@ -126,10 +126,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 	err = cmd.Run()
 	elapsedMS := time.Since(start).Milliseconds()
 	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = strings.TrimSpace(stdout.String())
-		}
+		detail := extractClaudeErrorDetail(stdout.Bytes(), stderr.Bytes())
 		if detail != "" {
 			return nil, fmt.Errorf("claude -p failed (%v): %s", err, truncate(detail, 400))
 		}
@@ -141,6 +138,20 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 		return nil, err
 	}
 	return res, nil
+}
+
+func extractClaudeErrorDetail(stdout, stderr []byte) string {
+	trimmedOut := bytes.TrimSpace(stdout)
+	if len(trimmedOut) > 0 {
+		var env claudeJSONEnvelope
+		if json.Unmarshal(trimmedOut, &env) == nil && strings.TrimSpace(env.Result) != "" {
+			return strings.TrimSpace(env.Result)
+		}
+	}
+	if s := strings.TrimSpace(string(stderr)); s != "" {
+		return s
+	}
+	return string(trimmedOut)
 }
 
 type claudeJSONEnvelope struct {

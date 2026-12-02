@@ -250,3 +250,65 @@ func TestDryRunDiffAndManagedBlock(t *testing.T) {
 		t.Fatal("shellQuote")
 	}
 }
+
+// Report hooks (Stop, PreCompact, SessionEnd) must always run `quipu hook` as
+// command hooks so client/auto extraction can spawn `quipu extract-worker`.
+func TestClientExtractionReportHooksUseCommand(t *testing.T) {
+	for _, mode := range []string{HookModeAuto, HookModeHTTP, HookModeCommand} {
+		home := t.TempDir()
+		o := opts(t, harness.ClaudeCode, home)
+		o.HookMode = mode
+		apply(t, o, false)
+		raw := read(t, filepath.Join(home, ".claude", "settings.json"))
+		doc, err := ParseJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("mode %s: parse settings: %v", mode, err)
+		}
+		hooks, ok := doc.Obj("hooks")
+		if !ok {
+			t.Fatalf("mode %s: missing hooks", mode)
+		}
+		for _, ev := range []string{"Stop", "PreCompact", "SessionEnd"} {
+			groups := arr(mustGet(hooks, ev))
+			if len(groups) == 0 {
+				t.Fatalf("mode %s: missing %s hook", mode, ev)
+			}
+			gobj := groups[0].(*Object)
+			hs := arr(mustGet(gobj, "hooks"))
+			if len(hs) == 0 {
+				t.Fatalf("mode %s: empty handlers for %s", mode, ev)
+			}
+			h := hs[0].(*Object)
+			if typ := str(mustGet(h, "type")); typ != "command" {
+				t.Errorf("claude-code mode=%s %s hook type = %q, want command", mode, ev, typ)
+			}
+			if cmd := str(mustGet(h, "command")); !strings.Contains(cmd, "hook claude-code "+ev) {
+				t.Errorf("claude-code mode=%s %s command = %q", mode, ev, cmd)
+			}
+		}
+	}
+
+	home := t.TempDir()
+	o := opts(t, harness.Codex, home)
+	o.CodexHome = filepath.Join(home, ".codex")
+	apply(t, o, false)
+	raw := read(t, filepath.Join(o.CodexHome, "hooks.json"))
+	doc, err := ParseJSON([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := doc.Obj("hooks")
+	for _, ev := range []string{"Stop", "PreCompact", "SessionEnd"} {
+		groups := arr(mustGet(hooks, ev))
+		if len(groups) == 0 {
+			t.Fatalf("codex: missing %s hook", ev)
+		}
+		h := arr(mustGet(groups[0].(*Object), "hooks"))[0].(*Object)
+		if typ := str(mustGet(h, "type")); typ != "command" {
+			t.Errorf("codex %s hook type = %q, want command", ev, typ)
+		}
+		if cmd := str(mustGet(h, "command")); !strings.Contains(cmd, "hook codex "+ev) {
+			t.Errorf("codex %s command = %q", ev, cmd)
+		}
+	}
+}

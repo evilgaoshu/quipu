@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -109,7 +110,7 @@ func Run(ctx context.Context, o Options) (*Summary, error) {
 		}
 	}
 	if h == "" {
-		h = harness.ClaudeCode
+		h = defaultLocalHarness()
 	}
 
 	serverURL := strings.TrimRight(strings.TrimSpace(o.ServerURL), "/")
@@ -295,4 +296,16 @@ func doJSON(ctx context.Context, client *http.Client, method, url, apiKey string
 		return fmt.Errorf("server returned %s: %s", resp.Status, domain.TruncateRunes(msg, 300))
 	}
 	return json.Unmarshal(data, respOut)
+}
+
+var workerLookPath = exec.LookPath
+
+func defaultLocalHarness() harness.Name {
+	if _, err := workerLookPath("claude"); err == nil {
+		return harness.ClaudeCode
+	}
+	if _, err := workerLookPath("codex"); err == nil {
+		return harness.Codex
+	}
+	return harness.ClaudeCode
 }

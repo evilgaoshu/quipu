@@ -288,6 +288,10 @@
         "type": "string"
       },
       {
+        "name": "extractor",
+        "type": "string"
+      },
+      {
         "name": "llm-model",
         "type": "string"
       },
