@@ -254,6 +254,10 @@ type ClientInfo struct {
 	Transcript bool `json:"transcript,omitempty"`
 	// Redactions are the secret types the client removed.
 	Redactions []string `json:"redactions,omitempty"`
+	// RuleMemoryIDs are memory IDs already present in managed blocks of
+	// repository rule files (CLAUDE.md, AGENTS.md, etc.), so the server
+	// excludes them from injection to avoid duplication.
+	RuleMemoryIDs []string `json:"rule_memory_ids,omitempty"`
 }
 
 // Message is one transcript message.

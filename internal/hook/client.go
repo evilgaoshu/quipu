@@ -33,6 +33,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/buildinfo"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/rulesync"
 	"github.com/evilgaoshu/quipu/internal/secrets"
 )
 
@@ -231,6 +232,11 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 		if gi.Remote != "" {
 			info.Repo = domain.NormalizeGitRemote(gi.Remote) // drops any user:token@
 		}
+	}
+	if kind.Injects() {
+		// Read synced memory IDs directly from repo rule files (no git
+		// commands; missing/unreadable files are treated as empty).
+		info.RuleMemoryIDs = rulesync.ReadRepoRuleMemoryIDs(info.Root, in.Cwd)
 	}
 	timeout := st.InjectTimeout
 	if kind.Reports() {

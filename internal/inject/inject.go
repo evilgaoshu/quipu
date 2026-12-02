@@ -90,8 +90,12 @@ type Result struct {
 	Mode             string `json:"mode,omitempty"` // retrieval mode for prompts
 	LogID            string `json:"log_id,omitempty"`
 	// Dropped lists the candidates that did not fit (at most MaxDropped),
-	// with why: budget, limit or char_cap.
+	// with why: budget, limit, char_cap, or in_rules_file.
 	Dropped []Dropped `json:"dropped,omitempty"`
+	// ExcludedByRules counts eligible memories skipped because they are
+	// already present in the repository's synced rule files (CLAUDE.md,
+	// AGENTS.md, etc.).
+	ExcludedByRules int `json:"excluded_by_rules,omitempty"`
 	// MinScore is the vector similarity threshold of prompt injections
 	// ([inject] min_score) at the time of the injection.
 	MinScore float64 `json:"min_score,omitempty"`
@@ -103,20 +107,65 @@ type Dropped struct {
 	Mode     string  `json:"mode"`
 	Tokens   int     `json:"tokens"`
 	Score    float64 `json:"score"`
-	// Reason is budget (token budget), limit (auto_inject_limit) or
-	// char_cap ([inject] max_chars).
+	// Reason is budget (token budget), limit (auto_inject_limit),
+	// char_cap ([inject] max_chars), or in_rules_file (already present in
+	// a repository rule file managed block).
 	Reason string `json:"reason"`
 }
 
 // Reasons a candidate was dropped.
 const (
-	DropBudget  = "budget"
-	DropLimit   = "limit"
-	DropCharCap = "char_cap"
+	DropBudget      = "budget"
+	DropLimit       = "limit"
+	DropCharCap     = "char_cap"
+	DropInRulesFile = "in_rules_file"
 )
 
 // MaxDropped bounds Result.Dropped.
 const MaxDropped = 20
+
+const maxRuleMemoryIDs = 500
+
+// Option configures a SessionStart or Prompt injection call.
+type Option func(*callOpts)
+
+type callOpts struct {
+	ruleIDs map[string]bool
+}
+
+// WithRuleMemoryIDs excludes memories already present in repository rule
+// files (CLAUDE.md, AGENTS.md, etc.) from injection and records them in the
+// injection log with reason "in_rules_file".
+func WithRuleMemoryIDs(ids []string) Option {
+	return func(o *callOpts) {
+		if len(ids) == 0 {
+			return
+		}
+		if o.ruleIDs == nil {
+			o.ruleIDs = make(map[string]bool, min(len(ids), maxRuleMemoryIDs))
+		}
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			o.ruleIDs[id] = true
+			if len(o.ruleIDs) >= maxRuleMemoryIDs {
+				break
+			}
+		}
+	}
+}
+
+func applyOptions(opts []Option) callOpts {
+	var o callOpts
+	for _, fn := range opts {
+		if fn != nil {
+			fn(&o)
+		}
+	}
+	return o
+}
 
 // sessionScope is everything known about where the session runs.
 type sessionScope struct {
@@ -339,7 +388,8 @@ type candidate struct {
 }
 
 // SessionStart computes the session-start injection and logs it.
-func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *store.HarnessSession) (*Result, error) {
+func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *store.HarnessSession, opts ...Option) (*Result, error) {
+	co := applyOptions(opts)
 	sc, err := e.scope(ctx, p, sess)
 	if err != nil {
 		return nil, err
@@ -357,9 +407,14 @@ func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *st
 	}
 	ctxHits := e.contextHits(ctx, sc, sess)
 	var pinned, auto []candidate
+	var ruleExcluded []*domain.Memory
 	now := e.now()
 	for _, m := range mems {
 		if ok, _ := sc.eligible(m); !ok {
+			continue
+		}
+		if co.ruleIDs[m.ID] {
+			ruleExcluded = append(ruleExcluded, m)
 			continue
 		}
 		pi := sc.projects[m.ProjectID]
@@ -420,6 +475,17 @@ func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *st
 	budget := sc.primary.policy.SessionStartBudget
 	limit := sc.primary.policy.AutoInjectLimit
 	e.fill(res, EventSessionStart, sc, pinned, auto, budget, limit)
+	if len(ruleExcluded) > 0 {
+		sort.Slice(ruleExcluded, func(i, j int) bool { return ruleExcluded[i].ID < ruleExcluded[j].ID })
+		res.ExcludedByRules += len(ruleExcluded)
+		for _, m := range ruleExcluded {
+			if len(res.Dropped) >= MaxDropped {
+				break
+			}
+			t := tokens.Estimate(entryLine(m, sc.entryMeta(m)))
+			res.Dropped = append(res.Dropped, Dropped{MemoryID: m.ID, Mode: string(m.Mode), Tokens: t, Reason: DropInRulesFile})
+		}
+	}
 	if err := e.record(ctx, p, sess, EventSessionStart, "", res); err != nil {
 		return nil, err
 	}
@@ -531,7 +597,8 @@ func (e *Engine) fill(res *Result, event string, sc *sessionScope, pinned, auto 
 
 // Prompt computes the injection for a user prompt and logs it. It returns
 // an empty Result when nothing is relevant enough.
-func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.HarnessSession, prompt string) (*Result, error) {
+func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.HarnessSession, prompt string, opts ...Option) (*Result, error) {
+	co := applyOptions(opts)
 	res := &Result{Items: []Item{}}
 	q := strings.TrimSpace(harness.StripInjected(prompt))
 	if utf8.RuneCountInString(q) < e.cfg.MinPromptChars || strings.HasPrefix(q, "/") {
@@ -553,6 +620,7 @@ func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.Ha
 	items, mode := e.retrieve(ctx, sc, q)
 	res.Mode = mode
 	var cands []candidate
+	var ruleExcluded []candidate
 	for rank, it := range items {
 		m := it.Memory
 		if seen[m.ID] || m.Mode != domain.ModeAuto {
@@ -580,10 +648,25 @@ func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.Ha
 		default:
 			continue // partial keyword matches are too weak to inject
 		}
-		cands = append(cands, candidate{m: m, score: it.Score, reason: reason, signals: sig})
+		c := candidate{m: m, score: it.Score, reason: reason, signals: sig}
+		if co.ruleIDs[m.ID] {
+			ruleExcluded = append(ruleExcluded, c)
+			continue
+		}
+		cands = append(cands, c)
 	}
 	res.MinScore = e.cfg.MinScore
 	e.fill(res, EventPrompt, sc, nil, cands, sc.primary.policy.PromptBudget, sc.primary.policy.AutoInjectLimit)
+	if len(ruleExcluded) > 0 {
+		res.ExcludedByRules += len(ruleExcluded)
+		for _, c := range ruleExcluded {
+			if len(res.Dropped) >= MaxDropped {
+				break
+			}
+			t := tokens.Estimate(entryLine(c.m, sc.entryMeta(c.m)))
+			res.Dropped = append(res.Dropped, Dropped{MemoryID: c.m.ID, Mode: string(c.m.Mode), Tokens: t, Score: round(c.score), Reason: DropInRulesFile})
+		}
+	}
 	if err := e.record(ctx, p, sess, EventPrompt, q, res); err != nil {
 		return nil, err
 	}
@@ -637,15 +720,16 @@ type logDetails struct {
 	Mode             string `json:"mode,omitempty"`
 	Chars            int    `json:"chars"`
 	// Dropped: candidates that did not fit and why (budget, limit,
-	// char_cap); MinScore: the prompt similarity threshold.
-	Dropped  []Dropped `json:"dropped,omitempty"`
-	MinScore float64   `json:"min_score,omitempty"`
+	// char_cap, in_rules_file); MinScore: the prompt similarity threshold.
+	Dropped         []Dropped `json:"dropped,omitempty"`
+	ExcludedByRules int       `json:"excluded_by_rules,omitempty"`
+	MinScore        float64   `json:"min_score,omitempty"`
 }
 
 // record writes injection_log and bumps usage. Nothing is logged when
-// nothing was injected.
+// nothing was injected and nothing was excluded by repository rule files.
 func (e *Engine) record(ctx context.Context, p *domain.Principal, sess *store.HarnessSession, event, query string, res *Result) error {
-	if len(res.Items) == 0 {
+	if len(res.Items) == 0 && res.ExcludedByRules == 0 {
 		return nil
 	}
 	ids := make([]string, len(res.Items))
@@ -654,7 +738,7 @@ func (e *Engine) record(ctx context.Context, p *domain.Principal, sess *store.Ha
 	}
 	details, _ := json.Marshal(logDetails{Budget: res.Budget, Tokens: res.Tokens, Items: res.Items, Skipped: res.Skipped,
 		PinnedOverBudget: res.PinnedOverBudget, Mode: res.Mode, Chars: utf8.RuneCountInString(res.Text),
-		Dropped: res.Dropped, MinScore: res.MinScore})
+		Dropped: res.Dropped, ExcludedByRules: res.ExcludedByRules, MinScore: res.MinScore})
 	row := &store.Injection{SessionID: sess.ID, AgentID: p.AgentID, Event: event,
 		Query: domain.TruncateRunes(query, 500), MemoryIDs: ids, Details: details, Tokens: res.Tokens}
 	err := e.st.InTx(ctx, func(q *store.Q) error {

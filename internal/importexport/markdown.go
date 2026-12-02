@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/rulesync"
 	"github.com/evilgaoshu/quipu/internal/service"
 )
 
@@ -31,16 +32,6 @@ import (
 // it names a memory of the target project, updates that memory instead of
 // creating a new one. Without a target project the project comment (or the
 // "#" title) selects the project.
-
-var kindOrder = []domain.MemoryKind{domain.KindFact, domain.KindPreference, domain.KindDecision, domain.KindProcedure, domain.KindNote}
-
-var kindTitles = map[domain.MemoryKind]string{
-	domain.KindFact:       "Facts",
-	domain.KindPreference: "Preferences",
-	domain.KindDecision:   "Decisions",
-	domain.KindProcedure:  "Procedures",
-	domain.KindNote:       "Notes",
-}
 
 // MarkdownFileName returns a safe file name for a project export.
 func MarkdownFileName(project string) string {
@@ -68,43 +59,12 @@ func WriteMarkdown(w io.Writer, pr *domain.Project, mems []service.ExportMemory)
 	if d := strings.TrimSpace(pr.Description); d != "" {
 		fmt.Fprintf(bw, "\n> %s\n", oneLine(d))
 	}
-	byKind := map[domain.MemoryKind][]*domain.Memory{}
-	for _, em := range mems {
-		k := em.Memory.Kind
-		if _, ok := kindTitles[k]; !ok {
-			k = domain.KindNote
-		}
-		byKind[k] = append(byKind[k], em.Memory)
+	list := make([]*domain.Memory, len(mems))
+	for i, em := range mems {
+		list[i] = em.Memory
 	}
-	for _, k := range kindOrder {
-		list := byKind[k]
-		if len(list) == 0 {
-			continue
-		}
-		fmt.Fprintf(bw, "\n## %s\n\n", kindTitles[k])
-		for _, m := range list {
-			lines := strings.Split(strings.ReplaceAll(m.Content, "\r\n", "\n"), "\n")
-			for i, l := range lines {
-				l = strings.TrimRight(l, " \t")
-				switch {
-				case i == 0:
-					bw.WriteString("- " + l)
-				case l == "":
-					bw.WriteString("\n")
-					continue
-				default:
-					bw.WriteString("  " + l)
-				}
-				if i < len(lines)-1 {
-					bw.WriteString("\n")
-				}
-			}
-			fmt.Fprintf(bw, " <!-- quipu:id=%s mode=%s trust=%s", m.ID, m.Mode, m.Trust)
-			if m.Status != domain.StatusActive {
-				fmt.Fprintf(bw, " status=%s", m.Status)
-			}
-			bw.WriteString(" -->\n")
-		}
+	if err := rulesync.WriteMemoriesMarkdown(bw, list); err != nil {
+		return err
 	}
 	return bw.Flush()
 }

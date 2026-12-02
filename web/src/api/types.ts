@@ -947,13 +947,15 @@ export interface InjectionDetails {
   chars: number
   /** Retrieval mode for prompt injections (hybrid | keyword). */
   mode?: SearchMode
-  /** Candidates dropped by the budget, the auto-inject limit or the character cap. */
+  /** Candidates dropped by the budget, the auto-inject limit, the character cap, or synced rule files. */
   skipped?: number
   /** Pinned memories that did not fit the budget. */
   pinned_over_budget?: number
   items: InjectionItem[]
   /** v0.3: candidates left out (at most 20) and why. */
   dropped?: DroppedCandidate[]
+  /** Memories excluded because they are already present in repository rule files. */
+  excluded_by_rules?: number
   /** v0.3, prompt injections: the vector similarity threshold ([inject] min_score). */
   min_score?: number
 }
@@ -962,7 +964,7 @@ export interface DroppedCandidate {
   mode: MemoryMode
   tokens: number
   score: number
-  reason: 'budget' | 'limit' | 'char_cap'
+  reason: 'budget' | 'limit' | 'char_cap' | 'in_rules_file'
 }
 /** v0.3: current summary of an injected memory the caller can read. */
 export interface InjectedMemory {
