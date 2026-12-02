@@ -99,12 +99,16 @@ in place. --dry-run prints the diff without writing anything.
 
 --create-agent creates an agent and API key for this harness (needs the local
 Quipu database, i.e. run it where the server runs) and stores the key in
-<home>/client.toml for the hook client. On another machine, run
-"quipu login <server-url>" first: install then uses the current profile's
-server and key.
+<home>/client.toml. For local setups where the database exists and no key for
+this harness is saved yet, "quipu install" creates the agent automatically. On
+another machine, run "quipu login <server-url>" first: install then uses the
+current profile's server and key.
 
---mcp-auth oauth writes the MCP entry without an API key; the harness signs
-in to Quipu with OAuth itself (Claude Code: /mcp; Codex: codex mcp login quipu).`
+For local claude-code and codex installs, --mcp-auth defaults to auto (which
+configures ` + "`quipu mcp stdio`" + `, Experimental) and hooks run in command mode, so
+neither API keys nor QUIPU_API_KEY environment variables are needed in harness
+configs. Use --mcp-auth key and/or --hook-mode http for team/remote setups or
+explicit environment-variable authentication, or --mcp-auth oauth for OAuth.`
 	if uninstall {
 		use, short = "uninstall <harness>", "Remove Quipu's hooks and MCP server from a harness"
 		long = `Remove only what "quipu install" added: hooks that run "quipu hook" or post to
@@ -139,14 +143,14 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 	fl.StringVar(&f.codexHome, "codex-home", "", "Codex home (default $CODEX_HOME or ~/.codex)")
 	fl.StringVar(&f.bin, "quipu-bin", "", "path of the quipu binary used by command hooks (default: this executable)")
 	if !uninstall {
-		fl.StringVar(&f.hookMode, "hook-mode", "auto", "claude-code: auto (http hooks for injection when the server is local), command or http")
+		fl.StringVar(&f.hookMode, "hook-mode", "auto", "claude-code: auto (command hooks reading client.toml), command, or http (UserPromptSubmit posts directly using --key-env)")
 		fl.BoolVar(&f.approveWrites, "approve-writes", false, "also pre-approve memory_add, memory_update and memory_archive")
 		fl.BoolVar(&f.noTrust, "no-trust-hooks", false, "codex: do not write hook trust hashes (approve the hooks in the TUI with /hooks)")
 		fl.BoolVar(&f.createAgent, "create-agent", false, "create an agent and API key for this harness and save the key to <home>/client.toml")
 		fl.StringVar(&f.agentName, "agent-name", "", "name of the agent created by --create-agent (default <harness>@<hostname>)")
 		fl.StringVar(&f.apiKey, "api-key", "", "save this API key to <home>/client.toml for the hook client")
 		fl.BoolVar(&f.print, "print", false, "mcp: print the generic MCP configuration snippet")
-		fl.StringVar(&f.mcpAuth, "mcp-auth", "key", "how the harness authenticates to /mcp: key (API key from --key-env) or oauth (the harness signs in itself)")
+		fl.StringVar(&f.mcpAuth, "mcp-auth", "auto", "how the harness authenticates to /mcp: auto (stdio proxy for local claude-code/codex, key otherwise), stdio (Experimental), key (Bearer from --key-env), or oauth")
 	}
 	return cmd
 }
@@ -161,6 +165,9 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		} else if cfgErr == nil {
 			server = cfg.ServerURL()
 		}
+	}
+	if server == "" {
+		server = hook.DefaultURL
 	}
 	bin := f.bin
 	if bin == "" {
@@ -179,8 +186,9 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		ApproveWrites: f.approveWrites, TrustHooks: !f.noTrust,
 	}
 	// Antigravity cannot read the key from the environment (undocumented),
-	// so its MCP entry gets the literal key when one is known.
-	literalKey := h == harness.Antigravity && !uninstall
+	// so its user-scope MCP entry gets the literal key when one is known.
+	// Project-scope files never receive a literal key.
+	literalKey := h == harness.Antigravity && !uninstall && opts.Scope == install.ScopeUser
 	if literalKey {
 		opts.APIKey = f.apiKey
 		if opts.APIKey == "" {
@@ -189,6 +197,7 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 			}
 		}
 	}
+	autoCreateAgent := shouldAutoCreateAgent(cfg, cfgErr, quipuHome, server, h, f, uninstall)
 	var plan *install.Plan
 	var err error
 	if uninstall {
@@ -215,30 +224,35 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		fmt.Fprint(out, plan.Diff())
 		if f.createAgent {
 			fmt.Fprintln(out, "(--create-agent: an agent and API key would be created)")
+		} else if autoCreateAgent {
+			fmt.Fprintf(out, "(local database found with no key for %s: an agent and API key would be created and saved to %s)\n", h, hook.ClientConfigPath(quipuHome))
 		}
 		return nil
 	}
 
 	var key string
+	createdAgent := false
 	if !uninstall {
 		key = f.apiKey
 		if f.createAgent {
 			if cfgErr != nil {
 				return cfgErr
 			}
-			name := f.agentName
-			if name == "" {
-				host, _ := os.Hostname()
-				if host == "" {
-					host = "local"
-				}
-				name = string(h) + "@" + host
-			}
+			name := defaultAgentName(h, f.agentName)
 			k, err := createHarnessAgent(ctx, g, h, name, out)
 			if err != nil {
 				return err
 			}
 			key = k
+			createdAgent = true
+		} else if autoCreateAgent {
+			name := defaultAgentName(h, f.agentName)
+			k, err := ensureHarnessAgent(ctx, g, h, name, out)
+			if err != nil {
+				return err
+			}
+			key = k
+			createdAgent = true
 		}
 		if literalKey && key != "" && key != opts.APIKey {
 			opts.APIKey = key
@@ -263,21 +277,105 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "saved the API key for the hook client to %s\n", path)
+		if opts.NeedsKeyEnv() {
+			fmt.Fprintf(out, "saved the API key for the hook client to %s\n", path)
+		} else {
+			fmt.Fprintf(out, "saved the API key to %s (mode 0600) — no environment variables needed\n", path)
+		}
 	}
 	for _, n := range plan.Notes {
 		fmt.Fprintln(out, "note: "+n)
 	}
-	if !uninstall && f.mcpAuth != install.MCPAuthOAuth && h != harness.Antigravity {
+	if !uninstall && opts.EffectiveMCPAuth() == install.MCPAuthKey && h != harness.Antigravity {
 		if st, err := hook.LoadSettingsFor(quipuHome, os.Getenv, h); err == nil && st.Profile != "" {
-			fmt.Fprintf(out, "note: profile %q (%s): the hooks use its key from %s; for MCP, export %s=<that key> or reinstall with --mcp-auth oauth.\n",
+			fmt.Fprintf(out, "note: profile %q (%s): the hooks use its key from %s; for MCP, export %s=<that key> or reinstall with --mcp-auth stdio or --mcp-auth oauth.\n",
 				st.Profile, st.URL, hook.ClientConfigPath(quipuHome), f.keyEnv)
 		}
 	}
-	if key != "" && f.createAgent {
+	if key != "" && createdAgent && opts.NeedsKeyEnv() {
 		fmt.Fprintf(out, "\nAPI key (shown once): %s\nexport %s=%s\n", key, f.keyEnv, key)
 	}
 	return nil
+}
+
+func defaultAgentName(h harness.Name, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "local"
+	}
+	return string(h) + "@" + host
+}
+
+// shouldAutoCreateAgent reports whether `quipu install <harness>` should
+// automatically create a local agent and save its key to client.toml so a
+// fresh local setup works in two commands (`quipu init` -> `quipu install`).
+func shouldAutoCreateAgent(cfg *config.Config, cfgErr error, quipuHome, server string, h harness.Name, f installFlags, uninstall bool) bool {
+	if uninstall || f.createAgent || f.apiKey != "" || cfgErr != nil || cfg == nil {
+		return false
+	}
+	if server == "" {
+		server = hook.DefaultURL
+	}
+	if !install.IsLocalURL(server) {
+		return false
+	}
+	if _, err := os.Stat(cfg.DBPath()); err != nil {
+		return false
+	}
+	if strings.TrimSpace(os.Getenv(f.keyEnv)) != "" {
+		return false
+	}
+	cc, err := hook.LoadClientConfig(quipuHome)
+	if err != nil {
+		return false
+	}
+	if _, prof, err := cc.ActiveProfile(os.Getenv); err != nil || prof != nil {
+		return false
+	}
+	if cc.Keys[string(h)] != "" {
+		return false
+	}
+	return true
+}
+
+// ensureHarnessAgent creates the default local agent for h if it does not yet
+// exist, or issues a new key for the existing agent of the same name when
+// client.toml has no key for h yet.
+func ensureHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, out io.Writer) (string, error) {
+	a, err := g.openApp(ctx, io.Discard)
+	if err != nil {
+		return "", err
+	}
+	defer a.Close()
+	k, err := createAgentWithKey(ctx, a, h, name, out)
+	if err == nil {
+		return k, nil
+	}
+	if !errors.Is(err, domain.ErrConflict) && !strings.Contains(err.Error(), "already exists") {
+		return "", err
+	}
+	p, perr := defaultUser(ctx, a, "")
+	if perr != nil {
+		return "", err
+	}
+	agents, lerr := a.Agents.List(ctx, p)
+	if lerr != nil {
+		return "", err
+	}
+	for _, ag := range agents {
+		if ag.Name == name && ag.DisabledAt == nil {
+			_, key, kerr := a.Agents.CreateKey(ctx, p, ag.ID, service.CreateKeyInput{Name: "install"})
+			if kerr != nil {
+				return "", kerr
+			}
+			fmt.Fprintf(out, "created API key for existing agent %q (%s)\n", ag.Name, ag.ID)
+			return key, nil
+		}
+	}
+	return "", err
 }
 
 // createHarnessAgent creates an agent for the harness with the default

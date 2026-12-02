@@ -410,7 +410,7 @@ func post(ctx context.Context, client *http.Client, st Settings, h harness.Name,
 	req.Header.Set("User-Agent", "quipu-hook/"+buildinfo.Get().Version)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("server unreachable (%s): %w", st.URL, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

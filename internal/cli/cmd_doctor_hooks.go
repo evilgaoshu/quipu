@@ -27,17 +27,11 @@ func checkHooks(ctx context.Context, cfg *config.Config, d *doctor) {
 			checkHookActivity(ctx, st, d)
 		}
 	}
-	home := hook.ResolveHome("", os.Getenv)
-	manifests, _ := filepath.Glob(filepath.Join(home, "install", "*.json"))
-	for _, path := range manifests {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var m install.Manifest
-		if json.Unmarshal(b, &m) != nil {
-			continue
-		}
+	home := cfg.Home
+	if home == "" {
+		home = hook.ResolveHome("", os.Getenv)
+	}
+	for _, m := range loadInstallManifests(home) {
 		d.report(levelInfo, "install", "%s (%s scope) installed %s, server %s", m.Harness, m.Scope, m.UpdatedAt.Format(time.DateOnly), m.ServerURL)
 		if m.QuipuBin != "" {
 			if _, err := os.Stat(m.QuipuBin); err != nil {
@@ -48,30 +42,98 @@ func checkHooks(ctx context.Context, cfg *config.Config, d *doctor) {
 			checkCodexTrust(m, d)
 		}
 	}
-	if n, last := recentHookErrors(filepath.Join(home, hook.LogFile), 24*time.Hour); n > 0 {
-		d.report(levelWarn, "hook", "%d hook client error(s) in the last 24h (hooks failed open); last: %s", n, last)
+	he := analyzeHookErrors(filepath.Join(home, hook.LogFile), time.Now().Add(-24*time.Hour))
+	if he.Unreachable > 0 {
+		d.report(levelWarn, "hook", "%d hook call(s) could not reach the server in the last 24h (hooks failed open — is Quipu running via `quipu service install` or `quipu serve`?); last: %s", he.Unreachable, he.LastUnreachable)
+	} else if he.Total > 0 {
+		d.report(levelWarn, "hook", "%d hook client error(s) in the last 24h (hooks failed open); last: %s", he.Total, he.Last)
 	}
 }
 
-// recentHookErrors counts ERROR lines newer than maxAge in the hook log.
-func recentHookErrors(path string, maxAge time.Duration) (int, string) {
+func loadInstallManifests(home string) []install.Manifest {
+	paths, _ := filepath.Glob(filepath.Join(home, "install", "*.json"))
+	var out []install.Manifest
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var m install.Manifest
+		if json.Unmarshal(b, &m) == nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func manifestsNeedKeyEnv(manifests []install.Manifest) bool {
+	for _, m := range manifests {
+		if m.MCPAuth == install.MCPAuthKey || m.HookMode == install.HookModeHTTP {
+			return true
+		}
+		// Legacy manifests created before MCPAuth/HookMode fields existed used env vars.
+		if m.MCPAuth == "" && m.HookMode == "" {
+			return true
+		}
+	}
+	return false
+}
+
+type hookErrorSummary struct {
+	Total           int
+	Unreachable     int
+	Last            string
+	LastUnreachable string
+}
+
+// analyzeHookErrors inspects ERROR lines newer than since in hook.log,
+// distinguishing server-unreachable errors from other hook failures.
+func analyzeHookErrors(path string, since time.Time) hookErrorSummary {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return 0, ""
+		return hookErrorSummary{}
 	}
-	cutoff := time.Now().Add(-maxAge)
-	n, last := 0, ""
+	var out hookErrorSummary
 	for _, line := range strings.Split(string(b), "\n") {
 		ts, rest, ok := strings.Cut(line, " ")
 		if !ok || !strings.HasPrefix(rest, "ERROR ") {
 			continue
 		}
-		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && t.After(cutoff) {
-			n++
-			last = strings.TrimPrefix(rest, "ERROR ")
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && t.After(since) {
+			msg := strings.TrimPrefix(rest, "ERROR ")
+			out.Total++
+			out.Last = msg
+			if isHookUnreachableError(msg) {
+				out.Unreachable++
+				out.LastUnreachable = msg
+			}
 		}
 	}
-	return n, last
+	return out
+}
+
+func isHookUnreachableError(msg string) bool {
+	low := strings.ToLower(msg)
+	for _, pat := range []string{
+		"server unreachable",
+		"connection refused",
+		"dial tcp",
+		"no such host",
+		"context deadline exceeded",
+		"i/o timeout",
+		"connection reset",
+	} {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// recentHookErrors counts ERROR lines newer than maxAge in the hook log.
+func recentHookErrors(path string, maxAge time.Duration) (int, string) {
+	s := analyzeHookErrors(path, time.Now().Add(-maxAge))
+	return s.Total, s.Last
 }
 
 func checkHookActivity(ctx context.Context, st *store.Store, d *doctor) {

@@ -80,13 +80,17 @@ func TestClaudeInstallMergeIdempotentUninstall(t *testing.T) {
 		t.Fatalf("changes: %d", len(p.Changes))
 	}
 	s := read(t, settings)
-	for _, want := range []string{`"model": "opus"`, "notify-send done", `"type": "http"`, "/v1/hooks/claude-code",
-		`"Bearer $QUIPU_API_KEY"`, "/opt/quipu/bin/quipu hook claude-code Stop", "/opt/quipu/bin/quipu hook claude-code SessionEnd",
+	for _, want := range []string{`"model": "opus"`, "notify-send done",
+		"/opt/quipu/bin/quipu hook claude-code UserPromptSubmit",
+		"/opt/quipu/bin/quipu hook claude-code Stop", "/opt/quipu/bin/quipu hook claude-code SessionEnd",
 		"/opt/quipu/bin/quipu hook claude-code SessionStart",
 		"mcp__quipu__memory_search", "Bash(ls:*)"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("settings lack %q:\n%s", want, s)
 		}
+	}
+	if strings.Contains(s, `"type": "http"`) || strings.Contains(s, "QUIPU_API_KEY") {
+		t.Errorf("default local claude-code settings should not use http hooks or env vars:\n%s", s)
 	}
 	if strings.Index(s, `"model"`) > strings.Index(s, `"hooks"`) {
 		t.Error("key order changed")
@@ -95,8 +99,13 @@ func TestClaudeInstallMergeIdempotentUninstall(t *testing.T) {
 		t.Error("write tools approved without --approve-writes")
 	}
 	c := read(t, claudeJSON)
-	if !strings.Contains(c, `"numStartups": 3`) || !strings.Contains(c, `"other"`) || !strings.Contains(c, `"Bearer ${QUIPU_API_KEY}"`) {
-		t.Fatalf("claude.json:\n%s", c)
+	for _, want := range []string{`"numStartups": 3`, `"other"`, `"type": "stdio"`, `"/opt/quipu/bin/quipu"`, `"stdio"`, `"claude-code"`} {
+		if !strings.Contains(c, want) {
+			t.Fatalf("claude.json lacks %q:\n%s", want, c)
+		}
+	}
+	if strings.Contains(c, "QUIPU_API_KEY") || strings.Contains(c, "Authorization") {
+		t.Fatalf("default local claude.json should not contain env var or Authorization header:\n%s", c)
 	}
 	// Backups exist.
 	if bk, _ := filepath.Glob(settings + ".quipu-backup-*"); len(bk) != 1 {
@@ -106,13 +115,29 @@ func TestClaudeInstallMergeIdempotentUninstall(t *testing.T) {
 	if p2, _ := Install(o); len(p2.Changes) != 0 {
 		t.Fatalf("second install changes: %s", p2.Diff())
 	}
-	// Command mode switches the handlers in place (no duplicates).
+	// Explicit HTTP hook + key MCP mode switches handlers in place (no duplicates).
 	o2 := o
-	o2.HookMode = HookModeCommand
+	o2.HookMode = HookModeHTTP
+	o2.MCPAuth = MCPAuthKey
 	apply(t, o2, false)
 	s = read(t, settings)
-	if strings.Contains(s, `"type": "http"`) || strings.Count(s, "hook claude-code SessionStart") != 1 {
-		t.Fatalf("command mode:\n%s", s)
+	if !strings.Contains(s, `"type": "http"`) || !strings.Contains(s, "/v1/hooks/claude-code") ||
+		!strings.Contains(s, `"Bearer $QUIPU_API_KEY"`) || strings.Count(s, "hook claude-code SessionStart") != 1 {
+		t.Fatalf("http mode:\n%s", s)
+	}
+	c = read(t, claudeJSON)
+	if !strings.Contains(c, `"type": "http"`) || !strings.Contains(c, `"Bearer ${QUIPU_API_KEY}"`) {
+		t.Fatalf("key mcp mode:\n%s", c)
+	}
+	// Upgrading back to default (stdio + command) cleanly replaces HTTP hook and HTTP MCP.
+	apply(t, o, false)
+	s = read(t, settings)
+	if strings.Contains(s, `"type": "http"`) || strings.Count(s, "hook claude-code UserPromptSubmit") != 1 {
+		t.Fatalf("upgraded to command mode:\n%s", s)
+	}
+	c = read(t, claudeJSON)
+	if strings.Contains(c, `"type": "http"`) || !strings.Contains(c, `"type": "stdio"`) {
+		t.Fatalf("upgraded to stdio mode:\n%s", c)
 	}
 	// Uninstall restores the user's own content.
 	apply(t, o, true)
@@ -161,8 +186,17 @@ func TestCodexInstall(t *testing.T) {
 		t.Fatalf("config.toml invalid: %v\n%s", err, text)
 	}
 	mcp := parsed["mcp_servers"].(map[string]any)["quipu"].(map[string]any)
-	if mcp["url"] != "http://127.0.0.1:7737/mcp" || mcp["bearer_token_env_var"] != "QUIPU_API_KEY" {
-		t.Fatalf("mcp: %v", mcp)
+	if mcp["command"] != "/opt/quipu/bin/quipu" {
+		t.Fatalf("mcp command: %v", mcp)
+	}
+	if !strings.Contains(text, `env_vars = ["QUIPU_HOME", "QUIPU_PROFILE"]`) {
+		t.Fatalf("codex stdio mcp missing env_vars passthrough:\n%s", text)
+	}
+	if _, hasURL := mcp["url"]; hasURL {
+		t.Fatalf("default local codex mcp should use stdio, not url: %v", mcp)
+	}
+	if _, hasEnv := mcp["bearer_token_env_var"]; hasEnv {
+		t.Fatalf("default local codex mcp should not reference env var: %v", mcp)
 	}
 	if _, ok := mcp["default_tools_approval_mode"]; ok {
 		t.Fatal("writes approved by default")
@@ -196,6 +230,81 @@ func TestCodexInstall(t *testing.T) {
 	os.WriteFile(cfg, []byte("[mcp_servers.quipu]\nurl = \"http://elsewhere\"\n"), 0o600)
 	if _, err := Install(o); err == nil || !strings.Contains(err.Error(), "already defines") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestZeroEnvLocalInstallNoKeysAndPermissions(t *testing.T) {
+	secret := "qp_supersecretkey0123456789abcdef"
+
+	for _, scope := range []Scope{ScopeUser, ScopeProject} {
+		for _, h := range []harness.Name{harness.ClaudeCode, harness.Codex} {
+			home := t.TempDir()
+			proj := filepath.Join(home, "repo")
+			o := opts(t, h, home)
+			o.Scope = scope
+			o.ProjectDir = proj
+			o.CodexHome = filepath.Join(home, ".codex")
+			o.APIKey = secret // even if populated, must never appear in generated files
+
+			p := apply(t, o, false)
+			if len(p.Changes) == 0 {
+				t.Fatalf("%s %s: expected changes", h, scope)
+			}
+			for _, ch := range p.Changes {
+				content := read(t, ch.Path)
+				if strings.Contains(content, secret) || strings.Contains(content, "qp_") {
+					t.Errorf("%s %s (%s) contains API key:\n%s", h, scope, ch.Path, content)
+				}
+				if strings.Contains(content, "QUIPU_API_KEY") || strings.Contains(content, "$") {
+					t.Errorf("%s %s (%s) references env var:\n%s", h, scope, ch.Path, content)
+				}
+				if scope == ScopeUser {
+					st, err := os.Stat(ch.Path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if perm := st.Mode().Perm(); perm != 0o600 {
+						t.Errorf("%s user file %s has mode %04o, want 0600", h, ch.Path, perm)
+					}
+				}
+			}
+		}
+	}
+
+	// Uninstall works cleanly even without a manifest (ownsMCP detects stdio).
+	home := t.TempDir()
+	o := opts(t, harness.ClaudeCode, home)
+	apply(t, o, false)
+	mp, _ := ManifestPath(o)
+	_ = os.Remove(mp)
+	apply(t, o, true)
+	if _, err := os.Stat(filepath.Join(home, ".claude.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected .claude.json to be removed after manifest-less uninstall")
+	}
+}
+
+func TestExistingHTTPInstallUpgradePreserved(t *testing.T) {
+	home := t.TempDir()
+	o := opts(t, harness.ClaudeCode, home)
+	// Seed a legacy HTTP-mode install (UserPromptSubmit http + MCP http with ${QUIPU_API_KEY}).
+	legacy := o
+	legacy.HookMode = HookModeHTTP
+	legacy.MCPAuth = MCPAuthKey
+	apply(t, legacy, false)
+
+	// Re-running with explicit --hook-mode http --mcp-auth key is idempotent (0 changes).
+	if p, err := Install(legacy); err != nil || len(p.Changes) != 0 {
+		t.Fatalf("legacy http+key re-install should be idempotent: err=%v diff=%s", err, p.Diff())
+	}
+
+	// Codex explicit --mcp-auth key keeps url + bearer_token_env_var.
+	co := opts(t, harness.Codex, home)
+	co.CodexHome = filepath.Join(home, ".codex")
+	co.MCPAuth = MCPAuthKey
+	apply(t, co, false)
+	cfg := read(t, filepath.Join(co.CodexHome, "config.toml"))
+	if !strings.Contains(cfg, `url = "http://127.0.0.1:7737/mcp"`) || !strings.Contains(cfg, `bearer_token_env_var = "QUIPU_API_KEY"`) {
+		t.Fatalf("codex --mcp-auth key:\n%s", cfg)
 	}
 }
 

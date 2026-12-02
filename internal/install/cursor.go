@@ -53,7 +53,7 @@ func planCursor(o *Options, remove bool) (*Plan, error) {
 	if doc.Len() == 0 && (mb == nil || remove) {
 		after = nil
 	}
-	p.add(mcpPath, mb, after, fileMode(mcpPath, 0o644))
+	p.add(mcpPath, mb, after, fileMode(mcpPath, defaultFileMode(o, 0o644)))
 	files := []string{mcpPath}
 
 	// Rules: every rule file Quipu wrote before (another project with the
@@ -105,7 +105,7 @@ func planCursor(o *Options, remove bool) (*Plan, error) {
 
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: files,
-			AddedMCP: added, ServerURL: o.ServerURL} // no hooks, so no binary to check
+			AddedMCP: added, ServerURL: o.ServerURL, MCPAuth: o.EffectiveMCPAuth()} // no hooks, so no binary to check
 		keyNote := fmt.Sprintf("Cursor reads the key from the environment (${env:%s}); export it in the shell that starts Cursor or its CLI.", o.KeyEnv)
 		if o.oauthMCP() {
 			keyNote = "MCP uses OAuth: Cursor shows a \"Needs login\" button for the quipu server in its MCP settings (not tested)."

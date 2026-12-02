@@ -82,7 +82,7 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 	if doc.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
-	p.add(hooksPath, before, after, fileMode(hooksPath, 0o644))
+	p.add(hooksPath, before, after, fileMode(hooksPath, defaultFileMode(o, 0o644)))
 
 	// Trust keys for our handlers (group index after the merge, handler 0).
 	var trust []trustEntry
@@ -110,9 +110,23 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 	var mcpBlock strings.Builder
 	if !remove {
 		fmt.Fprintf(&mcpBlock, "[mcp_servers.%s]\n", MCPName)
-		fmt.Fprintf(&mcpBlock, "url = %s\n", tomlString(o.ServerURL+"/mcp"))
-		if !o.oauthMCP() {
-			fmt.Fprintf(&mcpBlock, "bearer_token_env_var = %s\n", tomlString(o.KeyEnv))
+		if o.stdioMCP() {
+			fmt.Fprintf(&mcpBlock, "command = %s\n", tomlString(o.QuipuBin))
+			args := mcpStdioArgs(o)
+			quoted := make([]string, len(args))
+			for i, a := range args {
+				quoted[i] = tomlString(a)
+			}
+			fmt.Fprintf(&mcpBlock, "args = [%s]\n", strings.Join(quoted, ", "))
+			// Codex strips non-default environment variables from stdio MCP
+			// subprocesses; forward optional QUIPU_HOME / QUIPU_PROFILE so
+			// custom data dirs and profiles work without passing any secret.
+			mcpBlock.WriteString("env_vars = [\"QUIPU_HOME\", \"QUIPU_PROFILE\"]\n")
+		} else {
+			fmt.Fprintf(&mcpBlock, "url = %s\n", tomlString(o.ServerURL+"/mcp"))
+			if !o.oauthMCP() {
+				fmt.Fprintf(&mcpBlock, "bearer_token_env_var = %s\n", tomlString(o.KeyEnv))
+			}
 		}
 		if o.ApproveWrites {
 			mcpBlock.WriteString("default_tools_approval_mode = \"approve\"\n")
@@ -182,15 +196,22 @@ func planCodex(o *Options, remove bool) (*Plan, error) {
 		if strings.TrimSpace(next) == "" && (cb == nil || remove) {
 			nb = nil
 		}
-		p.add(cfgPath, cb, nb, fileMode(cfgPath, 0o600))
+		mode := defaultFileMode(o, 0o644)
+		if cfgPath == userConfig {
+			mode = 0o600
+		}
+		p.add(cfgPath, cb, nb, fileMode(cfgPath, mode))
 	}
 
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: append([]string{hooksPath}, files...),
-			AddedMCP: true, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, TrustKeys: trustedKeys}
-		if o.oauthMCP() {
+			AddedMCP: true, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, MCPAuth: o.EffectiveMCPAuth(), HookMode: HookModeCommand, TrustKeys: trustedKeys}
+		switch {
+		case o.stdioMCP():
+			p.Notes = append(p.Notes, fmt.Sprintf("MCP runs via `quipu mcp stdio` (Experimental) and hooks run via `quipu hook`; both read %s/client.toml automatically (no %s environment variable needed).", o.QuipuHome, o.KeyEnv))
+		case o.oauthMCP():
 			p.Notes = append(p.Notes, fmt.Sprintf("MCP uses OAuth: run `codex mcp login %s` once to sign in. The hooks read %s/client.toml.", MCPName, o.QuipuHome))
-		} else {
+		default:
 			p.Notes = append(p.Notes, fmt.Sprintf("Codex reads the API key from %s (bearer_token_env_var); export it in the shell that starts codex. The hooks also read %s/client.toml.", o.KeyEnv, o.QuipuHome))
 		}
 		if o.TrustHooks {

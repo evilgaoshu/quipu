@@ -85,10 +85,10 @@ func planGemini(o *Options, remove bool) (*Plan, error) {
 	if doc.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
-	p.add(path, before, after, fileMode(path, 0o644))
+	p.add(path, before, after, fileMode(path, defaultFileMode(o, 0o644)))
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: []string{path},
-			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin}
+			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, MCPAuth: o.EffectiveMCPAuth(), HookMode: HookModeCommand}
 		if o.oauthMCP() {
 			p.Notes = append(p.Notes, "MCP uses OAuth: Gemini CLI discovers Quipu's authorization server on the first 401; authenticate with /mcp auth quipu.")
 		} else {

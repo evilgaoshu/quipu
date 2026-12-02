@@ -55,7 +55,7 @@ func TestInitNonInteractiveProvider(t *testing.T) {
 		"Embedding:     openai text-embedding-3-large",
 		"LLM test:      ok",
 		"Embedding test: ok",
-		"quipu install claude-code --create-agent",
+		"quipu install claude-code",
 	} {
 		if !contains(out, want) {
 			t.Errorf("init output missing %q:\n%s", want, out)

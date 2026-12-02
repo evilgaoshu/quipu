@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ is never printed in full; top injected memories show only their ID and a
 truncated preview (at most 40 runes).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runReportUsage(cmd.Context(), g, cmd.OutOrStdout(), f)
+			return runReportUsage(cmd.Context(), g, cmd.OutOrStdout(), cmd.ErrOrStderr(), f)
 		},
 	}
 	fl := cmd.Flags()
@@ -78,6 +79,7 @@ type reportClient struct {
 	baseURL    string
 	apiKey     string
 	profile    string
+	home       string
 	httpClient *http.Client
 }
 
@@ -122,6 +124,7 @@ func buildReportClient(g *globalFlags, f reportUsageFlags, getenv func(string) s
 		baseURL:    st.URL,
 		apiKey:     st.Key,
 		profile:    st.Profile,
+		home:       home,
 		httpClient: &http.Client{Timeout: 20 * time.Second},
 	}, nil
 }
@@ -140,7 +143,14 @@ func (c *reportClient) getJSON(ctx context.Context, reqPath string, out any) err
 	req.Header.Set("User-Agent", "quipu-cli/"+buildinfo.Get().Version)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		extra := ""
+		if c.home != "" {
+			if he := analyzeHookErrors(filepath.Join(c.home, hook.LogFile), time.Now().Add(-7*24*time.Hour)); he.Unreachable > 0 {
+				extra = fmt.Sprintf(" (%d recent hook connection error(s) in %s)", he.Unreachable, filepath.Join(c.home, hook.LogFile))
+			}
+		}
+		return fmt.Errorf("cannot reach Quipu server at %s — hooks cannot reach the server either (hooks fail open silently)%s; start the server with `quipu service install` or `quipu serve`, then check `quipu doctor`: %w",
+			base, extra, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -219,7 +229,7 @@ func (c *reportClient) resolveProjectIDs(ctx context.Context, refs []string) ([]
 	return out, nil
 }
 
-func runReportUsage(ctx context.Context, g *globalFlags, out io.Writer, f reportUsageFlags) error {
+func runReportUsage(ctx context.Context, g *globalFlags, out, errOut io.Writer, f reportUsageFlags) error {
 	format := strings.ToLower(strings.TrimSpace(f.format))
 	if format == "" {
 		format = "markdown"
@@ -231,7 +241,8 @@ func runReportUsage(ctx context.Context, g *globalFlags, out io.Writer, f report
 	if since == "" {
 		since = "7d"
 	}
-	if _, err := service.ParseSince(since, time.Now()); err != nil {
+	sinceTime, err := service.ParseSince(since, time.Now())
+	if err != nil {
 		return err
 	}
 
@@ -254,16 +265,21 @@ func runReportUsage(ctx context.Context, g *globalFlags, out io.Writer, f report
 		return err
 	}
 
+	hookErrs := analyzeHookErrors(filepath.Join(client.home, hook.LogFile), sinceTime)
 	if format == "json" {
+		if hookErrs.Unreachable > 0 && errOut != nil {
+			fmt.Fprintf(errOut, "warning: hooks could not reach the server %d time(s) since %s (hooks failed open; last: %s). Run `quipu doctor` or `quipu service install`.\n",
+				hookErrs.Unreachable, sinceTime.UTC().Format(time.RFC3339), hookErrs.LastUnreachable)
+		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(&rep)
 	}
-	_, err = io.WriteString(out, formatUsageReportMarkdown(&rep))
+	_, err = io.WriteString(out, formatUsageReportMarkdown(&rep, hookErrs))
 	return err
 }
 
-func formatUsageReportMarkdown(rep *service.UsageReport) string {
+func formatUsageReportMarkdown(rep *service.UsageReport, hookErrs hookErrorSummary) string {
 	var b strings.Builder
 	sinceDate := rep.Window.Since.UTC().Format(time.DateOnly)
 	untilDate := rep.Window.Until.UTC().Format(time.DateOnly)
@@ -282,6 +298,10 @@ func formatUsageReportMarkdown(rep *service.UsageReport) string {
 	fmt.Fprintf(&b, "- 生成时间：`%s`\n\n", rep.GeneratedAt.UTC().Format(time.RFC3339))
 
 	// Prominent warnings at the top.
+	if hookErrs.Unreachable > 0 {
+		fmt.Fprintf(&b, "> **警告（hook 连不上服务端）**：本机 `hook.log` 在统计区间内记录了 **%d** 次无法连接服务端的错误（hook 已 fail-open 静默跳过，期间会话不会被采集或注入；最近一次：`%s`）。请确认后台服务正在运行（`quipu service install` / `quipu doctor`）。\n\n",
+			hookErrs.Unreachable, escapeMDCell(domain.TruncateRunes(hookErrs.LastUnreachable, 200)))
+	}
 	if rep.Extraction.SkippedNoLLM > 0 {
 		fmt.Fprintf(&b, "> **警告（未配置 LLM）**：本期有 **%d** 次提炼因未配置 LLM 而被跳过（`no LLM provider configured`）。若不想配置平台 LLM，请切换客户端提炼（`capture.extractor = \"client\"` 或 `\"auto\"`）；否则请在 Web 设置或 `config.toml` 中配置 `[llm]`。\n\n",
 			rep.Extraction.SkippedNoLLM)

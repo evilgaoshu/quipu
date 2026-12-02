@@ -10,15 +10,16 @@
 
 目标场景：**只有 Claude Code（或 Codex）订阅、不配置任何额外 LLM / Embedding API Key 的个人开发者，按 README Quickstart 从零走到"第二次会话被注入第一次会话提炼出的记忆"。**
 
-| 指标 | 改前（`main` 基线） | 改后（`feat/zero-key-onboarding`，交互模式） | 改后（`feat/zero-key-onboarding`，非交互 Quickstart） |
+| 指标 | 改前（`main` 基线） | 第二轮（`feat/zero-key-onboarding`，交互模式） | 第三轮（`feat/onboarding-no-env`，交互 / 非交互） |
 |---|---|---|---|
-| 命令/操作步骤数（含排查修复） | **10 步**（含查文档、手改 `config.toml`、重启 `serve`、切 Codex 手动跑 worker） | **6 步**（`init` → `serve` → `install` → `export` → 会话 1 → 会话 2） | **6 步**（`init --provider none --extractor auto` → `serve` → `install` → `export` → 会话 1 → 会话 2） |
-| 需要用户做的决定数 | **6 次**（密码×2、provider 选什么、为何 0 记忆、改哪条配置、改完为什么 claude worker 还报错） | **3 次**（按 3 次回车接受默认：跳过 Web 密码 / `none` / 开启订阅提炼 `[y]`） | **0 次**（按 Quickstart 复制执行） |
-| 配置与接入准备耗时（不含模型思考） | ~4–5 分钟（仅排查静默跳过与 worker 报错就需查文档/源码；纯命令约 35s） | **~2.1s**（`init` 1.98s + `install` 0.07s） | **~0.12s**（`init` 42ms + `install` 73ms） |
-| 会话 1 结束后是否自动提炼 | **否（静默跳过）** — `skipped: no LLM provider configured` | **是（全自动）** — 后台 `extract-worker` 10.3s 提炼 2 条记忆 | **是（全自动）** — 同左 |
-| `quipu doctor` 能否发现静默不工作 | **不能**（只报 `[info] llm not configured`，0 条提炼警告） | **能**（明确展示有效 extractor 模式、本地 CLI 检测与最近提炼状态，静默跳过标 `[warn]`） | **能** |
-| 独立运行 `quipu extract-worker --harness claude-code` | **失败**（exit 1，`--setting-sources project` 丢弃用户认证且报错 JSON 被截断） | **成功**（9s 完成，`status: ok`, `proposed: 1`） | **成功** |
-| 会话 2 注入与生效 | 需先手动完成提炼，且直接提问规范时首次被强安全头抑制；具体任务提问时命中 | **一次命中**（`SessionStart` 注入 2 条 / 285 tokens，删除 Claude 原生 `memory/` 后仍准确使用两条规范） | **一次命中** |
+| 命令/操作步骤数（含排查修复） | **10 步**（含查文档、手改 `config.toml`、重启 `serve`、切 Codex 手动跑 worker） | **6 步**（`init` → `serve` → `install` → `export` → 会话 1 → 会话 2） | **4 步**（`init` → `install` → 会话 1 → 会话 2；无 `serve` 终端，无 `export QUIPU_API_KEY`） |
+| 需要用户做的决定数 | **6 次**（密码×2、provider 选什么、为何 0 记忆、改哪条配置、改完为什么 claude worker 还报错） | **3 次**（按 3 次回车接受默认：跳过 Web 密码 / `none` / 开启订阅提炼 `[y]`） | **4 次回车**（交互：跳过密码 / `none` / 订阅提炼 `[y]` / 后台服务 `[y]`）；非交互 **0 次** |
+| 配置与接入准备耗时（不含模型思考） | ~4–5 分钟（仅排查静默跳过与 worker 报错就需查文档/源码；纯命令约 35s） | **~2.1s**（`init` 1.98s + `install` 0.07s） | 交互 **~1.47s**（`init` 1.40s 含拉起 systemd 服务 + `install` 62ms）；非交互 **~1.26s**（`init --service` 1.20s + `install` 66ms） |
+| harness 配置里是否出现 API key / 环境变量 | 是（`Bearer ${QUIPU_API_KEY}` / `$QUIPU_API_KEY`） | 是（同左） | **否**（`claude-code` / `codex` 默认 `quipu mcp stdio` + 全 command hook，只读 `client.toml` 600 权限） |
+| 是否需要另开前台 `quipu serve` 终端 | 是 | 是 | **否**（`init` 直接安装并启动 systemd user / launchd 后台服务） |
+| 会话 1 结束后是否自动提炼 | **否（静默跳过）** — `skipped: no LLM provider configured` | **是（全自动）** — 后台 `extract-worker` 10.3s 提炼 2 条记忆 | **是（全自动）** — Claude 11.1s / Codex 14.1s 提炼 2 条记忆 |
+| `quipu doctor` 能否发现静默不工作 / 服务断连 | **不能**（只报 `[info] llm not configured`，0 条提炼警告） | 能发现提炼跳过，但服务停掉只报 `[info]` | **能**（明确校验后台服务状态、hook 连通性；服务停掉时 `doctor` 与 `report usage` 均醒警告警） |
+| 会话 2 注入与生效 | 需先手动完成提炼，且直接提问规范时首次被强安全头抑制；具体任务提问时命中 | **一次命中**（`SessionStart` 注入 2 条 / 285 tokens） | **一次命中**（Codex `SessionStart` 注入 2 条 / 279 tokens，直接应用 `TaxCents int64` 与 `TZ=UTC make test-billing`；Claude `SessionStart` 注入 1351 bytes，且 `project_list` 经 `quipu mcp stdio` 正常返回） |
 
 ---
 
@@ -84,8 +85,31 @@
 
 ---
 
-## 4. 后续建议（不削弱安全边界）
+## 4. 第三轮实测（`feat/onboarding-no-env`，#81：无环境变量 + 后台服务）
 
-1. **优先跟进 #81（零环境变量接入 + 后台服务引导）**：目前零 key 路径最剩余的"卡顿感"来自 `export QUIPU_API_KEY=...` 与前台 `quipu serve` 窗口。如果能把单机个人体验进一步收敛为"装完即可直接开 `claude`"，上手步骤还能再减 1–2 步。
-2. **结合 #44 / #48 评估 #82（注入安全头措辞）**：在保证防提示词注入和防未授权命令执行的前提下，优化 `<quipu-memories>` 头部措辞，避免模型在直接询问项目规范时误把正常记忆当作噪声忽略。
-3. **单机 Web 密码 / 2FA 保持不变**：实测表明仅使用 CLI/hooks 时在 `quipu init` 直接回车跳过密码已足够顺畅；一旦启用 Web 控制台，保留现有密码强度与 2FA 机制对安全边界至关重要，建议保持现状。
+> 日期：2026-12-02 · 分支：`feat/onboarding-no-env` · 对应 Issue：#81
+>
+> 测试环境同前，全程显式 `unset QUIPU_API_KEY`，使用独立临时 `QUIPU_HOME`、独立临时 git 仓库 `billing-service` 与隔离的 `CODEX_HOME` / Claude `--scope project` + `--settings` + `--mcp-config`，不修改宿主用户的 `~/.claude/settings.json`、`~/.claude.json` 或 `~/.codex/config.toml`；测试结束后通过 `quipu service uninstall` 清理临时 systemd user unit。
+
+### 4.1 逐步记录（完全不设置 `QUIPU_API_KEY`，不另开 `quipu serve`）
+
+| 步骤 | 命令 / 操作 | 耗时 | 需做的决定 | 结果与输出摘要 |
+|---|---|---|---|---|
+| 1 | `quipu init`（交互终端，连续 4 次回车） | **1.40s**（非交互 `quipu init --non-interactive --provider none --extractor auto --service` 为 **1.20s**，含 systemd 启动与 `/healthz` 就绪探活） | 4 次回车（跳过密码 / `[none]` / 订阅提炼 `[y]` / 后台服务 `[y]`）；非交互 0 次 | 自动写入 `config.toml`（`extractor = "auto"`），生成并启动 systemd user unit `quipu.service`，探活确认 `Service: running at http://127.0.0.1:7737`。`Next:` 直接给出 `quipu install claude-code`，不再要求另开终端运行 `quipu serve`。 |
+| 2 | `quipu install claude-code --scope project`（以及 Codex：`quipu install codex`） | **62ms**（Codex **66ms**） | **0 次**（无需传 `--create-agent`，无需 `export QUIPU_API_KEY`） | 本地数据库存在且无该 harness 的 key 时自动创建 agent 并把 key 写入 `$QUIPU_HOME/client.toml`（权限 `0600`）。Claude Code 的 `.claude/settings.json`（全 5 个事件为 command hook）与 `.mcp.json`（`type: stdio`, `quipu mcp stdio --harness claude-code`）、Codex 的 `hooks.json` 与 `config.toml`（`command`/`args = ["mcp", "stdio", "--harness", "codex"]`、`env_vars = ["QUIPU_HOME", "QUIPU_PROFILE"]`，用户级权限 `0600`）均**不含任何 API key 或 `QUIPU_API_KEY` 环境变量引用**。 |
+| 3（可选校验） | `quipu doctor`（`QUIPU_API_KEY` 未设置） | **102–104ms** | **0 次** | 输出 `[ok  ] service running (systemd user unit ...)`、`[ok  ] server running at http://127.0.0.1:7737`、`[ok  ] api key valid ... via .../client.toml (hooks and stdio MCP can reach http://127.0.0.1:7737)`、`[ok  ] extractor mode=auto -> effective: client`，总计 **`0 failure(s), 0 warning(s)`**。 |
+| 4 | 会话 1：约定 `AmountCents int64` 与 `TZ=UTC make test-billing`，并调用 MCP 工具 `project_list` | Claude：**40.1s** 会话 + **11.1s** 自动后台提炼；Codex：**30.9s** 会话 + **14.1s** 自动后台提炼 | **0 次** | 在**无 `QUIPU_API_KEY`** 下：Claude Code 与 Codex CLI 均成功通过 `quipu mcp stdio` 调用 `project_list` 返回 `personal`（单次 `/mcp` 约 7–8ms）；会话结束后 command hook 自动拉起后台 `extract-worker`，提炼出 2 条活跃记忆（Claude `proposed=2`，Codex `proposed=2`）。`quipu doctor` 显示 `2 memories`、`0 failure(s), 0 warning(s)`。 |
+| 5 | 会话 2：新会话询问给 `Invoice` 加 `tax` 字段及测试命令 | Codex：**33.6s**（Claude `SessionStart` 注入 1351 bytes / 7.3ms；注：随后 Claude 上游 Gemini 网关触发月度 spend cap 429，故会话 2 完整输出与后续断言在 Codex 上完成） | **0 次** | `injection_log` 记录 `session-start` 自动注入 2 条记忆（279 tokens）。Codex 在仓库仅有最小 `invoice.go`（无 Makefile、无 CLAUDE.md/AGENTS.md）的情况下，直接给出 `TaxCents int64` 结构体定义及 `TZ=UTC make test-billing` 命令，一次命中。 |
+| 6（故障演练） | `quipu service uninstall` 停掉后台服务后触发 hook，再跑 `quipu doctor` 与 `quipu report usage` | <0.5s | — | hook 保持 fail-open（exit 0、无 stdout），同时将 `server unreachable` 记入 `hook.log`；`quipu doctor` 立即报 2 条醒目警告（`[warn] server not reachable ... hooks cannot reach the server and will fail open` 与 `[warn] hook 1 hook call(s) could not reach the server in the last 24h`）；服务端未启动时 `quipu report usage` 返回明确的断连报错（指出 hook 同样连不上服务端并列出 `hook.log` 失败次数），服务端重启后 `quipu report usage` 顶部输出醒目告警块 `> **警告（hook 连不上服务端）**`。 |
+
+### 4.2 第三轮实测中顺手发现并当场修掉的两个真实问题
+
+1. **Claude Code 2.1.334 / Codex 0.173.0 新增的 `server/discover` 探测请求**：两者在 `initialize` 之前都会先发一条 `method: "server/discover"`，并在 `params._meta["io.modelcontextprotocol/protocolVersion"]` 中携带 `2026-07-28`。`quipu mcp stdio` 最初只读取 `initialize.params.protocolVersion`，导致服务端对首条 probe 返回 400。已补上从 `params._meta["io.modelcontextprotocol/protocolVersion"]` 透传 `MCP-Protocol-Version` 头。
+2. **Codex 启动 stdio MCP 子进程时默认剥离非白名单环境变量**：导致设置了自定义 `QUIPU_HOME` 或 `QUIPU_PROFILE` 时 `quipu mcp stdio` 读不到对应 `client.toml`。已在 `internal/install/codex.go` 的 `[mcp_servers.quipu]` 中写入 `env_vars = ["QUIPU_HOME", "QUIPU_PROFILE"]`（均为非敏感可选配置变量，不涉及任何密钥），实测修复后 `codex exec` 的 `mcp: quipu/project_list` 立刻成功返回 `personal`。
+
+---
+
+## 5. 后续建议（不削弱安全边界）
+
+1. **结合 #44 / #48 评估 #82（注入安全头措辞）**：在保证防提示词注入和防未授权命令执行的前提下，优化 `<quipu-memories>` 头部措辞，避免模型在直接询问项目规范时误把正常记忆当作噪声忽略。
+2. **单机 Web 密码 / 2FA 保持不变**：实测表明仅使用 CLI/hooks 时在 `quipu init` 直接回车跳过密码已足够顺畅；一旦启用 Web 控制台，保留现有密码强度与 2FA 机制对安全边界至关重要，建议保持现状。

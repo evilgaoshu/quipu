@@ -310,6 +310,11 @@
         "type": "string"
       },
       {
+        "name": "service",
+        "type": "bool",
+        "default": "false"
+      },
+      {
         "name": "skip-provider-test",
         "type": "bool",
         "default": "false"
@@ -369,7 +374,7 @@
       {
         "name": "mcp-auth",
         "type": "string",
-        "default": "key"
+        "default": "auto"
       },
       {
         "name": "no-trust-hooks",
@@ -446,6 +451,33 @@
       {
         "name": "profile",
         "type": "string"
+      }
+    ]
+  },
+  {
+    "path": "quipu mcp",
+    "use": "mcp"
+  },
+  {
+    "path": "quipu mcp stdio",
+    "use": "stdio",
+    "flags": [
+      {
+        "name": "harness",
+        "type": "string"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      },
+      {
+        "name": "timeout",
+        "type": "duration",
+        "default": "30s"
       }
     ]
   },
