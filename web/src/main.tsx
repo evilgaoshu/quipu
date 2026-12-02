@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 // Resolved by a Vite alias: the real mock worker in `--mode mock`, a no-op otherwise.
 import { startMocks } from '@mocks/entry'
 import { App } from './App'
+import './styles/fonts.css'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/app.css'

@@ -66,8 +66,8 @@ var layout = template.Must(template.New("page").Funcs(template.FuncMap{
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="brand" href="/" aria-label="Quipu home">
-      <img src="/assets/favicon.svg?v={{.Version}}" alt="" width="28" height="28">
-      <span>Quipu</span>
+      <img src="/assets/favicon.svg?v={{.Version}}" alt="" width="20" height="20">
+      <span>QUIPU</span>
     </a>
     <nav aria-label="Main" class="nav">
       <a href="/#why" data-i18n="nav.why">Why</a>
@@ -80,9 +80,12 @@ var layout = template.Must(template.New("page").Funcs(template.FuncMap{
     <div class="header-actions">
       <button type="button" class="icon-btn" id="lang-toggle" lang="zh-CN" aria-label="切换到中文">中文</button>
       <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle dark theme" data-i18n-aria="theme.toggle">
-        <svg class="i-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <svg class="i-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <svg class="i-sun" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/></svg>
+        <svg class="i-moon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="miter"/></svg>
       </button>
+      <a class="icon-btn gh" href="https://github.com/evilgaoshu/quipu" aria-label="Quipu on GitHub">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.9-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+      </a>
     </div>
   </div>
 </header>
@@ -129,10 +132,9 @@ var layout = template.Must(template.New("page").Funcs(template.FuncMap{
   {{- end}}
 </div>
 <footer class="site-footer">
-  <div class="band thin" aria-hidden="true"></div>
   <div class="wrap footer-inner">
-    <p><span class="brand-sm">Quipu</span> · <span data-i18n="footer.license">Released under the <a href="https://github.com/evilgaoshu/quipu/blob/main/LICENSE">Apache-2.0</a> license.</span></p>
-    <nav aria-label="Footer" class="footer-nav"><a href="https://demo.quipumem.com" data-i18n="nav.demo">Demo</a> <a href="/docs/">Docs</a> <a href="/docs/openapi.yaml">OpenAPI</a> <a href="https://github.com/evilgaoshu/quipu">GitHub</a></nav>
+    <p><span class="brand-sm">QUIPU</span> · <span data-i18n="footer.license">Released under the <a href="https://github.com/evilgaoshu/quipu/blob/main/LICENSE">Apache-2.0</a> license.</span></p>
+    <nav aria-label="Footer" class="footer-nav"><a href="https://demo.quipumem.com" data-i18n="nav.demo">Demo</a> <a href="/docs/">Docs</a> <a href="/llms.txt" data-i18n="footer.llms" data-i18n-href="footer.llmsHref">llms.txt</a> <a href="/docs/openapi.yaml">OpenAPI</a> <a href="https://github.com/evilgaoshu/quipu">GitHub</a></nav>
   </div>
 </footer>
 </body>

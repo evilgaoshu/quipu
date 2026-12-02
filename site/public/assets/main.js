@@ -1,4 +1,4 @@
-// Quipu site: i18n, theme, copy buttons and the interactive quipu.
+// Quipu site: i18n, theme, copy buttons and the Scheme L Specimen Stage + Scrub Rail.
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -20,15 +20,29 @@
     "hero.title": "让编码 agent 的记忆，经得起查账。",
     "hero.lede": "Quipu 是面向编码 agent 的透明、可审计记忆系统，服务个人与小团队。每条记忆都有版本历史，能追溯到产生它的会话，并按 agent 分别授权；每次注入都会记录选中它的原因。",
     "hero.termLabel": "安装并接入 Claude Code",
+    "term.modeAria": "安装方式",
+    "term.tabHuman": "人类命令",
+    "term.tabAgent": "交给 Agent",
+    "hero.agentPrompt": "请阅读 https://quipumem.com/llms-zh.txt 并在本机为我安装 Quipu：运行 install.sh，执行 `quipu init --non-interactive --provider none`，用 `quipu service install` 启动后台服务，先 `--dry-run` 预览再使用 `--create-agent` 接入我的 harness，最后用 `quipu doctor` 验证。",
+    "hero.copyCli": "复制安装命令",
     "copy": "复制",
     "copied": "已复制",
-    "hero.note": "安装脚本把校验过 checksum 的发布版（Linux、macOS 或 Windows）装到 <code>~/.local/bin</code>，不需要 root。团队服务器用 Docker Compose 搭配 Qdrant 部署，见<a href=\"/docs/deploy/\">部署文档</a>（英文）。",
-    "hero.ctaDemo": "体验在线演示",
-    "hero.ctaGithub": "在 GitHub 上查看",
+    "copiedCli": "已复制安装命令 ✓",
+    "copiedPrompt": "已复制提示词 ✓",
+    "hero.note": "免 root 把校验过 checksum 的二进制装到 <code>~/.local/bin</code>。交给 agent 安装？把 <a href=\"/llms-zh.txt\"><code>/llms-zh.txt</code></a>（<a href=\"/llms.txt\">English</a>）发给它，或看<a href=\"#agent-install\">Agent 安装指引</a>与<a href=\"/docs/deploy/\">部署文档</a>（英文）。",
+    "hero.ctaDemo": "体验在线演示 →",
+    "hero.ctaGithub": "GitHub",
     "hero.ctaDesign": "阅读设计文档",
     "hero.demoNote": "演示账号：<code>demo</code> / <code>quipu-demo</code> · 预置示例数据，每小时自动重置。",
-    "hero.noscript": "交互式结绳图需要 JavaScript。每个绳结是一条示例记忆，带有来源和版本。",
-    "card.eyebrow": "示例记忆 — 悬停或聚焦一个绳结",
+    "hero.noscript": "交互式结绳标本板需要 JavaScript。每个绳结是一条示例记忆，带有来源和版本。",
+    "index.label": "标本索引",
+    "index.count": "05 绳结",
+    "index.aria": "标本记忆索引",
+    "plate.cordLabel": "奇普标本板 · PROJECT QUIPU",
+    "scrub.title": "版本轨",
+    "scrub.aria": "标本版本缩略轨",
+    "scrub.hint": "点击或悬停右侧缩略轨切换标本 →",
+    "card.eyebrow": "示例记忆 — 点击、悬停或用方向键切换",
     "legend.pinned": "<b>八字结</b> pinned",
     "legend.auto": "<b>长结</b> auto",
     "legend.manual": "<b>单结</b> manual",
@@ -79,10 +93,13 @@
     "feat.f5d": "自带模型：任意 OpenAI 兼容接口，或 Gemini 原生接口，都可配置 base URL。每个 embedding 都记录 provider、模型和维度。",
     "feat.f6": "Hooks 与 MCP",
     "feat.f6d": "Claude Code、Codex CLI 和 Gemini CLI 的 hooks 负责自动注入和提炼，Antigravity（预览，尚未在真实环境实测）支持会话开始注入和会话采集。Cursor 以及其他客户端（VS Code、Zed、Windsurf 等）通过基于 Streamable HTTP 的 MCP 按需检索。Hook 失败时直接放行，绝不阻塞你。",
+    "feat.injEyebrow": "注入载荷",
     "feat.injTitle": "模型实际看到的内容",
     "feat.injDesc": "注入的记忆放在明确的数据块里，每条都标注 id、project、类型、信任级别和日期；每次注入都会连同分数和 token 开销记入日志。",
+    "feat.injAria": "注入数据块示例",
     "qs.eyebrow": "快速开始",
     "qs.title": "从零开始，五分钟用上。",
+    "qs.lede": "按下面交互步骤自行安装，或直接把<a href=\"#agent-install\">Agent 交接模块</a>的提示词发给你的编码 agent，让它按 <a href=\"/llms-zh.txt\"><code>/llms-zh.txt</code></a>（<a href=\"/llms.txt\">EN</a>）自动安装并校验。",
     "qs.s1": "获取二进制",
     "qs.s1d": "脚本会从 GitHub Releases 选取适合你的系统和 CPU 的版本，校验 SHA-256 后把 <code>quipu</code> 装到 <code>~/.local/bin</code>。不需要 root，也不改你的 shell 配置。",
     "qs.s1go": "或者用 Go 工具链安装（不含内嵌的 Web 界面）：",
@@ -90,8 +107,23 @@
     "qs.s2d": "<code>init</code> 创建数据目录（<code>~/.quipu/</code>）、管理员账号和一个个人 Project，并询问 Web 登录密码和可选的模型 provider。<code>serve</code> 在同一个进程里提供 Web 控制台、REST API 和 MCP 端点，默认只监听本机，启动时会打印这些地址。",
     "qs.s3": "接入你的 harness",
     "qs.s3d": "为 Claude Code 创建一个带独立 API Key 的 agent，并安装 hooks 和 MCP 配置。Codex CLI、Gemini CLI、Antigravity 和 Cursor 用法相同；其他 MCP 客户端用 <code>quipu install mcp --print</code> 输出配置片段。在另一台机器上，先用 <code>quipu login https://your-server</code> 通过浏览器登录。",
+    "qs.s3Comment": "# 终端输出的 Key",
     "qs.s4": "可选：配置模型",
     "qs.s4d": "配置 OpenAI 兼容或 Gemini provider 即可启用自动提炼和语义检索：可以在 <code>quipu init</code> 时设置，也可以在 Web 界面的设置页或用 <code>QUIPU_*</code> 环境变量配置。不配置也能存储、检索和注入记忆。",
+    "qs.agentEyebrow": "Agent 专属 · /LLMS-ZH.TXT",
+    "qs.agentTitle": "把安装与验证交给你的编码 agent。",
+    "qs.agentLlms": "查看 /llms-zh.txt →",
+    "qs.agentLlmsHref": "/llms-zh.txt",
+    "qs.agentPromptLabel": "01 / 发送给 Claude Code、Codex、Gemini CLI 或 Cursor",
+    "qs.agentPromptDesc": "把这段话直接贴给你正在用的编码 agent：它会读取机器可读的部署说明、跳过交互式 TTY 输入、用后台服务拉起进程，并在最后运行 <code>quipu doctor</code> 自检。",
+    "qs.promptBar": "Agent 交接提示词",
+    "qs.agentPromptBody": "请阅读 https://quipumem.com/llms-zh.txt 并在本机为我安装配置 Quipu：\n1. 执行 install.sh 安装二进制（若不在 PATH 中，请将 ~/.local/bin 加入当前 PATH）。\n2. 执行 `quipu init --non-interactive --provider none` 完成非交互初始化（如需设置固定管理员密码或模型 API Key，请先询问我）。\n3. 使用 `quipu service install` 启动后台用户服务（不要在前台阻塞执行 `quipu serve`）。\n4. 先用 `--dry-run` 预览，再为我的工具执行 `quipu install &lt;harness&gt; --create-agent`，切勿把生成的 `qp_` Key 写入 git。\n5. 运行 `quipu doctor` 与 `quipu healthcheck`，确认通过后汇报健康状态与本地 Web UI 地址。",
+    "qs.agentRunbookLabel": "02 / Agent 与 CI 确定性命令序列",
+    "qs.agentRunbookDesc": "避免卡在交互式 stdin 提示或前台阻塞服务上；敏感凭据通过环境变量传入，收尾前务必校验诊断退出码。",
+    "qs.cliBar": "非交互 Shell",
+    "qs.rule1": "<span class=\"rule-k\">PATH</span><span><code>install.sh</code> 不会修改 shell 配置文件；请在当前会话显式导出 <code>~/.local/bin</code>。</span>",
+    "qs.rule2": "<span class=\"rule-k\">后台服务</span><span>使用 <code>--non-interactive</code> 与 <code>quipu service install</code>，避免卡在输入密码或前台 <code>serve</code>。</span>",
+    "qs.rule3": "<span class=\"rule-k\">凭据安全</span><span>通过 <code>QUIPU_ADMIN_PASSWORD</code> / <code>QUIPU_INIT_API_KEY</code> 环境变量传参；切勿提交 <code>qp_...</code>。</span>",
     "qs.more": "完整的快速开始、Harness 接入、配置与 API 参考见文档（英文）→",
     "hist.eyebrow": "名字的由来",
     "hist.title": "用绳结写成的记录。",
@@ -120,6 +152,9 @@
     "open.issues": "Issues",
     "open.roadmap": "路线图",
     "footer.license": "以 <a href=\"https://github.com/evilgaoshu/quipu/blob/main/LICENSE\">Apache-2.0</a> 协议发布。",
+    "footer.llms": "llms-zh.txt",
+    "footer.llmsHref": "/llms-zh.txt",
+    "nf.metaTitle": "未找到页面 — Quipu",
     "nf.404title": "这根绳上没有这个结。",
     "nf.404desc": "你要找的页面不存在。",
     "nf.home": "返回首页"
@@ -128,7 +163,9 @@
     "meta.title": document.title,
     "meta.desc": (document.querySelector('meta[name="description"]') || {}).content || "",
     "copy": "Copy",
-    "copied": "Copied"
+    "copied": "Copied",
+    "copiedCli": "Copied CLI ✓",
+    "copiedPrompt": "Copied prompt ✓"
   };
   var nodes = document.querySelectorAll("[data-i18n]");
   nodes.forEach(function (el) {
@@ -139,6 +176,10 @@
     var k = el.getAttribute("data-i18n-aria");
     if (!(k in EN)) EN[k] = el.getAttribute("aria-label");
   });
+  document.querySelectorAll("[data-i18n-href]").forEach(function (el) {
+    var k = el.getAttribute("data-i18n-href");
+    if (!(k in EN)) EN[k] = el.getAttribute("href");
+  });
   var lang = root.getAttribute("data-lang") === "zh" ? "zh" : "en";
   function t(k) { var d = lang === "zh" ? ZH : EN; return k in d ? d[k] : (EN[k] || k); }
 
@@ -148,6 +189,9 @@
     nodes.forEach(function (el) { el.innerHTML = t(el.getAttribute("data-i18n")); });
     document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+    document.querySelectorAll("[data-i18n-href]").forEach(function (el) {
+      el.setAttribute("href", t(el.getAttribute("data-i18n-href")));
     });
     var isDocs = document.body.hasAttribute("data-page");
     var tk = isDocs ? document.body.getAttribute("data-page") + ".metaTitle" : "meta.title";
@@ -192,19 +236,85 @@
   }
   setThemeState();
 
-  // ---------------------------------------------------------------- copy
-  document.querySelectorAll("[data-copy]").forEach(function (btn) {
+  // ---------------------------------------------------------------- hero terminal tabs + copy
+  var termTabs = Array.prototype.slice.call(document.querySelectorAll(".term-tab"));
+  var termCopyBtn = document.getElementById("term-copy-btn");
+  function setTermMode(mode) {
+    termTabs.forEach(function (tab) {
+      var active = tab.getAttribute("data-term-mode") === mode;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    var hp = document.getElementById("term-panel-human");
+    var ap = document.getElementById("term-panel-agent");
+    if (hp) hp.hidden = mode !== "human";
+    if (ap) ap.hidden = mode !== "agent";
+    if (termCopyBtn) {
+      termCopyBtn.setAttribute("data-copy-mode", mode);
+      termCopyBtn.textContent = t(termCopyBtn.getAttribute("data-i18n") || "copy");
+    }
+  }
+  if (termTabs.length) {
+    termTabs.forEach(function (tab, idx) {
+      tab.addEventListener("click", function () {
+        setTermMode(tab.getAttribute("data-term-mode") || "human");
+      });
+      tab.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          var next = termTabs[(idx + (e.key === "ArrowRight" ? 1 : -1) + termTabs.length) % termTabs.length];
+          setTermMode(next.getAttribute("data-term-mode") || "human");
+          next.focus();
+        }
+      });
+    });
+  }
+
+  function copyTextFallback(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.className = "sr-only";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  document.querySelectorAll("[data-copy], [data-copy-prompt]").forEach(function (btn) {
+    var timer = null;
     btn.addEventListener("click", function () {
-      var text = btn.getAttribute("data-copy");
+      var mode = btn.getAttribute("data-copy-mode");
+      var promptKind = btn.getAttribute("data-copy-prompt");
+      var key = btn.getAttribute("data-i18n") || "copy";
+      var text = "";
+      var doneKey = "copied";
+      if (mode === "agent") {
+        var heroCode = document.querySelector("#term-panel-agent code");
+        text = heroCode ? heroCode.textContent : "";
+        doneKey = "copiedPrompt";
+      } else if (promptKind === "full") {
+        var qsCode = document.getElementById("qs-agent-prompt-code");
+        text = qsCode ? qsCode.textContent : "";
+        doneKey = "copiedPrompt";
+      } else {
+        text = btn.getAttribute("data-copy") || "";
+        doneKey = key === "hero.copyCli" ? "copiedCli" : "copied";
+      }
       var done = function () {
-        btn.textContent = t("copied");
-        setTimeout(function () { btn.textContent = t("copy"); }, 1600);
+        clearTimeout(timer);
+        btn.textContent = t(doneKey);
+        timer = setTimeout(function () { btn.textContent = t(key); }, 1600);
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { copyTextFallback(text); done(); });
+      } else {
+        copyTextFallback(text);
+        done();
+      }
     });
   });
 
-  // --------------------------------------------------------------- quipu
+  // --------------------------------------------------------------- quipu specimen stage & scrub rail
   var quipu = null;
   var stage = document.getElementById("quipu-stage");
   var card = document.getElementById("memcard");
@@ -218,90 +328,92 @@
   }
 
   function buildQuipu(stage, card) {
+    var indexEl = document.getElementById("specimen-index");
+    var railEl = document.getElementById("scrub-rail");
+    var plateRevEl = document.getElementById("plate-rev");
+    var pctEl = document.getElementById("telemetry-pct");
+    var metaEl = document.getElementById("telemetry-meta");
+
     var CORDS = [
-      { tag: "build", color: "ochre", x: 88, dx: -6, end: 372 },
-      { tag: "db", color: "indigo", x: 184, dx: 4, end: 384 },
-      { tag: "style", color: "red", x: 280, dx: -3, end: 360 },
-      { tag: "api", color: "green", x: 376, dx: 5, end: 378 },
-      { tag: "security", color: "brown", x: 472, dx: -4, end: 366 }
+      { tag: "build", x: 84, end: 254 },
+      { tag: "db", x: 182, end: 262 },
+      { tag: "style", x: 280, end: 248 },
+      { tag: "api", x: 378, end: 260 },
+      { tag: "security", x: 476, end: 252 }
     ];
     var L = {
-      en: { source: "source", excerpt: "excerpt", version: "version", inject: "injection", of: "of", prev: "Previous memory", next: "Next memory",
-        pinned: "Always injected at session start (when in scope)", auto: "Injected when relevant to the prompt", manual: "Never auto-injected — reachable via memory_search",
-        pending: "pending review", group: "Example quipu: project quipu with five tag cords; each knot is a memory" },
-      zh: { source: "来源", excerpt: "摘录", version: "版本", inject: "注入", of: "/", prev: "上一条记忆", next: "下一条记忆",
-        pinned: "会话开始时必定注入（scope 匹配时）", auto: "与提问相关时按需注入", manual: "从不自动注入，只能通过 memory_search 检索",
-        pending: "待审核", group: "示例奇普：project quipu，五根标签分支绳，每个绳结是一条记忆" }
+      en: {
+        specimen: "SPECIMEN",
+        scrub: "HISTORY SCRUB",
+        source: "source", excerpt: "excerpt", version: "version", inject: "injection", of: "/",
+        prev: "Previous memory", next: "Next memory",
+        pinned: "Always injected at session start (when in scope)",
+        auto: "Injected when relevant to the prompt",
+        manual: "Never auto-injected — reachable via memory_search",
+        pending: "pending review",
+        group: "Interactive quipu specimen: five tag cords with knotted memories"
+      },
+      zh: {
+        specimen: "标本",
+        scrub: "历史回溯",
+        source: "来源", excerpt: "摘录", version: "版本", inject: "注入", of: "/",
+        prev: "上一条记忆", next: "下一条记忆",
+        pinned: "会话开始时必定注入（scope 匹配时）",
+        auto: "与提问相关时按需注入",
+        manual: "从不自动注入，只能通过 memory_search 检索",
+        pending: "待审核",
+        group: "交互式奇普标本：五根标签分支绳，每个绳结是一条记忆"
+      }
     };
     var M = [
-      { c: 0, y: 128, kind: "procedure", mode: "pinned", trust: "human",
+      {
+        id: "m:01JD8K", rev: "v2", pct: "20%", c: 0, y: 112, kind: "procedure", mode: "pinned", trust: "human",
+        title: { en: "Remote build & test host", zh: "远程构建与测试规范" },
         en: "Run builds, tests and benchmarks on the remote build host, never on the laptop.",
         zh: "编译、测试和基准测试一律在远程构建机上跑，不在本机执行。",
         src: { en: "you · web console", zh: "你 · Web 控制台" },
         ex: null,
-        ver: { en: "v2 · edited by you · 2026-11-12", zh: "v2 · 由你编辑 · 2026-11-12" } },
-      { c: 0, y: 252, kind: "fact", mode: "auto", trust: "agent", turns: 4,
-        en: "CGO_ENABLED=0 must keep compiling; the SQLite driver is pure Go.",
-        zh: "必须保证 CGO_ENABLED=0 能编译；SQLite 驱动是纯 Go 实现。",
-        src: { en: "claude-code@laptop · quipu@main · session 01JF8Q3M…", zh: "claude-code@laptop · quipu@main · 会话 01JF8Q3M…" },
-        ex: { en: "“…switch to modernc.org/sqlite so the binary builds without cgo…”", zh: "“……换成 modernc.org/sqlite，这样不开 cgo 也能编译……”" },
-        ver: { en: "v1 · extracted at SessionEnd · 2026-11-28", zh: "v1 · SessionEnd 时提炼 · 2026-11-28" } },
-      { c: 1, y: 162, kind: "decision", mode: "auto", trust: "human", turns: 3,
+        ver: { en: "v2 · edited by you · 2026-11-12", zh: "v2 · 由你编辑 · 2026-11-12" }
+      },
+      {
+        id: "m:01JF2K", rev: "v3", pct: "40%", c: 1, y: 162, kind: "decision", mode: "auto", trust: "human", turns: 3,
+        title: { en: "Append-only SQL migrations", zh: "数据库迁移只增不改" },
         en: "Migrations are append-only: never edit one that is already on main — add a new one.",
         zh: "迁移只增不改：已合入 main 的迁移不得修改，只能新增。",
         src: { en: "codex@ci · quipu@feat/store · session 01JF2KX9…", zh: "codex@ci · quipu@feat/store · 会话 01JF2KX9…" },
         ex: { en: "“…0003 was edited after merge and broke existing databases…”", zh: "“……0003 在合入后被改过，导致已有数据库无法升级……”" },
-        ver: { en: "v3 · restored from v1 by you after an agent rewrite · 2026-11-20", zh: "v3 · agent 改写后，由你恢复为 v1 · 2026-11-20" } },
-      { c: 1, y: 300, kind: "procedure", mode: "manual", trust: "agent",
-        en: "To rebuild the vector index from SQLite, run quipu reindex.",
-        zh: "从 SQLite 重建向量索引：运行 quipu reindex。",
+        ver: { en: "v3 · restored from v1 after an agent rewrite · 2026-11-20", zh: "v3 · agent 改写后，由你恢复为 v1 · 2026-11-20" }
+      },
+      {
+        id: "m:01JE2A", rev: "v1", pct: "60%", c: 2, y: 124, kind: "decision", mode: "pinned", trust: "human",
+        title: { en: "Strict CSP self-hosted fonts", zh: "严格 CSP 自托管字体" },
+        en: "Web UI and docs enforce strict CSP font-src 'self'; bundle web fonts locally, never link external CDNs.",
+        zh: "Web 控制台与官网强制 CSP font-src 'self'；字体必须自托管打包，严禁外链 CDN。",
+        src: { en: "claude-code@mbp · quipu@main · session 01JE2A4P…", zh: "claude-code@mbp · quipu@main · 会话 01JE2A4P…" },
+        ex: { en: "“…server CSP locks font-src 'self'; keep subsets local…”", zh: "“……服务端 CSP 锁死 font-src 'self'，字体子集本地打包……”" },
+        ver: { en: "v1 · approved by you · 2026-11-25", zh: "v1 · 由你确认 · 2026-11-25" }
+      },
+      {
+        id: "m:01JF6T", rev: "v1", pct: "80%", c: 3, y: 184, kind: "procedure", mode: "manual", trust: "agent",
+        title: { en: "Reindex vectors from SQLite", zh: "从 SQLite 重建向量索引" },
+        en: "To rebuild the Qdrant or SQLite vector index from SQLite source of truth, run quipu reindex.",
+        zh: "从 SQLite 可信源重建 Qdrant 或本地向量索引：运行 quipu reindex。",
         src: { en: "claude-code@laptop · quipu@main · session 01JF6T0A…", zh: "claude-code@laptop · quipu@main · 会话 01JF6T0A…" },
         ex: { en: "“…the index is derived data; reindex rebuilds it from the database…”", zh: "“……索引是派生数据，reindex 会从数据库重建……”" },
-        ver: { en: "v1 · 2026-11-26", zh: "v1 · 2026-11-26" } },
-      { c: 2, y: 116, kind: "preference", mode: "pinned", trust: "human",
-        en: "Commit messages follow Conventional Commits.",
-        zh: "提交信息遵循 Conventional Commits。",
-        src: { en: "you · web console", zh: "你 · Web 控制台" },
-        ex: null,
-        ver: { en: "v1 · 2026-11-24", zh: "v1 · 2026-11-24" } },
-      { c: 2, y: 222, kind: "preference", mode: "auto", trust: "agent", turns: 5,
-        en: "Prefer table-driven tests in Go packages.",
-        zh: "Go 包里优先写表驱动测试。",
-        src: { en: "claude-code@laptop · quipu@feat/search · session 01JF7B2C…", zh: "claude-code@laptop · quipu@feat/search · 会话 01JF7B2C…" },
-        ex: { en: "“…can you rewrite these as a table of cases like the others?”", zh: "“……能不能像其他测试那样改成用例表？”" },
-        ver: { en: "v2 · merged with a near-duplicate · 2026-11-27", zh: "v2 · 与一条近似重复的记忆合并 · 2026-11-27" } },
-      { c: 3, y: 186, kind: "fact", mode: "auto", trust: "human", turns: 3,
-        en: "REST lives under /v1; MCP is served at /mcp by the same process.",
-        zh: "REST 在 /v1 下；MCP 由同一进程在 /mcp 提供。",
-        src: { en: "claude-code@laptop · quipu@main · session 01JF5M7R…", zh: "claude-code@laptop · quipu@main · 会话 01JF5M7R…" },
-        ex: { en: "“…mount the MCP handler next to the REST mux…”", zh: "“……把 MCP handler 和 REST 路由挂在一起……”" },
-        ver: { en: "v1 · approved in review by you · 2026-11-25", zh: "v1 · 经你审核通过 · 2026-11-25" } },
-      { c: 3, y: 292, kind: "note", mode: "manual", trust: "agent",
-        en: "Gemini embeddings default to 768 dimensions via outputDimensionality.",
-        zh: "Gemini embedding 通过 outputDimensionality 默认取 768 维。",
-        src: { en: "codex@ci · quipu@feat/provider · session 01JF4H1D…", zh: "codex@ci · quipu@feat/provider · 会话 01JF4H1D…" },
-        ex: { en: "“…set outputDimensionality so stored vectors stay 768-d…”", zh: "“……设置 outputDimensionality，保证存下来的向量是 768 维……”" },
-        ver: { en: "v1 · 2026-11-23", zh: "v1 · 2026-11-23" } },
-      { c: 4, y: 140, kind: "decision", mode: "pinned", trust: "human",
-        en: "Never commit secrets: keys come only from environment variables, because the repository is public.",
-        zh: "绝不提交秘钥：key 只从环境变量读取，因为仓库是公开的。",
-        src: { en: "you · web console", zh: "你 · Web 控制台" },
-        ex: null,
-        ver: { en: "v1 · 2026-11-28", zh: "v1 · 2026-11-28" } },
-      { c: 4, y: 262, kind: "fact", mode: "auto", trust: "human", turns: 4, pending: true,
+        ver: { en: "v1 · extracted at SessionEnd · 2026-11-26", zh: "v1 · SessionEnd 时提炼 · 2026-11-26" }
+      },
+      {
+        id: "m:01JF9C", rev: "v2?", pct: "100%", c: 4, y: 144, kind: "fact", mode: "auto", trust: "human", turns: 4, pending: true,
+        title: { en: "Encrypt provider keys at rest", zh: "实例主密钥加密 API Key" },
         en: "Provider API keys are encrypted at rest with the instance master key.",
         zh: "Provider 的 API Key 用实例主密钥加密存储。",
         src: { en: "claude-code@laptop · quipu@main · session 01JF9C4E…", zh: "claude-code@laptop · quipu@main · 会话 01JF9C4E…" },
         ex: { en: "“…never store the provider key in plain text…”", zh: "“……provider 的 key 绝不能明文存储……”" },
-        ver: { en: "v1 live · v2 proposed by codex@ci — held for review because v1 is human-approved", zh: "v1 生效中 · codex@ci 提出 v2，因 v1 已经人工确认而进入审核" } }
+        ver: { en: "v1 live · v2 proposed by codex@ci (pending review)", zh: "v1 生效中 · codex@ci 提出 v2（待审核）" }
+      }
     ];
 
-    var NS = "http://www.w3.org/2000/svg";
-    function mainY(x) { var tt = (x - 20) / 520; return 52 + 80 * tt * (1 - tt); }
-    function cordX(cd, y) {
-      var ya = mainY(cd.x), tt = Math.max(0, Math.min(1, (y - ya) / (cd.end - ya)));
-      return cd.x + cd.dx * (3 * tt * tt - 2 * tt * tt * tt);
-    }
+    function mainY(x) { var tt = (x - 20) / 520; return 44 + 28 * tt * (1 - tt); }
     function knotShape(m, x, y) {
       if (m.mode === "pinned") {
         return '<path class="k-eight" d="M' + x + " " + (y - 9) + "c6.5 0 6.5 9 0 9s-6.5 9 0 9 6.5-9 0-9-6.5-9 0-9z\"/>";
@@ -309,51 +421,80 @@
       if (m.mode === "auto") {
         var n = m.turns || 3, s = "";
         for (var i = 0; i < n; i++) {
-          var yy = (y + (i - (n - 1) / 2) * 3.7).toFixed(1);
-          s += '<ellipse class="k-body" cx="' + x + '" cy="' + yy + '" rx="5.6" ry="2.2" transform="rotate(-12 ' + x + " " + yy + ')"/>';
+          var yy = (y + (i - (n - 1) / 2) * 5.2).toFixed(1);
+          s += '<rect class="k-body" x="' + (x - 8) + '" y="' + (yy - 2) + '" width="16" height="3.6"/>';
         }
         return s;
       }
-      return '<ellipse class="k-body" cx="' + x + '" cy="' + y + '" rx="5.8" ry="4.8"/>' +
-        '<path d="M' + (x - 3.2) + " " + (y - 1) + "q3.2-3 6.4 0\" fill=\"none\" stroke=\"var(--twist)\" stroke-width=\"1.3\"/>";
+      return '<rect class="k-body" x="' + (x - 6) + '" y="' + (y - 6) + '" width="12" height="12"/>';
     }
 
-    var svg = '<svg viewBox="0 0 560 430" role="group" aria-label="">';
-    svg += '<text class="q-proj" x="20" y="30">project: quipu</text>';
+    // Build interactive central Quipu SVG
+    var svg = '<svg viewBox="0 0 560 284" role="group" aria-label="">';
+    svg += '<text class="q-proj" x="20" y="24">PROJECT: QUIPU</text>';
     svg += '<g class="q-pendants">';
     CORDS.forEach(function (cd, ci) {
       var ya = mainY(cd.x), len = cd.end - ya;
-      var d = "M" + cd.x + " " + ya.toFixed(1) + "C" + cd.x + " " + (ya + len / 3).toFixed(1) + " " +
-        (cd.x + cd.dx) + " " + (ya + 2 * len / 3).toFixed(1) + " " + (cd.x + cd.dx) + " " + cd.end;
-      var delay = (0.15 + ci * 0.12).toFixed(2) + "s";
-      svg += '<g class="q-pendant q-sway cord-' + cd.color + '" data-c="' + ci + '" style="transform-origin:' + cd.x + "px " + ya.toFixed(1) +
-        "px;--sd:" + (-ci * 1.7).toFixed(1) + "s;--d:" + delay + ";--len:" + Math.ceil(len + 4) + '">';
-      svg += '<path class="q-cord" d="' + d + '"/><path class="q-twist" d="' + d + '"/>';
-      svg += '<text class="q-label" x="' + (cd.x + cd.dx) + '" y="' + (cd.end + 22) + '">' + cd.tag + "</text>";
+      var d = "M" + cd.x + " " + ya.toFixed(1) + "V" + cd.end;
+      var delay = (0.06 + ci * 0.06).toFixed(2) + "s";
+      svg += '<g class="q-pendant cord-' + ci + '" data-c="' + ci + '" style="--d:' + delay + ";--len:" + Math.ceil(len + 4) + '">';
+      svg += '<path class="q-cord" d="' + d + '"/>';
+      svg += '<text class="q-label" x="' + cd.x + '" y="' + (cd.end + 18) + '">#' + cd.tag + "</text>";
       M.forEach(function (m, mi) {
         if (m.c !== ci) return;
-        var x = cordX(cd, m.y).toFixed(1);
-        svg += '<g class="knot cord-' + cd.color + '" data-i="' + mi + '" role="button" tabindex="-1">' +
-          '<circle class="k-hit" cx="' + x + '" cy="' + m.y + '" r="15" stroke="none"/>' +
-          '<g class="k-shape">' + knotShape(m, x, m.y) + "</g>" +
-          '<circle class="k-ring" cx="' + x + '" cy="' + m.y + '" r="13"/></g>';
+        svg += '<g class="knot cord-' + ci + (m.pending ? ' is-pending' : '') + '" data-i="' + mi + '" role="button" tabindex="-1">' +
+          '<circle class="k-hit" cx="' + cd.x + '" cy="' + m.y + '" r="18" stroke="none"/>' +
+          '<rect class="k-ring" x="' + (cd.x - 15) + '" y="' + (m.y - 15) + '" width="30" height="30"/>' +
+          '<g class="k-shape">' + knotShape(m, cd.x, m.y) + "</g>" +
+          '<text class="k-id" x="' + (cd.x + 15) + '" y="' + (m.y + 3.5) + '">' + m.id.slice(-4) + "</text></g>";
       });
       svg += "</g>";
     });
     svg += "</g>";
-    // main cord over the pendant tops, with hitches, an end knot and a frayed end
-    svg += '<path class="q-main" d="M20 52Q280 92 540 52"/><path class="q-main-twist" d="M20 52Q280 92 540 52"/>';
+    svg += '<path class="q-main" d="M20 44Q280 62 540 44"/>';
     CORDS.forEach(function (cd) {
       var ya = mainY(cd.x);
-      svg += '<ellipse class="q-hitch cord-' + cd.color + '" cx="' + cd.x + '" cy="' + ya.toFixed(1) + '" rx="4.2" ry="6.2"/>';
+      svg += '<rect class="q-hitch cord-' + CORDS.indexOf(cd) + '" x="' + (cd.x - 4) + '" y="' + (ya - 5).toFixed(1) + '" width="8" height="10"/>';
     });
-    svg += '<ellipse cx="17" cy="52" rx="8" ry="6.5" fill="var(--c-main)"/>';
-    svg += '<path class="q-fray" d="M540 52l13 7M540 52l11 11M540 52l14 2"/>';
+    svg += '<rect x="14" y="38" width="12" height="12" fill="var(--c-main)"/>';
+    svg += '<path class="q-fray" d="M540 44l12 5M540 44l10 9M540 44l13 1"/>';
     svg += "</svg>";
     stage.innerHTML = svg;
+
+    // Build sparse upper-right index rows & right vertical minimap scrub rail once
+    if (indexEl) {
+      indexEl.innerHTML = M.map(function (m, mi) {
+        var num = "0" + (mi + 1);
+        return '<button type="button" class="index-row" data-i="' + mi + '" role="listitem" aria-pressed="false">' +
+          '<span class="index-row-title"><span class="index-row-num">' + num + '</span><span class="index-row-name"></span></span>' +
+          '<span class="index-row-meta">' + m.mode + " · " + m.rev + "</span></button>";
+      }).join("");
+    }
+    if (railEl) {
+      railEl.innerHTML = M.map(function (m, mi) {
+        var num = "0" + (mi + 1);
+        var cx = 14 + m.c * 16;
+        var cy = Math.round(9 + ((m.y - 90) / 110) * 14);
+        var lines = [0, 1, 2, 3, 4].map(function (ci) {
+          var x = 14 + ci * 16;
+          return '<line x1="' + x + '" y1="6" x2="' + x + '" y2="25" stroke="currentColor" stroke-width="' + (ci === m.c ? "1.4" : "0.9") + '" opacity="' + (ci === m.c ? "1" : "0.35") + '"/>';
+        }).join("");
+        return '<button type="button" class="minimap-item" data-i="' + mi + '" aria-pressed="false">' +
+          '<div class="minimap-top"><span>' + num + '</span><span>' + m.rev + '</span></div>' +
+          '<svg viewBox="0 0 92 28" class="minimap-svg" aria-hidden="true">' +
+          '<line x1="6" y1="6" x2="86" y2="6" stroke="currentColor" stroke-width="1.3" opacity="0.65"/>' +
+          lines +
+          '<rect x="' + (cx - 3.5) + '" y="' + (cy - 3.5) + '" width="7" height="7" fill="' + (m.pending ? "var(--red)" : "currentColor") + '"/>' +
+          '</svg>' +
+          '<div class="minimap-tag">#' + CORDS[m.c].tag + '</div></button>';
+      }).join("");
+    }
+
     var svgEl = stage.querySelector("svg");
     var knots = Array.prototype.slice.call(stage.querySelectorAll(".knot"));
     knots.sort(function (a, b) { return a.getAttribute("data-i") - b.getAttribute("data-i"); });
+    var indexRows = indexEl ? Array.prototype.slice.call(indexEl.querySelectorAll(".index-row")) : [];
+    var railItems = railEl ? Array.prototype.slice.call(railEl.querySelectorAll(".minimap-item")) : [];
     var pendants = stage.querySelectorAll(".q-pendant");
     var sel = 0;
 
@@ -369,7 +510,10 @@
 
     function render() {
       var m = M[sel], l = lab(), cd = CORDS[m.c];
-      var chips = '<span class="chip tag tag-' + cd.color + '">#' + cd.tag + "</span>" +
+      if (plateRevEl) plateRevEl.textContent = m.id + " · " + m.rev;
+      if (pctEl) pctEl.textContent = m.pct;
+      if (metaEl) metaEl.textContent = l.scrub + " · " + m.id;
+      var chips = '<span class="chip tag">#' + cd.tag + "</span>" +
         '<span class="chip">' + m.kind + '</span><span class="chip">' + m.mode + "</span>" +
         '<span class="chip trust-' + m.trust + '">trust: ' + m.trust + "</span>" +
         (m.pending ? '<span class="chip pending">' + esc(l.pending) + "</span>" : "");
@@ -377,11 +521,11 @@
       if (m.ex) meta += "<dt>" + l.excerpt + "</dt><dd>" + esc(m.ex[lang]) + "</dd>";
       meta += "<dt>" + l.version + "</dt><dd>" + esc(m.ver[lang]) + "</dd>";
       meta += "<dt>" + l.inject + "</dt><dd>" + esc(l[m.mode]) + "</dd>";
-      card.innerHTML = '<p class="memcard-eyebrow">' + t("card.eyebrow") + "</p>" +
+      card.innerHTML = '<p class="memcard-eyebrow"><span>' + l.specimen + " 0" + (sel + 1) + " / 0" + M.length + "</span><span>" + esc(m.id) + "</span></p>" +
         '<div class="memcard-chips">' + chips + "</div>" +
         '<p class="memcard-content">' + esc(m[lang]) + "</p>" +
         '<dl class="memcard-meta">' + meta + "</dl>" +
-        '<div class="memcard-nav"><span class="count">' + (sel + 1) + " " + l.of + " " + M.length + "</span>" +
+        '<div class="memcard-nav"><span class="count">0' + (sel + 1) + " " + l.of + " 0" + M.length + "</span>" +
         '<button type="button" data-step="-1" aria-label="' + esc(l.prev) + '">←</button>' +
         '<button type="button" data-step="1" aria-label="' + esc(l.next) + '">→</button></div>';
     }
@@ -394,26 +538,45 @@
         k.setAttribute("tabindex", on ? "0" : "-1");
         k.setAttribute("aria-pressed", on ? "true" : "false");
       });
+      indexRows.forEach(function (r, ri) {
+        var on = ri === sel;
+        r.classList.toggle("is-active", on);
+        r.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      railItems.forEach(function (it, ri) {
+        var on = ri === sel;
+        it.classList.toggle("is-active", on);
+        it.setAttribute("aria-pressed", on ? "true" : "false");
+      });
       var c = M[sel].c;
       pendants.forEach(function (p) { p.classList.toggle("is-active", +p.getAttribute("data-c") === c); });
       if (opts && opts.dim) stage.classList.add("has-focus");
-      if (opts && opts.focus) knots[sel].focus();
+      if (opts && opts.focus && opts.source === "knot") knots[sel].focus();
+      if (opts && opts.focus && opts.source === "rail" && railItems[sel]) railItems[sel].focus();
+      if (opts && opts.focus && opts.source === "index" && indexRows[sel]) indexRows[sel].focus();
       render();
     }
 
-    knots.forEach(function (k) {
-      var i = +k.getAttribute("data-i");
-      k.addEventListener("mouseenter", function () { select(i, { dim: true }); });
-      k.addEventListener("click", function () { select(i, { dim: true }); });
-      k.addEventListener("focus", function () { if (sel !== i) select(i, { dim: true }); else stage.classList.add("has-focus"); });
-      k.addEventListener("keydown", function (e) {
-        var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-        if (step) { e.preventDefault(); select(sel + step, { focus: true, dim: true }); }
-        else if (e.key === "Home") { e.preventDefault(); select(0, { focus: true, dim: true }); }
-        else if (e.key === "End") { e.preventDefault(); select(M.length - 1, { focus: true, dim: true }); }
-        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i, { dim: true }); }
+    function bindScrubControls(list, source) {
+      list.forEach(function (el) {
+        var i = +el.getAttribute("data-i");
+        el.addEventListener("mouseenter", function () { select(i, { dim: true }); });
+        el.addEventListener("click", function () { select(i, { dim: true }); });
+        el.addEventListener("focus", function () { if (sel !== i) select(i, { dim: true }); else stage.classList.add("has-focus"); });
+        el.addEventListener("keydown", function (e) {
+          var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+          if (step) { e.preventDefault(); select(sel + step, { focus: true, dim: true, source: source }); }
+          else if (e.key === "Home") { e.preventDefault(); select(0, { focus: true, dim: true, source: source }); }
+          else if (e.key === "End") { e.preventDefault(); select(M.length - 1, { focus: true, dim: true, source: source }); }
+          else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i, { dim: true }); }
+        });
       });
-    });
+    }
+
+    bindScrubControls(knots, "knot");
+    bindScrubControls(indexRows, "index");
+    bindScrubControls(railItems, "rail");
+
     stage.addEventListener("mouseleave", function () {
       if (!stage.contains(document.activeElement)) stage.classList.remove("has-focus");
     });
@@ -434,6 +597,13 @@
       relabel: function () {
         svgEl.setAttribute("aria-label", lab().group);
         knots.forEach(function (k) { k.setAttribute("aria-label", knotLabel(M[+k.getAttribute("data-i")])); });
+        indexRows.forEach(function (r, ri) {
+          var nameEl = r.querySelector(".index-row-name");
+          if (nameEl) nameEl.textContent = M[ri].title[lang] || M[ri].title.en;
+        });
+        railItems.forEach(function (it, ri) {
+          it.setAttribute("aria-label", "0" + (ri + 1) + " " + (M[ri].title[lang] || M[ri].title.en));
+        });
         render();
       }
     };

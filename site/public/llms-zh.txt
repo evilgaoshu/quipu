@@ -1,0 +1,117 @@
+# Quipu（面向 AI 编码 Agent 的非交互式安装指南）
+
+> 面向 AI 编码 Agent（`claude-code`、`codex`、`gemini-cli`、`antigravity`、`cursor` 及通用 `mcp`）的本地优先、可审计记忆服务。单个静态 Go 二进制，内置 SQLite 存储、可选 Qdrant 向量索引、Web 控制台、REST API 与 OAuth / API Key 鉴权。
+
+> English version: https://quipumem.com/llms.txt
+
+本文档面向代用户在本地或开发机上部署 Quipu 的编码 Agent，提供确定性、不阻塞终端的非交互式安装与校验步骤。
+
+## Agent 执行与安全护栏
+
+- **敏感凭据与远程监听前先征询确认**：不要擅自编造并固化未知管理员密码——除非使用默认的一次性临时密码机制，或读取用户明确提供的环境变量 `$QUIPU_ADMIN_PASSWORD` / `--password-stdin`。未经用户明确允许及 TLS 保护，切勿启用非回环地址 `--listen`。
+- **禁止前台阻塞 shell**：`quipu serve` 默认在前台监听 `127.0.0.1:7737` 并持续阻塞进程。请使用 `quipu service install`（在 Linux 写入 systemd user unit，或在 macOS 写入 launchd agent）以后台服务拉起，再用 `quipu healthcheck` 验证存活。
+- **凭据不入 git、不上命令行参数**：模型 Provider API Key 只能通过环境变量 `QUIPU_INIT_API_KEY` 传入（严禁作为 CLI 参数）；运行 `quipu install ... --create-agent` 后捕获输出的 `qp_...` Key 并告知用户如何配置 `QUIPU_API_KEY`，严禁将任何 Key 或密码写入受版本控制的文件。
+- **修改宿主配置前先预览**：`quipu install <harness>` 支持 `--dry-run`，且写入前会自动备份原配置文件（`*.quipu-backup-<time>`）。
+
+## 非交互式安装流程
+
+### 1. 安装二进制文件（无需 root 权限）
+
+`install.sh` 会校验发布包的 SHA-256（可选验证 cosign 签名），并将 `quipu` 安装到 `~/.local/bin`，不会改动用户的 shell 配置文件。请在当前 shell 会话中显式将 `~/.local/bin` 加入 `PATH`：
+
+```sh
+curl -fsSL https://quipumem.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+command -v quipu
+```
+
+如使用 Go 工具链源码安装（默认不包含静态打包的 Web 控制台界面，除非使用仓库 `Makefile` 构建）：
+
+```sh
+go install github.com/evilgaoshu/quipu/cmd/quipu@latest
+```
+
+### 2. 非交互式初始化数据目录
+
+`quipu init --non-interactive` 具备幂等性，可重复执行（保留已有文件、用户、Project 与 Provider 设置）。
+
+不依赖外部 LLM / Embedding 接口的最小化本地可用配置（关键词 FTS5 检索与完整的存储 / 注入立即可用）：
+
+```sh
+quipu init --non-interactive --provider none
+```
+
+如用户提供了管理员密码（通过环境变量传入，禁止硬编码）及 OpenAI 兼容或 Gemini Provider：
+
+```sh
+# 请确保从用户环境读取 QUIPU_ADMIN_PASSWORD 与可选的 QUIPU_INIT_API_KEY：
+quipu init --non-interactive \
+  --temporary-password=false \
+  --provider openai \
+  --base-url https://api.openai.com/v1 \
+  --llm-model gpt-4o-mini \
+  --embedding-model text-embedding-3-small
+```
+
+`quipu init` 常用参数与环境变量：
+- `--non-interactive`：禁止一切交互式 stdin 询问
+- `--username`：初始管理员用户名
+- `--password-stdin` / `QUIPU_ADMIN_PASSWORD` / `QUIPU_ADMIN_PASSWORD_FILE`：读取管理员密码
+- `--temporary-password=true|false`（环境变量 `QUIPU_ADMIN_PASSWORD_TEMPORARY`，默认 `true`）
+- `--provider <openai|gemini|none>`（环境变量 `QUIPU_INIT_PROVIDER`）
+- `--base-url`（`QUIPU_INIT_BASE_URL`）、`--llm-model`（`QUIPU_INIT_LLM_MODEL`）、`--embedding-model`（`QUIPU_INIT_EMBEDDING_MODEL`）、`--embedding-dim`、`--skip-provider-test`
+- `QUIPU_INIT_API_KEY`：可选的模型 Provider API Key 环境变量
+
+### 3. 安装后台用户服务并检查健康状态
+
+注册并启动后台服务（Linux：`~/.config/systemd/user/quipu.service`；macOS：`~/Library/LaunchAgents/com.quipumem.quipu.plist`），随后检查存活状态：
+
+```sh
+quipu service install
+quipu healthcheck
+```
+
+可用 `quipu service install --dry-run` 提前查看服务单元文件内容。若处于无 systemd / launchd 的容器环境，可由进程守护运行 `quipu serve -q`，并等待 `quipu healthcheck` 返回退出码 `0`。
+
+### 4. 接入编码 Harness
+
+支持的 `<harness>` 目标：`claude-code`、`codex`、`gemini-cli`、`antigravity`、`cursor`、`mcp`。
+
+先用 `--dry-run` 预览配置变更，再实际执行并创建专属 Agent Key：
+
+```sh
+quipu install claude-code --create-agent --dry-run
+quipu install claude-code --create-agent
+```
+
+常用 `quipu install` 参数：
+- `--create-agent`、`--agent-name <name>`、`--api-key <key>`
+- `--scope user|project`、`--project-dir <path>`
+- `--server <url>`：接入远端或自定义地址的服务（远端登录场景需先执行 `quipu login <url>`）
+- `--mcp-auth key|oauth`（支持 `claude-code`、`codex`、`gemini-cli`、`cursor`、`mcp`）
+- `--approve-writes`、`--no-trust-hooks`（适用于 `codex`）
+- `--hook-mode auto|command|http`（适用于 `claude-code`）
+- `--print`（配合 `quipu install mcp --print` 打印通用 MCP JSON 片段）
+- `--dry-run`：仅预览，不写入文件
+
+提示：使用 API Key 认证而非 `--mcp-auth oauth` 时，执行 `--create-agent` 后需提醒用户在运行环境中导出或配置打印出的 `QUIPU_API_KEY=qp_...`。
+
+### 5. 端到端诊断校验
+
+完成配置后务必运行诊断与健康检查：
+
+```sh
+quipu doctor
+quipu healthcheck
+```
+
+`quipu doctor` 会核验配置、数据目录、SQLite 数据库、备份、检索功能、已安装的 hooks 与服务端连通性，存在异常时返回非零退出码。
+
+## 相关文档链接（英文）
+
+- [Quickstart](https://quipumem.com/docs/quickstart/): 完整安装与初始化指南
+- [Harness Setup](https://quipumem.com/docs/harness-setup/): Claude Code、Codex、Gemini CLI、Antigravity、Cursor 与 MCP 接入说明
+- [Configuration](https://quipumem.com/docs/configuration/): `QUIPU_*` 环境变量与配置字段说明
+- [API Reference](https://quipumem.com/docs/api/): REST 与 MCP 接口文档
+- [Deployment](https://quipumem.com/docs/deploy/): Docker Compose、Qdrant 与 TLS 反向代理部署
+- [Install Script](https://quipumem.com/install.sh): POSIX Shell 官方安装脚本（Linux / macOS / Windows WSL）

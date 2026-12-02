@@ -1,60 +1,60 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
-  <rect width="1280" height="640" fill="#f6f1e7"/>
-  <!-- stepped textile band (centered 24x12 pattern across 1280px) -->
-  <defs>
-    <pattern id="steps" width="24" height="12" patternUnits="userSpaceOnUse" patternTransform="translate(4 0)">
-      <path d="M0 12V9h3V6h3V3h3V0h6v3h3v3h3v3h3v3z" fill="#a8412c"/>
-    </pattern>
-    <pattern id="steps2" width="24" height="12" patternUnits="userSpaceOnUse" patternTransform="translate(4 0)">
-      <path d="M0 12V9h3V6h3V3h3V0h6v3h3v3h3v3h3v3z" fill="#2f4c7e"/>
-    </pattern>
-    <pattern id="steps3" width="24" height="12" patternUnits="userSpaceOnUse" patternTransform="translate(4 0)">
-      <path d="M0 12V9h3V6h3V3h3V0h6v3h3v3h3v3h3v3z" fill="#b5841f"/>
-    </pattern>
-  </defs>
-  <rect x="0" y="614" width="436" height="12" fill="url(#steps)" opacity=".85"/>
-  <rect x="436" y="614" width="408" height="12" fill="url(#steps2)" opacity=".85"/>
-  <rect x="844" y="614" width="436" height="12" fill="url(#steps3)" opacity=".85"/>
+  <rect width="1280" height="640" fill="#FFFFFF"/>
+  <rect x="40" y="40" width="1200" height="560" fill="none" stroke="#E5E5E7" stroke-width="2"/>
+  <rect x="700" y="76" width="500" height="488" fill="#F4F4F6" stroke="#E5E5E7" stroke-width="2"/>
+  <line x1="1098" y1="40" x2="1098" y2="600" stroke="#E5E5E7" stroke-width="2"/>
 
-  <g font-family="Bitstream Charter, C059, DejaVu Serif, serif" fill="#261c16">
-    <text x="96" y="254" font-size="124" font-weight="700">Quipu</text>
-  </g>
-  <g font-family="Lato, DejaVu Sans, sans-serif">
-    <text x="100" y="326" font-size="39" fill="#261c16">Transparent, auditable memory</text>
-    <text x="100" y="376" font-size="39" fill="#261c16">for coding agents.</text>
-    <text x="100" y="458" font-size="24.5" fill="#5e5046">Versioned · traceable · permissioned per agent</text>
-    <text x="100" y="538" font-size="24.5"><tspan font-weight="700" fill="#a23b27">quipumem.com</tspan><tspan fill="#5e5046"> · open source · stable since 1.0</tspan></text>
+  <g font-family="DejaVu Sans, Inter, sans-serif">
+    <text x="92" y="120" font-size="18" font-weight="600" letter-spacing="3" fill="#7A7A82">SPECIMEN // V1.0</text>
+    <text x="90" y="242" font-size="116" font-weight="500" letter-spacing="-2" fill="#111111">Quipu</text>
+    <text x="94" y="322" font-size="33" font-weight="400" fill="#111111">Transparent, auditable memory</text>
+    <text x="94" y="366" font-size="33" font-weight="400" fill="#111111">for coding agents.</text>
+    <text x="94" y="452" font-size="22" fill="#7A7A82">Versioned · traceable · permissioned per agent</text>
+    <text x="94" y="542" font-size="23"><tspan font-weight="700" fill="#111111">quipumem.com</tspan><tspan fill="#7A7A82">  ·  open source  ·  Apache-2.0</tspan></text>
   </g>
 
-  <!-- quipu -->
-  <g transform="translate(730 74)" fill="none" stroke-linecap="round">
-    <path d="M60 52V430" stroke="#b5841f" stroke-width="6"/>
-    <path d="M150 58V450" stroke="#2f4c7e" stroke-width="6"/>
-    <path d="M240 61V410" stroke="#a8412c" stroke-width="6"/>
-    <path d="M330 59V440" stroke="#5a6e37" stroke-width="6"/>
-    <path d="M420 53V420" stroke="#7e604a" stroke-width="6"/>
-    <path d="M10 46Q240 80 470 46" stroke="#5a4334" stroke-width="13"/>
-    <path d="M10 46Q240 80 470 46" stroke="#8b6d55" stroke-width="13" stroke-dasharray="4 7" opacity=".55"/>
-    <path d="M470 46l20 11M470 46l17 17M470 46l22 3" stroke="#5a4334" stroke-width="3"/>
+  <g transform="translate(718 112)" fill="none" stroke-linecap="square">
+    <path d="M52 44V390" stroke="#111111" stroke-width="5"/>
+    <path d="M132 44V410" stroke="#4B4B52" stroke-width="5"/>
+    <path d="M212 44V372" stroke="#7A7A82" stroke-width="5"/>
+    <path d="M292 44V398" stroke="#28529A" stroke-width="5"/>
+    <path d="M12 44H332" stroke="#111111" stroke-width="10"/>
   </g>
-  <g transform="translate(730 74)">
-    <ellipse cx="6" cy="46" rx="13" ry="10.5" fill="#5a4334"/>
-    <!-- figure-eight knots (pinned) -->
-    <g fill="none" stroke-width="5" stroke-linejoin="round">
-      <path d="M60 126c11 0 11 15 0 15s-11 15 0 15 11-15 0-15-11-15 0-15z" stroke="#b5841f"/>
-      <path d="M240 112c11 0 11 15 0 15s-11 15 0 15 11-15 0-15-11-15 0-15z" stroke="#a8412c"/>
-      <path d="M420 138c11 0 11 15 0 15s-11 15 0 15 11-15 0-15-11-15 0-15z" stroke="#7e604a"/>
+  <g transform="translate(718 112)">
+    <g fill="none" stroke-width="4.5" stroke-linejoin="miter">
+      <path d="M52 118c10 0 10 14 0 14s-10 14 0 14 10-14 0-14-10-14 0-14z" stroke="#111111"/>
+      <path d="M212 104c10 0 10 14 0 14s-10 14 0 14 10-14 0-14-10-14 0-14z" stroke="#C83226"/>
     </g>
-    <!-- long knots (auto) -->
-    <g stroke="rgba(20,12,8,.28)" stroke-width="1.5">
-      <g fill="#b5841f"><ellipse cx="60" cy="280" rx="9" ry="3.6"/><ellipse cx="60" cy="286" rx="9" ry="3.6"/><ellipse cx="60" cy="292" rx="9" ry="3.6"/><ellipse cx="60" cy="298" rx="9" ry="3.6"/></g>
-      <g fill="#2f4c7e"><ellipse cx="150" cy="186" rx="9" ry="3.6"/><ellipse cx="150" cy="192" rx="9" ry="3.6"/><ellipse cx="150" cy="198" rx="9" ry="3.6"/></g>
-      <g fill="#a8412c"><ellipse cx="240" cy="240" rx="9" ry="3.6"/><ellipse cx="240" cy="246" rx="9" ry="3.6"/><ellipse cx="240" cy="252" rx="9" ry="3.6"/><ellipse cx="240" cy="258" rx="9" ry="3.6"/><ellipse cx="240" cy="264" rx="9" ry="3.6"/></g>
-      <g fill="#5a6e37"><ellipse cx="330" cy="200" rx="9" ry="3.6"/><ellipse cx="330" cy="206" rx="9" ry="3.6"/><ellipse cx="330" cy="212" rx="9" ry="3.6"/></g>
-      <g fill="#7e604a"><ellipse cx="420" cy="290" rx="9" ry="3.6"/><ellipse cx="420" cy="296" rx="9" ry="3.6"/><ellipse cx="420" cy="302" rx="9" ry="3.6"/><ellipse cx="420" cy="308" rx="9" ry="3.6"/></g>
-      <!-- single knots (manual) -->
-      <ellipse cx="150" cy="340" rx="9.5" ry="8" fill="#2f4c7e"/>
-      <ellipse cx="330" cy="330" rx="9.5" ry="8" fill="#5a6e37"/>
+    <g fill="#4B4B52">
+      <rect x="122" y="182" width="20" height="7"/>
+      <rect x="122" y="193" width="20" height="7"/>
+      <rect x="122" y="204" width="20" height="7"/>
     </g>
+    <g fill="#28529A">
+      <rect x="282" y="160" width="20" height="7"/>
+      <rect x="282" y="171" width="20" height="7"/>
+      <rect x="282" y="182" width="20" height="7"/>
+    </g>
+    <rect x="44" y="276" width="16" height="16" fill="#111111"/>
+    <rect x="124" y="316" width="16" height="16" fill="#4B4B52"/>
+  </g>
+
+  <g transform="translate(1124 116)">
+    <rect x="0" y="0" width="90" height="64" fill="#FFFFFF" stroke="#111111" stroke-width="2"/>
+    <rect x="0" y="0" width="4" height="64" fill="#111111"/>
+    <line x1="14" y1="26" x2="76" y2="26" stroke="#111111" stroke-width="2"/>
+    <rect x="26" y="34" width="8" height="8" fill="#C83226"/>
+
+    <rect x="0" y="82" width="90" height="64" fill="#FFFFFF" stroke="#E5E5E7" stroke-width="2"/>
+    <line x1="14" y1="108" x2="76" y2="108" stroke="#7A7A82" stroke-width="1.5"/>
+    <rect x="42" y="116" width="7" height="7" fill="#7A7A82"/>
+
+    <rect x="0" y="164" width="90" height="64" fill="#FFFFFF" stroke="#E5E5E7" stroke-width="2"/>
+    <line x1="14" y1="190" x2="76" y2="190" stroke="#7A7A82" stroke-width="1.5"/>
+    <rect x="58" y="198" width="7" height="7" fill="#7A7A82"/>
+
+    <rect x="0" y="246" width="90" height="64" fill="#FFFFFF" stroke="#E5E5E7" stroke-width="2"/>
+    <line x1="14" y1="272" x2="76" y2="272" stroke="#7A7A82" stroke-width="1.5"/>
+    <rect x="32" y="280" width="7" height="7" fill="#7A7A82"/>
   </g>
 </svg>
