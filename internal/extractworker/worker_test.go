@@ -87,14 +87,43 @@ print(json.dumps({
 	if capRec.Stdin != "USER PROMPT" {
 		t.Fatalf("stdin = %q", capRec.Stdin)
 	}
-	if capRec.Settings != `{"hooks":{}}` || capRec.MCP != `{"mcpServers":{}}` {
+	if capRec.Settings != `{"disableAllHooks":true,"hooks":{}}` || capRec.MCP != `{"mcpServers":{}}` {
 		t.Fatalf("isolation files: settings=%q mcp=%q", capRec.Settings, capRec.MCP)
 	}
 	joined := strings.Join(capRec.Args, " ")
-	for _, want := range []string{"-p", "--model haiku", "--output-format json", "--setting-sources project", "--strict-mcp-config", "--system-prompt SYSTEM PROMPT"} {
+	for _, want := range []string{"-p", "--model haiku", "--output-format json", "--strict-mcp-config", "--system-prompt SYSTEM PROMPT"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q missing %q", joined, want)
 		}
+	}
+	if strings.Contains(joined, "--setting-sources") {
+		t.Fatalf("args %q should not pass --setting-sources (drops ~/.claude/settings.json auth)", joined)
+	}
+}
+
+func TestClaudeRunnerExtractsEnvelopeErrorOnNonZeroExit(t *testing.T) {
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "fake-claude-fail")
+	script := `#!/usr/bin/env python3
+import json, sys
+print(json.dumps({
+    "type": "result",
+    "is_error": True,
+    "usage": {"input_tokens": 0, "output_tokens": 0, "padding": "x" * 600},
+    "result": "Not logged in · Please run /login"
+}))
+sys.exit(1)
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &ClaudeRunner{Bin: fakeBin}
+	_, err := r.Run(context.Background(), RunRequest{SystemPrompt: "S", UserPrompt: "U"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "Not logged in") {
+		t.Fatalf("error = %q, want envelope result message", err.Error())
 	}
 }
 

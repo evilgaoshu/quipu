@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,11 @@ const (
 	envInitAPIKey     = "QUIPU_INIT_API_KEY"
 	envInitLLMModel   = "QUIPU_INIT_LLM_MODEL"
 	envInitEmbedModel = "QUIPU_INIT_EMBEDDING_MODEL"
+	envInitExtractor  = "QUIPU_INIT_EXTRACTOR"
 )
+
+// initLookPath locates local harness CLIs (overridden in tests).
+var initLookPath = exec.LookPath
 
 // Suggested embedding models offered by the interactive setup.
 var defaultEmbedModel = map[string]string{
@@ -55,6 +60,7 @@ type initFlags struct {
 	embedModel     string
 	embedDim       int
 	skipTest       bool
+	extractor      string
 }
 
 func newInitCmd(g *globalFlags) *cobra.Command {
@@ -89,8 +95,13 @@ variables; nothing is asked when standard input is not a terminal or with
   QUIPU_INIT_API_KEY          provider API key (environment only, never a flag)
   QUIPU_INIT_LLM_MODEL        chat model for extraction        (--llm-model)
   QUIPU_INIT_EMBEDDING_MODEL  embedding model                  (--embedding-model)
+  QUIPU_INIT_EXTRACTOR        server | auto | client           (--extractor; Experimental, may change in 1.x)
 
-Example:
+Examples:
+  # Zero extra API keys (uses your local Claude Code / Codex subscription; Experimental)
+  quipu init --non-interactive --provider none --extractor auto
+
+  # Platform provider (OpenAI-compatible or Gemini)
   QUIPU_ADMIN_PASSWORD=... QUIPU_INIT_API_KEY=... quipu init --non-interactive \
     --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small`,
 		Args: cobra.NoArgs,
@@ -110,6 +121,7 @@ Example:
 	fl.StringVar(&f.embedModel, "embedding-model", "", "embedding model for semantic search (default $"+envInitEmbedModel+"; empty: keyword search only)")
 	fl.IntVar(&f.embedDim, "embedding-dim", 0, "embedding dimension (default: known per model, 768 for Gemini)")
 	fl.BoolVar(&f.skipTest, "skip-provider-test", false, "do not call the provider once to check the settings")
+	fl.StringVar(&f.extractor, "extractor", "", "where session extraction runs: server, auto or client; \"auto\" uses your local claude/codex CLI when no LLM provider is configured (default $"+envInitExtractor+"; Experimental, may change in 1.x)")
 	return cmd
 }
 
@@ -164,6 +176,16 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	if err != nil {
 		return err
 	}
+	extractorLine, clientActive, err := initExtractor(cfg, cfgPath, a, f, pr, os.Getenv, initLookPath)
+	if err != nil {
+		return err
+	}
+	if clientActive {
+		for i, l := range providerLines {
+			providerLines[i] = strings.Replace(l, "(keyword search, no extraction)", "(keyword search only)", 1)
+			providerLines[i] = strings.Replace(providerLines[i], "(no automatic extraction)", "(using client-side extraction)", 1)
+		}
+	}
 
 	status := func(created bool) string {
 		if created {
@@ -180,6 +202,9 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	fmt.Fprintf(out, "Project:        %s %s (%s)\n", res.Project.Name, res.Project.ID, status(res.CreatedProject))
 	for _, l := range providerLines {
 		fmt.Fprintln(out, l)
+	}
+	if extractorLine != "" {
+		fmt.Fprintln(out, extractorLine)
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next:")
@@ -515,4 +540,128 @@ func osUsername() string {
 		return u.Username
 	}
 	return "admin"
+}
+
+type localExtractorCLIs struct {
+	hasClaude bool
+	hasCodex  bool
+}
+
+func (c localExtractorCLIs) any() bool { return c.hasClaude || c.hasCodex }
+
+func (c localExtractorCLIs) names() []string {
+	var out []string
+	if c.hasClaude {
+		out = append(out, "claude")
+	}
+	if c.hasCodex {
+		out = append(out, "codex")
+	}
+	return out
+}
+
+func (c localExtractorCLIs) label() string {
+	switch {
+	case c.hasClaude && c.hasCodex:
+		return "Claude Code / Codex"
+	case c.hasClaude:
+		return "Claude Code"
+	case c.hasCodex:
+		return "Codex"
+	default:
+		return ""
+	}
+}
+
+func detectLocalExtractorCLIs(lookPath func(string) (string, error)) localExtractorCLIs {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	_, claudeErr := lookPath("claude")
+	_, codexErr := lookPath("codex")
+	return localExtractorCLIs{
+		hasClaude: claudeErr == nil,
+		hasCodex:  codexErr == nil,
+	}
+}
+
+// initExtractor configures [capture].extractor in config.toml when requested
+// via --extractor / QUIPU_INIT_EXTRACTOR, or in interactive mode when no
+// platform LLM provider is configured and a local claude/codex CLI is found.
+// Global default remains "server".
+func initExtractor(
+	cfg *config.Config,
+	cfgPath string,
+	a *app.App,
+	f initFlags,
+	pr prompter,
+	getenv func(string) string,
+	lookPath func(string) (string, error),
+) (summaryLine string, clientActive bool, err error) {
+	hasLLM := a.Providers.Current(provider.KindLLM).Enabled()
+	clis := detectLocalExtractorCLIs(lookPath)
+	explicit := strings.ToLower(strings.TrimSpace(firstNonEmpty(f.extractor, getenv(envInitExtractor))))
+
+	formatLine := func(mode string) (string, bool) {
+		active := mode == config.ExtractorClient || (mode == config.ExtractorAuto && !hasLLM)
+		switch {
+		case active && clis.any():
+			return fmt.Sprintf("%-15s %s (local %s CLI; Experimental)", "Extractor:", mode, clis.label()), true
+		case active:
+			return fmt.Sprintf("%-15s %s (client-side; warning: neither claude nor codex found on PATH)", "Extractor:", mode), true
+		case hasLLM:
+			return fmt.Sprintf("%-15s %s (server LLM)", "Extractor:", mode), false
+		default:
+			return fmt.Sprintf("%-15s %s (disabled: no LLM provider)", "Extractor:", mode), false
+		}
+	}
+
+	if explicit != "" {
+		switch explicit {
+		case config.ExtractorServer, config.ExtractorAuto, config.ExtractorClient:
+		default:
+			return "", false, fmt.Errorf("--extractor %q: want server, auto or client", explicit)
+		}
+		if err := config.SetCaptureExtractor(cfgPath, explicit); err != nil {
+			return "", false, fmt.Errorf("write capture.extractor: %w", err)
+		}
+		cfg.Capture.Extractor = explicit
+		line, active := formatLine(explicit)
+		return line, active, nil
+	}
+
+	cur := cfg.Capture.Extractor
+	if cur == config.ExtractorAuto || cur == config.ExtractorClient {
+		line, active := formatLine(cur)
+		return line, active, nil
+	}
+
+	if hasLLM || pr == nil || !clis.any() {
+		return "", false, nil
+	}
+
+	pr.Say("")
+	q := fmt.Sprintf("Use your %s subscription to extract memories in the background? This uses subscription quota (y/n)", clis.label())
+	for {
+		ans, askErr := pr.Ask(q, "y")
+		if errors.Is(askErr, io.EOF) {
+			return "", false, nil
+		}
+		if askErr != nil {
+			return "", false, askErr
+		}
+		switch strings.ToLower(strings.TrimSpace(ans)) {
+		case "y", "yes":
+			if err := config.SetCaptureExtractor(cfgPath, config.ExtractorAuto); err != nil {
+				return "", false, fmt.Errorf("write capture.extractor: %w", err)
+			}
+			cfg.Capture.Extractor = config.ExtractorAuto
+			line, active := formatLine(config.ExtractorAuto)
+			return line, active, nil
+		case "n", "no":
+			return "", false, nil
+		default:
+			pr.Say("Please answer y or n.")
+		}
+	}
 }

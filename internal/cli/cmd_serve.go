@@ -15,6 +15,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/app"
 	"github.com/evilgaoshu/quipu/internal/buildinfo"
+	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/server"
 	"github.com/evilgaoshu/quipu/internal/webui"
@@ -113,6 +114,12 @@ func printServeBanner(ctx context.Context, w io.Writer, a *app.App, addr string)
 	fmt.Fprintf(w, "  MCP     %s/mcp  (Streamable HTTP, Authorization: Bearer <agent API key>)\n", base)
 	fmt.Fprintf(w, "  REST    %s/v1\n", base)
 	fmt.Fprintf(w, "  Data    %s\n", a.Config.Home)
+	hasLLM := a.Providers.Current(provider.KindLLM).Enabled()
+	clientExtract := a.Config.Capture.Extractor == config.ExtractorClient ||
+		(a.Config.Capture.Extractor == config.ExtractorAuto && !hasLLM)
+	if clientExtract {
+		fmt.Fprintf(w, "  Extract client (%s; local harness CLI, Experimental)\n", a.Config.Capture.Extractor)
+	}
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 			fmt.Fprintf(w, "\n  Listening on %s: reachable from other machines. Put it behind TLS.\n", addr)
@@ -134,8 +141,12 @@ func printServeBanner(ctx context.Context, w io.Writer, a *app.App, addr string)
 	} else {
 		steps = append(steps, "Connect another harness: quipu install <claude-code|codex|gemini-cli|antigravity|cursor>")
 	}
-	if !a.Providers.Current(provider.KindLLM).Enabled() && !a.Providers.Current(provider.KindEmbedding).Enabled() {
-		steps = append(steps, "Optional: add a model provider in the Web UI settings for extraction and semantic search")
+	if !hasLLM && !a.Providers.Current(provider.KindEmbedding).Enabled() {
+		if clientExtract {
+			steps = append(steps, "Optional: add an embedding provider in the Web UI settings for semantic search (extraction uses your local harness CLI)")
+		} else {
+			steps = append(steps, "Optional: add a model provider in the Web UI settings for extraction and semantic search")
+		}
 	}
 	steps = append(steps, "Check everything: quipu doctor")
 	fmt.Fprintln(w, "\nNext steps:")

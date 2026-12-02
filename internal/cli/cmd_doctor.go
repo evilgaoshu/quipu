@@ -15,6 +15,7 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/buildinfo"
 	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/hook"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -181,8 +182,15 @@ func checkServer(ctx context.Context, cfg *config.Config, d *doctor) {
 	d.report(levelOK, "server", "running at %s", base)
 
 	key := cfg.Client.APIKey
+	keySource := ""
 	if key == "" {
-		d.report(levelInfo, "api key", "QUIPU_API_KEY not set; skipping authentication check")
+		if st, err := hook.LoadSettings(cfg.Home, os.Getenv); err == nil && st.Key != "" {
+			key = st.Key
+			keySource = hook.ClientConfigPath(cfg.Home)
+		}
+	}
+	if key == "" {
+		d.report(levelInfo, "api key", "QUIPU_API_KEY not set and no key in client.toml; skipping authentication check")
 		return
 	}
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/auth/me", nil)
@@ -208,8 +216,16 @@ func checkServer(ctx context.Context, cfg *config.Config, d *doctor) {
 		if body.Error != nil {
 			msg = body.Error.Message
 		}
-		d.report(levelFail, "api key", "rejected: %s", msg)
+		if keySource != "" {
+			d.report(levelFail, "api key", "rejected (from %s): %s", keySource, msg)
+		} else {
+			d.report(levelFail, "api key", "rejected: %s", msg)
+		}
 		return
 	}
-	d.report(levelOK, "api key", "valid for agent %q (user %s)", body.Principal.AgentName, body.Principal.Username)
+	if keySource != "" {
+		d.report(levelOK, "api key", "valid for agent %q (user %s) via %s (export QUIPU_API_KEY for MCP / HTTP hooks)", body.Principal.AgentName, body.Principal.Username, keySource)
+	} else {
+		d.report(levelOK, "api key", "valid for agent %q (user %s)", body.Principal.AgentName, body.Principal.Username)
+	}
 }

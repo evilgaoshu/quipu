@@ -2,19 +2,26 @@ package cli
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/evilgaoshu/quipu/internal/config"
+	"github.com/evilgaoshu/quipu/internal/hook"
 	"github.com/evilgaoshu/quipu/internal/index"
 	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
+
+// doctorLookPath locates local harness CLIs for doctor checks (overridden in tests).
+var doctorLookPath = exec.LookPath
 
 // checkRetrieval reports the effective providers (config + Web UI
 // settings), calls each configured provider once, and checks that the
@@ -40,13 +47,20 @@ func checkRetrieval(ctx context.Context, cfg *config.Config, d *doctor) {
 		_ = reg.Load(ctx)
 	}
 
+	clientExtract := cfg.Capture.Extractor == config.ExtractorClient ||
+		(cfg.Capture.Extractor == config.ExtractorAuto && !reg.Current(provider.KindLLM).Enabled())
+
 	for _, kind := range []string{provider.KindLLM, provider.KindEmbedding} {
 		eff := reg.Current(kind)
 		v := eff.View()
 		area := kind
 		if !eff.Enabled() {
 			if kind == provider.KindLLM {
-				d.report(levelInfo, area, "not configured: automatic extraction disabled")
+				if clientExtract {
+					d.report(levelInfo, area, "not configured (using client-side extraction)")
+				} else {
+					d.report(levelInfo, area, "not configured: automatic extraction disabled")
+				}
 			} else {
 				d.report(levelInfo, area, "not configured: keyword (FTS5) search only")
 			}
@@ -70,9 +84,95 @@ func checkRetrieval(ctx context.Context, cfg *config.Config, d *doctor) {
 		}
 	}
 
+	checkExtractor(ctx, cfg, st, reg, d)
+
 	if st != nil {
 		checkIndex(ctx, st, reg, d)
 		checkVectorBackend(ctx, cfg.Index, st, d)
+	}
+}
+
+// checkExtractor reports the effective extraction mode, verifies local CLI
+// availability when client-side extraction is active, and reports the latest
+// extraction run (flagging silent skipped: no LLM provider runs as warnings).
+func checkExtractor(ctx context.Context, cfg *config.Config, st *store.Store, reg *provider.Registry, d *doctor) {
+	mode := cfg.Capture.Extractor
+	if mode == "" {
+		mode = config.ExtractorServer
+	}
+	hasLLM := reg.Current(provider.KindLLM).Enabled()
+	clis := detectLocalExtractorCLIs(doctorLookPath)
+
+	prefHarness := ""
+	if cs, err := hook.LoadSettings(cfg.Home, os.Getenv); err == nil {
+		prefHarness = strings.ToLower(strings.TrimSpace(cs.ExtractHarness))
+	}
+
+	switch mode {
+	case config.ExtractorServer:
+		if hasLLM {
+			d.report(levelOK, "extractor", "mode=server -> effective: server (using configured LLM provider)")
+		} else if clis.any() {
+			d.report(levelWarn, "extractor", "mode=server -> effective: disabled (no LLM provider configured; local %s CLI found — run `quipu init --provider none --extractor auto` or set [capture] extractor = \"auto\")", clis.label())
+		} else {
+			d.report(levelInfo, "extractor", "mode=server -> effective: disabled (no LLM provider configured)")
+		}
+	case config.ExtractorAuto:
+		if hasLLM {
+			d.report(levelOK, "extractor", "mode=auto -> effective: server (using configured LLM provider)")
+		} else {
+			reportClientExtractorCLI(mode, prefHarness, clis, d)
+		}
+	case config.ExtractorClient:
+		reportClientExtractorCLI(mode, prefHarness, clis, d)
+	default:
+		d.report(levelWarn, "extractor", "unknown mode %q (want server, auto or client)", mode)
+	}
+
+	if st == nil {
+		return
+	}
+	var status, model, errMsg, createdAt string
+	var proposed int
+	err := st.QueryRow(ctx, `SELECT status, COALESCE(model, ''), proposed, COALESCE(error, ''), created_at
+		FROM extraction_runs ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&status, &model, &proposed, &errMsg, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		d.report(levelInfo, "extraction", "no extraction runs yet")
+		return
+	}
+	if err != nil {
+		return // extraction_runs table may not exist yet before migrations
+	}
+	switch status {
+	case "ok":
+		d.report(levelOK, "extraction", "last run %s: ok (model=%s, proposed=%d)", createdAt, model, proposed)
+	case "skipped":
+		if strings.Contains(strings.ToLower(errMsg), "no llm provider") {
+			d.report(levelWarn, "extraction", "last run %s: skipped: %s (sessions are captured but NOT extracted; configure an LLM provider or set [capture] extractor = \"auto\")", createdAt, errMsg)
+		} else {
+			d.report(levelInfo, "extraction", "last run %s: skipped: %s", createdAt, errMsg)
+		}
+	case "failed":
+		if model != "" {
+			d.report(levelWarn, "extraction", "last run %s: failed (model=%s): %s", createdAt, model, errMsg)
+		} else {
+			d.report(levelWarn, "extraction", "last run %s: failed: %s", createdAt, errMsg)
+		}
+	default:
+		d.report(levelInfo, "extraction", "last run %s: %s", createdAt, status)
+	}
+}
+
+func reportClientExtractorCLI(mode, prefHarness string, clis localExtractorCLIs, d *doctor) {
+	switch {
+	case prefHarness == "claude-code" && !clis.hasClaude:
+		d.report(levelWarn, "extractor", "mode=%s -> effective: client, but `claude` was not found on PATH (install Claude Code CLI, or switch extract_harness / configure a server LLM provider)", mode)
+	case prefHarness == "codex" && !clis.hasCodex:
+		d.report(levelWarn, "extractor", "mode=%s -> effective: client, but `codex` was not found on PATH (install Codex CLI, or switch extract_harness / configure a server LLM provider)", mode)
+	case !clis.any():
+		d.report(levelWarn, "extractor", "mode=%s -> effective: client, but neither `claude` nor `codex` was found on PATH (install Claude Code or Codex CLI, or configure a server LLM provider)", mode)
+	default:
+		d.report(levelOK, "extractor", "mode=%s -> effective: client (local CLI: %s; Experimental)", mode, strings.Join(clis.names(), ", "))
 	}
 }
 

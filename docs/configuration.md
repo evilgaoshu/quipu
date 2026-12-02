@@ -268,9 +268,14 @@ The model names are examples; use any chat or embedding model your provider offe
 | `--embedding-model` | `QUIPU_INIT_EMBEDDING_MODEL` | Embedding model. |
 | `--embedding-dim` | | Embedding dimension for models Quipu does not know. |
 | `--skip-provider-test` | | Do not call the provider once after saving. |
+| `--extractor` | `QUIPU_INIT_EXTRACTOR` | **Experimental (may change in 1.x).** Write `[capture].extractor` (`server`, `auto`, or `client`) to `config.toml`. In interactive mode, choosing `--provider none` (or `none` at the prompt) while `claude` or `codex` is on `PATH` offers to set `extractor = "auto"` (default yes); non-interactive runs keep the global default `server` unless `--extractor` is passed. |
 | `--non-interactive` | | Never prompt. |
 
 ```sh
+# Zero-key personal setup (uses local Claude Code / Codex CLI; Experimental)
+quipu init --non-interactive --provider none --extractor auto
+
+# Platform provider
 QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
   quipu init --non-interactive --provider openai \
     --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small
