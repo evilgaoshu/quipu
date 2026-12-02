@@ -54,7 +54,11 @@ type ReadResult struct {
 	Reset bool
 	// More is true when the read stopped at a size limit before the end.
 	More bool
+	// Stats summarizes how many lines were read, parsed and skipped.
+	Stats TranscriptStats
 }
+
+const maxSkippedTypes = 32
 
 // ReadTranscript reads the complete JSONL lines of path after offset and
 // converts them to messages. Lines that cannot be parsed are skipped: the
@@ -87,11 +91,21 @@ func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOpti
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
-			msgs := ParseLineWithOptions(h, line, opts)
-			for _, m := range msgs {
-				chars += utf8.RuneCountInString(m.Content)
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
+				res.Stats.LinesRead++
+				msgs := ParseLineWithOptions(h, trimmed, opts)
+				if len(msgs) > 0 {
+					res.Stats.MessagesParsed += len(msgs)
+					for _, m := range msgs {
+						chars += utf8.RuneCountInString(m.Content)
+					}
+					res.Messages = append(res.Messages, msgs...)
+				} else {
+					res.Stats.LinesSkipped++
+					recordSkippedType(&res.Stats, skippedLineType(h, trimmed))
+				}
 			}
-			res.Messages = append(res.Messages, msgs...)
 			pos += int64(len(line))
 			if chars >= MaxBatchChars {
 				res.More = pos < st.Size()
@@ -101,6 +115,9 @@ func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOpti
 			// Cut by the read limit. A single line larger than the limit is
 			// skipped; otherwise the next read continues at this line.
 			if pos == offset {
+				res.Stats.LinesRead++
+				res.Stats.LinesSkipped++
+				recordSkippedType(&res.Stats, "<oversized_line>")
 				pos += int64(len(line))
 			}
 			res.More = true
@@ -446,4 +463,74 @@ func parseGeneric(raw map[string]json.RawMessage) []Message {
 		return nil
 	}
 	return []Message{{Role: role, Content: text, At: str(raw, "timestamp")}}
+}
+
+func recordSkippedType(st *TranscriptStats, typ string) {
+	if typ == "" {
+		typ = "<unknown>"
+	}
+	if st.SkippedTypes == nil {
+		st.SkippedTypes = map[string]int{}
+	}
+	if _, ok := st.SkippedTypes[typ]; !ok && len(st.SkippedTypes) >= maxSkippedTypes {
+		typ = "<other>"
+	}
+	st.SkippedTypes[typ]++
+}
+
+// skippedLineType extracts a concise type label for a skipped transcript line
+// so operators can spot schema changes (e.g. a renamed JSONL "type" field).
+func skippedLineType(h Name, line []byte) string {
+	if len(line) == 0 || line[0] != '{' {
+		return "<invalid_json>"
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(line, &raw) != nil {
+		return "<invalid_json>"
+	}
+	typ := strings.TrimSpace(str(raw, "type"))
+	switch h {
+	case ClaudeCode:
+		if typ == "" {
+			return "<missing_type>"
+		}
+		var meta bool
+		if v, ok := raw["isMeta"]; ok && json.Unmarshal(v, &meta) == nil && meta {
+			return typ + ":meta"
+		}
+		return typ
+	case Codex:
+		if typ == "response_item" {
+			var p struct {
+				Type string `json:"type"`
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(raw["payload"], &p) == nil && p.Type != "" {
+				if p.Type == "message" && p.Role != "" {
+					return "response_item:message:" + p.Role
+				}
+				return "response_item:" + p.Type
+			}
+		}
+		if typ == "event_msg" {
+			var p struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(raw["payload"], &p) == nil && p.Type != "" {
+				return "event_msg:" + p.Type
+			}
+		}
+		if typ != "" {
+			return typ
+		}
+		return "<missing_type>"
+	default:
+		if typ != "" {
+			return typ
+		}
+		if role := strings.TrimSpace(str(raw, "role")); role != "" {
+			return "role:" + role
+		}
+		return "<missing_type>"
+	}
 }

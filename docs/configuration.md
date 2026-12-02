@@ -333,3 +333,5 @@ codex = "qp_..."
 ```
 
 When a profile is current, its `server_url`, `api_key` and `keys` replace the top-level ones for the hook client and `quipu install`; `quipu install --create-agent`/`--api-key` store the key in the current profile. `quipu profile list`, `quipu profile use <name>` and `quipu logout` manage them.
+
+**Weekly health check (recommended):** run `quipu report usage --since 7d` (Experimental) once a week from any logged-in machine—and `quipu doctor` on the server—to catch silent transcript parser drift, skipped extractions (such as a missing LLM provider), review queue buildup, and injection noise early.

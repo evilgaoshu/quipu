@@ -23,6 +23,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/authz"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/extract"
+	"github.com/evilgaoshu/quipu/internal/harness"
 	"github.com/evilgaoshu/quipu/internal/index"
 	"github.com/evilgaoshu/quipu/internal/oauth"
 	"github.com/evilgaoshu/quipu/internal/provider"
@@ -129,6 +130,7 @@ var schemaTypes = map[string]any{
 	"ProviderTest":   settings.TestRequest{},
 
 	// hooks and sessions
+	"TranscriptStats":       harness.TranscriptStats{},
 	"HookClientResponse":    hooks.ClientResponse{},
 	"ExtractClaimRequest":   extract.ClaimInput{},
 	"ExtractClaimWork":      extract.ClaimResult{},
@@ -153,22 +155,40 @@ var schemaTypes = map[string]any{
 	"RelationDelete": service.RemoveRelationInput{},
 
 	// statistics
-	"StatsOverview":     service.StatsOverview{},
-	"MemoryBreakdown":   service.MemoryBreakdown{},
-	"StaleStats":        service.StaleStats{},
-	"TrendDay":          service.TrendDay{},
-	"WriterStats":       service.WriterStats{},
-	"ProjectStats":      service.ProjectStats{},
-	"StatsInjections":   service.StatsInjections{},
-	"InjectionSummary":  service.InjectionSummary{},
-	"InjectionDayStats": service.InjectionDayStats{},
-	"TopInjectedMemory": service.TopInjectedMemory{},
-	"StatsUsage":        service.StatsUsage{},
-	"ExtractionStats":   service.ExtractionStats{},
-	"ExtractionDay":     service.ExtractionDay{},
-	"ProviderStats":     service.ProviderStats{},
-	"ProviderUsage":     store.ProviderUsage{},
-	"ProviderDay":       service.ProviderDay{},
+	"StatsOverview":            service.StatsOverview{},
+	"MemoryBreakdown":          service.MemoryBreakdown{},
+	"StaleStats":               service.StaleStats{},
+	"TrendDay":                 service.TrendDay{},
+	"WriterStats":              service.WriterStats{},
+	"ProjectStats":             service.ProjectStats{},
+	"StatsInjections":          service.StatsInjections{},
+	"InjectionSummary":         service.InjectionSummary{},
+	"InjectionDayStats":        service.InjectionDayStats{},
+	"TopInjectedMemory":        service.TopInjectedMemory{},
+	"StatsUsage":               service.StatsUsage{},
+	"ExtractionStats":          service.ExtractionStats{},
+	"ExtractionDay":            service.ExtractionDay{},
+	"ProviderStats":            service.ProviderStats{},
+	"ProviderUsage":            store.ProviderUsage{},
+	"ProviderDay":              service.ProviderDay{},
+	"StatsWindow":              service.StatsWindow{},
+	"ReportProjectRef":         service.ReportProjectRef{},
+	"TypeCount":                store.TypeCount{},
+	"HarnessCaptureStats":      service.HarnessCaptureStats{},
+	"HarnessHealth":            store.HarnessHealth{},
+	"CaptureAlert":             store.CaptureAlert{},
+	"CaptureHealth":            store.CaptureHealth{},
+	"CaptureReport":            service.CaptureReport{},
+	"ReasonCount":              service.ReasonCount{},
+	"ExtractionOutcomesReport": service.ExtractionOutcomesReport{},
+	"ExtractionPerRunAvg":      service.ExtractionPerRunAvg{},
+	"ExtractionPathStats":      service.ExtractionPathStats{},
+	"ExtractionReport":         service.ExtractionReport{},
+	"QualityReport":            service.QualityReport{},
+	"EventInjectionReport":     service.EventInjectionReport{},
+	"TopMemoryPreview":         service.TopMemoryPreview{},
+	"InjectionReport":          service.InjectionReport{},
+	"UsageReport":              service.UsageReport{},
 
 	// teams, invitations, users
 	"Team":            service.TeamView{},

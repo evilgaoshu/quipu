@@ -258,6 +258,23 @@ type ClientInfo struct {
 	// repository rule files (CLAUDE.md, AGENTS.md, etc.), so the server
 	// excludes them from injection to avoid duplication.
 	RuleMemoryIDs []string `json:"rule_memory_ids,omitempty"`
+	// TranscriptStats summarizes the incremental transcript read (lines read,
+	// messages parsed, skipped lines and their JSON types) so the server can
+	// detect silent format drift. Experimental (may change in 1.x).
+	TranscriptStats *TranscriptStats `json:"transcript_stats,omitempty"`
+}
+
+// TranscriptStats summarizes one incremental transcript read by the hook
+// client. Experimental (may change in 1.x).
+type TranscriptStats struct {
+	// LinesRead is the number of non-empty complete JSONL lines scanned.
+	LinesRead int `json:"lines_read"`
+	// MessagesParsed is the number of messages extracted from those lines.
+	MessagesParsed int `json:"messages_parsed"`
+	// LinesSkipped is the number of scanned lines that produced zero messages.
+	LinesSkipped int `json:"lines_skipped"`
+	// SkippedTypes maps skipped line types to their counts (bounded in size).
+	SkippedTypes map[string]int `json:"skipped_types,omitempty"`
 }
 
 // Message is one transcript message.

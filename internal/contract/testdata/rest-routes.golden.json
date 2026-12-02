@@ -90,6 +90,7 @@
   "PUT /v1/settings/security",
   "GET /v1/stats/injections",
   "GET /v1/stats/overview",
+  "GET /v1/stats/report",
   "GET /v1/stats/usage",
   "GET /v1/teams",
   "POST /v1/teams",
