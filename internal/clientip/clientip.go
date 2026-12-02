@@ -119,9 +119,7 @@ func (r *Resolver) Resolve(req *http.Request) string {
 		}
 	default:
 		for _, v := range req.Header.Values(HeaderXForwardedFor) {
-			for _, h := range strings.Split(v, ",") {
-				hops = append(hops, h)
-			}
+			hops = append(hops, strings.Split(v, ",")...)
 		}
 	}
 	// Walk from the closest hop outwards. cur is the last trusted address

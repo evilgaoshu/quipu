@@ -194,7 +194,7 @@ func TestAuthSessionSettings(t *testing.T) {
 		t.Fatalf("defaults = %+v", cfg.Auth)
 	}
 	// Short session_max_age remains valid even when reauth_window keeps default 10m.
-	cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{
+	_, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{
 		"QUIPU_SESSION_IDLE":    "1m",
 		"QUIPU_SESSION_MAX_AGE": "1m",
 	})})
