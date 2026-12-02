@@ -276,9 +276,25 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 **响应**：
 
 - 没有 `quipu` 字段（http hook）：直接是 harness 能识别的 JSON。有注入内容时 `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<quipu-memories …>…"}}`，否则 `{}`。
-- 有 `quipu` 字段或 `?client=1`：`{"output": <上面的 JSON 或 null>, "session_id", "last_event_offset", "appended", "extract_queued", "injected", "server_ms"}`，客户端把 `output` 原样打到 stdout。
+- 有 `quipu` 字段或 `?client=1`：`{"output": <上面的 JSON 或 null>, "session_id", "last_event_offset", "appended", "extract_queued", "extract_client_pending?", "injected", "server_ms"}`，客户端把 `output` 原样打到 stdout。当 `[capture] extractor` 为 `client` 或 `auto`（且未配平台 LLM）并有待提炼片段时，`extract_client_pending` 为 `true`（**Experimental (may change in 1.x)**），`quipu hook` 会以分离进程启动 `quipu extract-worker` 后立即返回。
 
 注入失败时服务端只记日志、返回空注入（fail open）；认证或参数错误照常返回 4xx（客户端静默放行）。
+
+### `POST /v1/extract/claim`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+**只接受 Agent API Key**（用户主体 403）。当 `[capture] extractor = "client"` 或 `extractor = "auto"` 且服务端未配置平台 LLM 时，供本地 `quipu extract-worker` 领取一份待提炼的会话分块（非上述模式返回 409）。请求体可选：`{"session_id?": "…", "harness?": "claude-code|codex"}`。
+
+服务端在事务内加租约（默认 5 分钟，`[capture] client_lease`），使用现有 prompt v2 渲染完整系统提示词与用户提示词（含相关已有记忆与会话上下文），返回 `{"work": {"lease_id", "lease_token", "session_id", "from_seq", "to_seq", "system_prompt", "user_prompt", "expires_at", "more_chunks"}}`；无可领取任务时返回 `{"work": null}`。
+
+### `POST /v1/extract/leases/{id}/submit`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+**只接受 Agent API Key**，且必须与租约所属 agent 及 `lease_token` 匹配（否则 404/403，过期或已处理 409）。请求体：`{"lease_token", "raw_output?", "harness?", "model?", "input_tokens?", "output_tokens?", "duration_ms?", "error?"}`。
+
+服务端不信任客户端回传的策略或来源字段：仅把 `raw_output` 交给 `ParseProposals` 与现有 `apply()` 执行全套服务端策略（秘钥扫描脱敏、精确/近重复去重、冲突检测、投毒检测、审核策略、来源信息），将 `extraction_runs.model` 记为 `client:<harness>/<model>`，成功后推进 `sessions.extracted_seq`。返回 `{"run": ExtractionRun, "advanced": bool}`。
 
 ### `GET /v1/sessions`
 

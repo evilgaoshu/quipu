@@ -12,6 +12,13 @@ const (
 	RetainNone = "none" // delete raw fragments as soon as they are extracted
 )
 
+// Extractor modes of [capture] extractor (Experimental, may change in 1.x).
+const (
+	ExtractorServer = "server" // extract using the platform LLM configured on the server
+	ExtractorClient = "client" // extract using the local harness CLI via client worker
+	ExtractorAuto   = "auto"   // use server when a platform LLM is configured, otherwise client
+)
+
 // CaptureConfig controls session capture and automatic extraction
 // (internal/capture, internal/extract).
 type CaptureConfig struct {
@@ -22,6 +29,13 @@ type CaptureConfig struct {
 	Retain string `toml:"retain" env:"QUIPU_CAPTURE_RETAIN"`
 	// RetainDays is how long raw (redacted) session fragments are kept.
 	RetainDays int `toml:"retain_days" env:"QUIPU_CAPTURE_RETAIN_DAYS"`
+	// Extractor selects where extraction LLM calls run: "server" (default),
+	// "auto" (server if a platform LLM is configured, otherwise client), or
+	// "client" (always local harness worker). Experimental (may change in 1.x).
+	Extractor string `toml:"extractor" env:"QUIPU_CAPTURE_EXTRACTOR"`
+	// ClientLease is how long a client extraction lease stays valid before
+	// another worker may reclaim the chunk. Experimental (may change in 1.x).
+	ClientLease Duration `toml:"client_lease" env:"QUIPU_CAPTURE_CLIENT_LEASE"`
 	// ExtractTokens triggers extraction at a turn end once this many
 	// unextracted tokens have accumulated (PreCompact and SessionEnd always
 	// trigger it).
@@ -64,6 +78,8 @@ func defaultCapture() CaptureConfig {
 	return CaptureConfig{
 		Retain:            RetainDays,
 		RetainDays:        7,
+		Extractor:         ExtractorServer,
+		ClientLease:       Duration(5 * time.Minute),
 		ExtractTokens:     8000,
 		IdleTimeout:       Duration(30 * time.Minute),
 		ChunkTokens:       12000,
@@ -88,6 +104,14 @@ func (c CaptureConfig) validate() error {
 	case RetainDays, RetainNone:
 	default:
 		errs = append(errs, fmt.Errorf("capture.retain %q: want days|none", c.Retain))
+	}
+	switch c.Extractor {
+	case "", ExtractorServer, ExtractorAuto, ExtractorClient:
+	default:
+		errs = append(errs, fmt.Errorf("capture.extractor %q: want server|auto|client", c.Extractor))
+	}
+	if c.ClientLease.D() < 0 {
+		errs = append(errs, errors.New("capture.client_lease must be >= 0"))
 	}
 	if c.RetainDays < 0 {
 		errs = append(errs, errors.New("capture.retain_days must be >= 0"))

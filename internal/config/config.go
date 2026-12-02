@@ -370,6 +370,10 @@ func (c *Config) normalize() {
 	c.Log.Level = strings.ToLower(c.Log.Level)
 	c.Log.Format = strings.ToLower(c.Log.Format)
 	c.Search.FTSMode = strings.ToLower(strings.TrimSpace(c.Search.FTSMode))
+	c.Capture.Extractor = strings.ToLower(strings.TrimSpace(c.Capture.Extractor))
+	if c.Capture.Extractor == "" {
+		c.Capture.Extractor = ExtractorServer
+	}
 	if c.Embedding.Provider == ProviderGemini && c.Embedding.Dim == 0 {
 		c.Embedding.Dim = 768
 	}

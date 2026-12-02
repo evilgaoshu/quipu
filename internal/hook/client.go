@@ -47,6 +47,21 @@ const (
 	ClientFile = "client.toml"
 )
 
+// Environment variables controlling hook execution and client extraction.
+const (
+	// EnvHookDisable disables hook execution immediately (exit 0, no I/O) when
+	// set to "1", "true" or "yes". Set automatically on headless client
+	// extraction subprocesses to prevent recursive hook invocations.
+	EnvHookDisable = "QUIPU_HOOK_DISABLE"
+	// EnvExtractWorkerDisable prevents `quipu hook` from spawning a detached
+	// `quipu extract-worker` when the server signals extract_client_pending.
+	EnvExtractWorkerDisable = "QUIPU_EXTRACT_WORKER_DISABLE"
+	// EnvExtractHarness overrides client.toml's extract_harness (Experimental).
+	EnvExtractHarness = "QUIPU_EXTRACT_HARNESS"
+	// EnvExtractModel overrides client.toml's extract_model (Experimental).
+	EnvExtractModel = "QUIPU_EXTRACT_MODEL"
+)
+
 // ClientConfig is ~/.quipu/client.toml.
 type ClientConfig struct {
 	ServerURL string `toml:"server_url,omitempty"`
@@ -54,6 +69,13 @@ type ClientConfig struct {
 	// Timeouts override the defaults ("2s").
 	InjectTimeout string `toml:"inject_timeout,omitempty"`
 	ReportTimeout string `toml:"report_timeout,omitempty"`
+	// ExtractHarness overrides which local harness CLI runs client-side
+	// extraction ("claude-code" | "codex"). Experimental (may change in 1.x).
+	ExtractHarness string `toml:"extract_harness,omitempty"`
+	// ExtractModel overrides the model passed to the local harness CLI for
+	// client-side extraction (default "haiku" for claude-code). Experimental
+	// (may change in 1.x).
+	ExtractModel string `toml:"extract_model,omitempty"`
 	// Keys holds per-harness keys ([keys] codex = "qp_..."), so each
 	// harness reports as its own agent; api_key is the fallback.
 	Keys map[string]string `toml:"keys,omitempty"`
@@ -63,6 +85,13 @@ type ClientConfig struct {
 	Profile string `toml:"profile,omitempty"`
 	// Profiles are named servers written by `quipu login`.
 	Profiles map[string]*Profile `toml:"profiles,omitempty"`
+}
+
+// SpawnWorkerRequest describes a detached `quipu extract-worker` launch.
+type SpawnWorkerRequest struct {
+	Harness   harness.Name
+	SessionID string
+	Home      string
 }
 
 // Options configure Run.
@@ -79,6 +108,9 @@ type Options struct {
 	Getenv func(string) string
 	// HTTPClient overrides the HTTP client (tests).
 	HTTPClient *http.Client
+	// SpawnWorker overrides launching the detached client extraction worker
+	// (tests). When nil, `quipu extract-worker` is started detached.
+	SpawnWorker func(ctx context.Context, req SpawnWorkerRequest) error
 }
 
 // Settings are the resolved client settings.
@@ -86,9 +118,11 @@ type Settings struct {
 	URL string
 	Key string
 	// Profile is the client.toml profile in use ("" for the top level).
-	Profile       string
-	InjectTimeout time.Duration
-	ReportTimeout time.Duration
+	Profile        string
+	InjectTimeout  time.Duration
+	ReportTimeout  time.Duration
+	ExtractHarness string
+	ExtractModel   string
 }
 
 // ResolveHome returns the Quipu home of the client.
@@ -145,6 +179,8 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 	if d, err := time.ParseDuration(cc.ReportTimeout); err == nil && d > 0 {
 		s.ReportTimeout = d
 	}
+	s.ExtractHarness = strings.TrimSpace(cc.ExtractHarness)
+	s.ExtractModel = strings.TrimSpace(cc.ExtractModel)
 	for _, k := range []string{"QUIPU_URL", "QUIPU_SERVER_URL"} {
 		if v := strings.TrimSpace(getenv(k)); v != "" {
 			s.URL = v
@@ -153,6 +189,12 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 	}
 	if v := strings.TrimSpace(getenv("QUIPU_API_KEY")); v != "" {
 		s.Key = v
+	}
+	if v := strings.TrimSpace(getenv(EnvExtractHarness)); v != "" {
+		s.ExtractHarness = v
+	}
+	if v := strings.TrimSpace(getenv(EnvExtractModel)); v != "" {
+		s.ExtractModel = v
 	}
 	if v, err := time.ParseDuration(getenv("QUIPU_HOOK_TIMEOUT")); err == nil && v > 0 {
 		s.InjectTimeout, s.ReportTimeout = v, v
@@ -163,13 +205,22 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 
 // serverReply mirrors api/hooks.ClientResponse.
 type serverReply struct {
-	Output          json.RawMessage `json:"output"`
-	SessionID       string          `json:"session_id"`
-	LastEventOffset int64           `json:"last_event_offset"`
-	Appended        int             `json:"appended"`
-	ExtractQueued   bool            `json:"extract_queued"`
-	Injected        int             `json:"injected"`
-	ServerMS        int64           `json:"server_ms"`
+	Output               json.RawMessage `json:"output"`
+	SessionID            string          `json:"session_id"`
+	LastEventOffset      int64           `json:"last_event_offset"`
+	Appended             int             `json:"appended"`
+	ExtractQueued        bool            `json:"extract_queued"`
+	ExtractClientPending bool            `json:"extract_client_pending"`
+	Injected             int             `json:"injected"`
+	ServerMS             int64           `json:"server_ms"`
+}
+
+func envTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
 }
 
 // Run executes one hook invocation. It always returns 0 (fail open).
@@ -177,6 +228,9 @@ func Run(ctx context.Context, o Options) int {
 	start := time.Now()
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
+	}
+	if envTruthy(o.Getenv(EnvHookDisable)) {
+		return 0
 	}
 	home := ResolveHome(o.Home, o.Getenv)
 	lg := newLogger(home, o.Getenv("QUIPU_HOOK_LOG") == "debug")
@@ -263,6 +317,10 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 			state = loadState(home, o.Harness, in.SessionID)
 		}
 	}
+	var (
+		clientExtractPending bool
+		lastSessionID        string
+	)
 	for round := 0; ; round++ {
 		var more bool
 		if state != nil {
@@ -295,6 +353,12 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 			}
 			return err
 		}
+		if rep.SessionID != "" {
+			lastSessionID = rep.SessionID
+		}
+		if rep.ExtractClientPending {
+			clientExtractPending = true
+		}
 		if state != nil && info.Transcript {
 			state.Offset = info.OffsetTo
 			state.Transcript = tpath
@@ -307,13 +371,23 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				return err
 			}
 		}
-		lg.debugf("%s %s (%s) ok in %dms (server %dms): appended=%d injected=%d extract=%v",
-			o.Harness, event, kind, time.Since(start).Milliseconds(), rep.ServerMS, rep.Appended, rep.Injected, rep.ExtractQueued)
+		lg.debugf("%s %s (%s) ok in %dms (server %dms): appended=%d injected=%d extract=%v client_extract=%v",
+			o.Harness, event, kind, time.Since(start).Milliseconds(), rep.ServerMS, rep.Appended, rep.Injected, rep.ExtractQueued, rep.ExtractClientPending)
 		if !more || round >= 20 || ctx.Err() != nil {
 			break
 		}
 		// A long backlog: keep uploading within the timeout; the next hook
 		// call continues from the saved offset otherwise.
+	}
+	if kind.Reports() && clientExtractPending && !envTruthy(o.Getenv(EnvExtractWorkerDisable)) {
+		spawn := o.SpawnWorker
+		if spawn == nil {
+			spawn = spawnDetachedWorker
+		}
+		req := SpawnWorkerRequest{Harness: o.Harness, SessionID: lastSessionID, Home: o.Home}
+		if err := spawn(ctx, req); err != nil {
+			lg.errorf("spawn extract-worker: %v", err)
+		}
 	}
 	if kind == harness.SessionEnd {
 		cleanupStates(home, 30*24*time.Hour)
