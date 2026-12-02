@@ -26,10 +26,9 @@ import (
 // ---- helpers ----
 
 type browser struct {
-	t   *testing.T
-	e   *apitest.Env
-	c   *http.Client
-	csr string
+	t *testing.T
+	e *apitest.Env
+	c *http.Client
 }
 
 // newBrowser returns a cookie-keeping client that does not follow

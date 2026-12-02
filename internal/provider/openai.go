@@ -51,7 +51,7 @@ func (l *openAILLM) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, e
 		body.Messages = append(body.Messages, oaiMessage{Role: "system", Content: sys})
 	}
 	for _, m := range turns {
-		body.Messages = append(body.Messages, oaiMessage{Role: m.Role, Content: m.Content})
+		body.Messages = append(body.Messages, oaiMessage(m))
 	}
 	switch {
 	case req.JSONSchema != nil:

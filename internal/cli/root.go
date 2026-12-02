@@ -125,15 +125,3 @@ func defaultUser(ctx context.Context, a *app.App, ref string) (*domain.Principal
 	}
 	return service.PrincipalFor(u), nil
 }
-
-// notImplemented builds a placeholder command for a later milestone.
-func notImplemented(use, short, milestone string) *cobra.Command {
-	return &cobra.Command{
-		Use:                use,
-		Short:              short + " (not implemented yet)",
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return &exitError{code: 2, msg: fmt.Sprintf("quipu %s: not implemented (planned for %s)", cmd.Name(), milestone)}
-		},
-	}
-}
