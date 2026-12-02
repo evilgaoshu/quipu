@@ -1,102 +1,122 @@
-/* Quipu palette, shared with the site (site/public/assets/style.css):
-   natural Andean dyes — cotton, walnut brown, cochineal red, indigo, ochre,
-   chilca green, undyed alpaca. Light and dark. */
+/* Quipu design tokens — Scheme L: Gallery Specimen & Vertical Minimap Scrub Rail.
+   Shared across web/ (web/src/styles/tokens.css), site/ (site/public/assets/style.css),
+   and internal/oauth/ (internal/oauth/assets/oauth.css). */
 
 :root {
-  --bg: #f6f1e7;
-  --surface: #fffdf8;
-  --surface-2: #eee6d6;
-  --surface-3: #e4d9c5;
-  --text: #261c16;
-  --muted: #5e5046;
-  --line: #ddd2c0;
-  --line-strong: #c9bba4;
-  --red: #a23b27;
-  --indigo: #2c4673;
-  --ochre: #85600f;
-  --green: #4b5e31;
-  --brown: #765843;
-  --c-main: #5a4334;
-  --c-red: #a8412c;
-  --c-indigo: #2f4c7e;
-  --c-ochre: #b5841f;
-  --on-accent: #fffdf8;
-  --tint: 13%;
-  --shadow: 0 1px 2px rgba(38, 28, 22, .06), 0 8px 24px -12px rgba(38, 28, 22, .18);
-  --shadow-lg: 0 2px 6px rgba(38, 28, 22, .08), 0 24px 48px -16px rgba(38, 28, 22, .35);
-  --radius: 10px;
-  --radius-sm: 6px;
-  --serif: "Charter", "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", Palatino, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", Georgia, serif;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --focus: var(--red);
-  /* Chart series (categorical, fixed order: indigo, ochre, cochineal red,
-     chilca green). Steps of the brand hues validated with the dataviz
-     palette checks against --surface: lightness band, chroma, adjacent
-     CVD separation (>= 9.3) and normal-vision separation (>= 15). */
-  --viz-1: #32548f;
-  --viz-2: #b58629;
-  --viz-3: #9e3c28;
-  --viz-4: #6e883f;
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-2: #F4F4F6;
+  --surface-3: #ECECF0;
+  --text: #111111;
+  --secondary: #4B4B52;
+  --muted: #7A7A82;
+  --line: #E5E5E7;
+  --line-control: #D0D0D6;
+  --line-strong: #111111;
+  --accent: #111111;
+  --on-accent: #FFFFFF;
+  /* Restrained semantic states (WCAG AA compliant on --bg and --surface-2) */
+  --red: #C83226;
+  --indigo: #28529A;
+  --ochre: #8C5B00;
+  --green: #1E6F4E;
+  --brown: #52525B;
+  /* Specimen cord tones */
+  --c-main: #111111;
+  --c-main-twist: #7A7A82;
+  --c-red: #111111;
+  --c-indigo: #4B4B52;
+  --c-ochre: #7A7A82;
+  --c-green: #2E2E34;
+  --c-brown: #62626B;
+  --tint: 10%;
+  --shadow: none;
+  --shadow-lg: none;
+  --radius: 0px;
+  --radius-sm: 0px;
+  --sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --serif: var(--sans);
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --focus: var(--line-strong);
+  /* Chart series (categorical, WCAG >= 5.0:1 on #FFFFFF, CVD dE >= 24.2) */
+  --viz-1: #111111;
+  --viz-2: #28529A;
+  --viz-3: #C83226;
+  --viz-4: #6E6E78;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #17120f;
-  --surface: #211a15;
-  --surface-2: #2b221c;
-  --surface-3: #352a22;
-  --text: #efe6d8;
-  --muted: #b3a592;
-  --line: #3b3029;
-  --line-strong: #54463b;
-  --red: #e8836a;
-  --indigo: #9bb2e0;
-  --ochre: #e2b457;
-  --green: #afc087;
-  --brown: #c9a88a;
-  --c-main: #cdb497;
-  --c-red: #d9705a;
-  --c-indigo: #7f9bd3;
-  --c-ochre: #d7a743;
-  --on-accent: #17120f;
-  --tint: 16%;
-  --viz-1: #7191d3;
-  --viz-2: #ba8904;
-  --viz-3: #b6513d;
-  --viz-4: #869d51;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .6);
-  --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 24px 48px -16px rgba(0, 0, 0, .7);
+  --bg: #0C0C0E;
+  --surface: #0C0C0E;
+  --surface-2: #151519;
+  --surface-3: #1E1E24;
+  --text: #F4F4F6;
+  --secondary: #B4B4BE;
+  --muted: #84848E;
+  --line: #242429;
+  --line-control: #32323A;
+  --line-strong: #F4F4F6;
+  --accent: #F4F4F6;
+  --on-accent: #0C0C0E;
+  --red: #EE6055;
+  --indigo: #7DA5EB;
+  --ochre: #E0A43B;
+  --green: #58B987;
+  --brown: #A1A1AA;
+  --c-main: #F4F4F6;
+  --c-main-twist: #84848E;
+  --c-red: #F4F4F6;
+  --c-indigo: #B4B4BE;
+  --c-ochre: #84848E;
+  --c-green: #D4D4DC;
+  --c-brown: #94949E;
+  --tint: 14%;
+  --shadow: none;
+  --shadow-lg: none;
+  --focus: var(--line-strong);
+  /* Chart series (categorical, WCAG >= 5.9:1 on #0C0C0E, CVD dE >= 29.2) */
+  --viz-1: #F4F4F6;
+  --viz-2: #7DA5EB;
+  --viz-3: #EE6055;
+  --viz-4: #8E8E99;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #17120f;
-    --surface: #211a15;
-    --surface-2: #2b221c;
-    --surface-3: #352a22;
-    --text: #efe6d8;
-    --muted: #b3a592;
-    --line: #3b3029;
-    --line-strong: #54463b;
-    --red: #e8836a;
-    --indigo: #9bb2e0;
-    --ochre: #e2b457;
-    --green: #afc087;
-    --brown: #c9a88a;
-    --c-main: #cdb497;
-    --c-red: #d9705a;
-    --c-indigo: #7f9bd3;
-    --c-ochre: #d7a743;
-    --on-accent: #17120f;
-    --tint: 16%;
-  --viz-1: #7191d3;
-  --viz-2: #ba8904;
-  --viz-3: #b6513d;
-  --viz-4: #869d51;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .6);
-    --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 24px 48px -16px rgba(0, 0, 0, .7);
+    --bg: #0C0C0E;
+    --surface: #0C0C0E;
+    --surface-2: #151519;
+    --surface-3: #1E1E24;
+    --text: #F4F4F6;
+    --secondary: #B4B4BE;
+    --muted: #84848E;
+    --line: #242429;
+    --line-control: #32323A;
+    --line-strong: #F4F4F6;
+    --accent: #F4F4F6;
+    --on-accent: #0C0C0E;
+    --red: #EE6055;
+    --indigo: #7DA5EB;
+    --ochre: #E0A43B;
+    --green: #58B987;
+    --brown: #A1A1AA;
+    --c-main: #F4F4F6;
+    --c-main-twist: #84848E;
+    --c-red: #F4F4F6;
+    --c-indigo: #B4B4BE;
+    --c-ochre: #84848E;
+    --c-green: #D4D4DC;
+    --c-brown: #94949E;
+    --tint: 14%;
+    --shadow: none;
+    --shadow-lg: none;
+    --focus: var(--line-strong);
+    --viz-1: #F4F4F6;
+    --viz-2: #7DA5EB;
+    --viz-3: #EE6055;
+    --viz-4: #8E8E99;
     color-scheme: dark;
   }
 }

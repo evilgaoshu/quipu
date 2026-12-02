@@ -33,7 +33,7 @@ const tmpIcon = join(tmpdir(), "quipu-favicon-light.svg");
 writeFileSync(tmpIcon, light);
 render(tmpIcon, join(assets, "favicon-32.png"), 32);
 // Apple touch icons are shown on an opaque tile.
-const touch = light.replace('viewBox="0 0 32 32">', 'viewBox="-4 -4 40 40"><rect x="-4" y="-4" width="40" height="40" fill="#f6f1e7"/>');
+const touch = light.replace('viewBox="0 0 32 32">', 'viewBox="-4 -4 40 40"><rect x="-4" y="-4" width="40" height="40" fill="#FFFFFF"/>');
 const tmpTouch = join(tmpdir(), "quipu-touch-icon.svg");
 writeFileSync(tmpTouch, touch);
 render(tmpTouch, join(assets, "apple-touch-icon.png"), 180);

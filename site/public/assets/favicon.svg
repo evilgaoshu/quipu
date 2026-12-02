@@ -1,17 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>
-    .m{stroke:#5a4334}.r{stroke:#a8412c}.i{stroke:#2f4c7e}.o{stroke:#b5841f}
-    .kr{fill:#a8412c}.ki{fill:#2f4c7e}.ko{fill:#b5841f}
-    @media (prefers-color-scheme:dark){.m{stroke:#d9c3a8}.r{stroke:#e8836a}.i{stroke:#9bb2e0}.o{stroke:#e2b457}.kr{fill:#e8836a}.ki{fill:#9bb2e0}.ko{fill:#e2b457}}
+    .m{stroke:#111111}.c1{stroke:#111111}.c2{stroke:#4B4B52}.c3{stroke:#7A7A82}
+    .k1{fill:#111111}.k2{fill:#4B4B52}.k3{fill:#7A7A82}.a{fill:#C83226}
+    @media (prefers-color-scheme:dark){.m{stroke:#F4F4F6}.c1{stroke:#F4F4F6}.c2{stroke:#B4B4BE}.c3{stroke:#84848E}.k1{fill:#F4F4F6}.k2{fill:#B4B4BE}.k3{fill:#84848E}.a{fill:#EE6055}}
   </style>
-  <g fill="none" stroke-linecap="round">
-    <path class="m" d="M3 7.5Q16 10 29 7.5" stroke-width="3"/>
-    <path class="r" d="M8.5 8.6V28" stroke-width="2.2"/>
-    <path class="i" d="M16 9.2V25" stroke-width="2.2"/>
-    <path class="o" d="M23.5 8.6V29" stroke-width="2.2"/>
+  <g fill="none" stroke-linecap="square">
+    <path class="m" d="M3 7.5H29" stroke-width="2.6"/>
+    <path class="c1" d="M8.5 8.5V28" stroke-width="2"/>
+    <path class="c2" d="M16 8.5V25" stroke-width="2"/>
+    <path class="c3" d="M23.5 8.5V29" stroke-width="2"/>
   </g>
-  <ellipse class="kr" cx="8.5" cy="14" rx="2.6" ry="2.1"/>
-  <ellipse class="kr" cx="8.5" cy="22" rx="2.6" ry="2.1"/>
-  <ellipse class="ki" cx="16" cy="18" rx="2.6" ry="2.1"/>
-  <g class="ko"><ellipse cx="23.5" cy="17.5" rx="2.6" ry="1.3"/><ellipse cx="23.5" cy="20.3" rx="2.6" ry="1.3"/><ellipse cx="23.5" cy="23.1" rx="2.6" ry="1.3"/></g>
+  <rect class="k1" x="6" y="12" width="5" height="4"/>
+  <rect class="a" x="6" y="20" width="5" height="4"/>
+  <rect class="k2" x="13.5" y="15.5" width="5" height="4"/>
+  <g class="k3">
+    <rect x="21" y="15" width="5" height="2.2"/>
+    <rect x="21" y="18.6" width="5" height="2.2"/>
+    <rect x="21" y="22.2" width="5" height="2.2"/>
+  </g>
 </svg>

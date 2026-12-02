@@ -1,46 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="364" height="114" viewBox="0 0 364 114" role="img" aria-label="Quipu">
-  <!-- Quipu knot mark (light theme, aligned with favicon.svg and site palette) -->
+  <!-- Quipu specimen knot mark (light theme, Scheme L) -->
   <g transform="translate(8 10)">
-    <g fill="none" stroke-linecap="round">
-      <path d="M27 25.5V84" stroke="#a8412c" stroke-width="6.5"/>
-      <path d="M51 27.5V75" stroke="#2f4c7e" stroke-width="6.5"/>
-      <path d="M75 25.5V87" stroke="#b5841f" stroke-width="6.5"/>
-      <path d="M9 22Q51 30 93 22" stroke="#5a4334" stroke-width="9"/>
-      <path d="M9 22Q51 30 93 22" stroke="#8b6d55" stroke-width="9" stroke-dasharray="2.5 5" opacity=".55"/>
+    <g fill="none" stroke-linecap="square">
+      <path d="M27 24V86" stroke="#111111" stroke-width="5.5"/>
+      <path d="M51 24V76" stroke="#4B4B52" stroke-width="5.5"/>
+      <path d="M75 24V88" stroke="#7A7A82" stroke-width="5.5"/>
+      <path d="M9 22H93" stroke="#111111" stroke-width="7.5"/>
     </g>
-    <g stroke="rgba(20,12,8,.26)" stroke-width="1.2">
-      <!-- red cord: single knots -->
-      <ellipse cx="27" cy="42" rx="7.8" ry="6.3" fill="#a8412c"/>
-      <ellipse cx="27" cy="66" rx="7.8" ry="6.3" fill="#a8412c"/>
-      <!-- indigo cord: single knot -->
-      <ellipse cx="51" cy="54" rx="7.8" ry="6.3" fill="#2f4c7e"/>
-      <!-- ochre cord: 3-turn long knot -->
-      <g fill="#b5841f">
-        <ellipse cx="75" cy="52" rx="7.8" ry="3.8"/>
-        <ellipse cx="75" cy="60.4" rx="7.8" ry="3.8"/>
-        <ellipse cx="75" cy="68.8" rx="7.8" ry="3.8"/>
-      </g>
+    <rect x="20" y="38" width="14" height="11" fill="#111111"/>
+    <rect x="20" y="62" width="14" height="11" fill="#C83226"/>
+    <rect x="44" y="50" width="14" height="11" fill="#4B4B52"/>
+    <g fill="#7A7A82">
+      <rect x="68" y="48" width="14" height="5.5"/>
+      <rect x="68" y="57.5" width="14" height="5.5"/>
+      <rect x="68" y="67" width="14" height="5.5"/>
     </g>
   </g>
 
   <!-- Wordmark -->
-  <text x="122" y="72" font-family="Charter, Bitstream Charter, Iowan Old Style, Palatino Linotype, Palatino, C059, Georgia, DejaVu Serif, serif" font-size="68" font-weight="700" letter-spacing="-0.5" fill="#261c16">Quipu</text>
+  <text x="122" y="72" font-family="Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, DejaVu Sans, sans-serif" font-size="64" font-weight="500" letter-spacing="-1.8" fill="#111111">Quipu</text>
 
-  <!-- Stepped Andean textile accent bar -->
-  <defs>
-    <pattern id="step-r" width="12" height="6" patternUnits="userSpaceOnUse">
-      <path d="M0 6V4.5h1.5V3H3V1.5h1.5V0h3v1.5H9V3h1.5v1.5H12V6z" fill="#a8412c"/>
-    </pattern>
-    <pattern id="step-i" width="12" height="6" patternUnits="userSpaceOnUse">
-      <path d="M0 6V4.5h1.5V3H3V1.5h1.5V0h3v1.5H9V3h1.5v1.5H12V6z" fill="#2f4c7e"/>
-    </pattern>
-    <pattern id="step-o" width="12" height="6" patternUnits="userSpaceOnUse">
-      <path d="M0 6V4.5h1.5V3H3V1.5h1.5V0h3v1.5H9V3h1.5v1.5H12V6z" fill="#b5841f"/>
-    </pattern>
-  </defs>
-  <g transform="translate(124 96)" opacity=".82">
-    <rect x="0" y="0" width="72" height="6" fill="url(#step-r)"/>
-    <rect x="72" y="0" width="72" height="6" fill="url(#step-i)"/>
-    <rect x="144" y="0" width="72" height="6" fill="url(#step-o)"/>
+  <!-- Specimen hairline bar -->
+  <g transform="translate(124 92)">
+    <rect x="0" y="0" width="216" height="1.5" fill="#E5E5E7"/>
+    <rect x="0" y="0" width="54" height="2" fill="#111111"/>
+    <rect x="54" y="0" width="24" height="2" fill="#C83226"/>
   </g>
 </svg>

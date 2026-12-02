@@ -1,0 +1,117 @@
+# Quipu
+
+> Local-first, auditable memory server and MCP/hook integration for AI coding agents (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, and generic `mcp`). Single static Go binary with SQLite storage, optional Qdrant vector index, Web UI, REST API, and OAuth/API-key auth.
+
+> Chinese version: https://quipumem.com/llms-zh.txt
+
+This file provides deterministic, non-interactive installation and verification steps for coding agents acting on a user's behalf.
+
+## Safety & Execution Rules for Agents
+
+- **Ask before choosing credentials or remote exposure**: Never invent a permanent admin password silently without telling the user, unless leaving the default one-time temporary password behavior or reading user-supplied `$QUIPU_ADMIN_PASSWORD` / `--password-stdin`. Never enable non-loopback `--listen` without TLS and explicit user consent.
+- **Avoid hanging foreground processes**: `quipu serve` runs in the foreground on `127.0.0.1:7737` and will block an agent shell. Use `quipu service install` (systemd user unit on Linux / launchd agent on macOS) or an explicit background process manager, then verify with `quipu healthcheck`.
+- **Keep secrets out of git and argv**: Pass provider keys only via `QUIPU_INIT_API_KEY` (never CLI flags). Capture the `qp_...` key printed by `quipu install ... --create-agent` and instruct the user where to store `QUIPU_API_KEY`, and never commit `qp_` keys or passwords to version control.
+- **Preview harness edits when unsure**: `quipu install <harness>` supports `--dry-run` and automatically backs up modified files (`*.quipu-backup-<time>`).
+
+## Non-Interactive Installation Workflow
+
+### 1. Install the binary (no root required)
+
+`install.sh` verifies SHA-256 (and optional cosign) and writes `quipu` to `~/.local/bin` without modifying shell profiles. Prepend `~/.local/bin` to `PATH` in the current shell if needed:
+
+```sh
+curl -fsSL https://quipumem.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+command -v quipu
+```
+
+Alternative with Go toolchain (CLI/server without embedded Web UI assets unless built with `make`):
+
+```sh
+go install github.com/evilgaoshu/quipu/cmd/quipu@latest
+```
+
+### 2. Initialize data directory non-interactively
+
+`quipu init --non-interactive` is idempotent and safe to re-run (keeps existing files, users, projects, and provider settings).
+
+Minimal local setup without external LLM/embedding provider calls (lexical search + full store/inject works immediately):
+
+```sh
+quipu init --non-interactive --provider none
+```
+
+With user-supplied admin password (from env, never hardcoded) and OpenAI-compatible or Gemini provider:
+
+```sh
+# Read QUIPU_ADMIN_PASSWORD and optional QUIPU_INIT_API_KEY from user environment:
+quipu init --non-interactive \
+  --temporary-password=false \
+  --provider openai \
+  --base-url https://api.openai.com/v1 \
+  --llm-model gpt-4o-mini \
+  --embedding-model text-embedding-3-small
+```
+
+Key `quipu init` flags and env vars:
+- `--non-interactive`: never prompt on stdin
+- `--username`: initial admin username
+- `--password-stdin` / `QUIPU_ADMIN_PASSWORD` / `QUIPU_ADMIN_PASSWORD_FILE`
+- `--temporary-password=true|false` (env: `QUIPU_ADMIN_PASSWORD_TEMPORARY`, defaults to `true`)
+- `--provider <openai|gemini|none>` (env: `QUIPU_INIT_PROVIDER`)
+- `--base-url` (env: `QUIPU_INIT_BASE_URL`), `--llm-model` (env: `QUIPU_INIT_LLM_MODEL`), `--embedding-model` (env: `QUIPU_INIT_EMBEDDING_MODEL`), `--embedding-dim`, `--skip-provider-test`
+- `QUIPU_INIT_API_KEY`: optional provider API key env var
+
+### 3. Start Quipu as a background service and check health
+
+Install and start the background user service (Linux systemd user unit `~/.config/systemd/user/quipu.service` or macOS launchd `~/Library/LaunchAgents/com.quipumem.quipu.plist`), then verify health:
+
+```sh
+quipu service install
+quipu healthcheck
+```
+
+Use `quipu service install --dry-run` to inspect unit/plist generation before writing. If running inside a container without systemd/launchd, start `quipu serve -q` under your process supervisor and wait for `quipu healthcheck` to exit `0`.
+
+### 4. Connect a coding harness
+
+Supported `<harness>` targets: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, `mcp`.
+
+Preview first, then install and create a dedicated agent key:
+
+```sh
+quipu install claude-code --create-agent --dry-run
+quipu install claude-code --create-agent
+```
+
+Useful `quipu install` flags:
+- `--create-agent`, `--agent-name <name>`, `--api-key <key>`
+- `--scope user|project`, `--project-dir <path>`
+- `--server <url>`: target remote/custom server (run `quipu login <url>` first when connecting to a remote server)
+- `--mcp-auth key|oauth` (supported on `claude-code`, `codex`, `gemini-cli`, `cursor`, `mcp`)
+- `--approve-writes`, `--no-trust-hooks` (for `codex`)
+- `--hook-mode auto|command|http` (for `claude-code`)
+- `--print` (print generic JSON snippet for `quipu install mcp --print`)
+- `--dry-run`: preview without writing files
+
+Note: After `--create-agent`, export or configure `QUIPU_API_KEY=qp_...` in the user's shell/session if using API key auth instead of `--mcp-auth oauth`.
+
+### 5. Verify installation end-to-end
+
+Always run diagnostics after setup:
+
+```sh
+quipu doctor
+quipu healthcheck
+```
+
+`quipu doctor` checks configuration, data directory, SQLite database, backup status, retrieval, installed hooks, and server connectivity, exiting non-zero on failure.
+
+## Documentation URLs
+
+- [Quickstart](https://quipumem.com/docs/quickstart/): Interactive & non-interactive setup walkthrough
+- [Harness Setup](https://quipumem.com/docs/harness-setup/): Claude Code, Codex, Gemini CLI, Antigravity, Cursor, MCP details
+- [Configuration](https://quipumem.com/docs/configuration/): `QUIPU_*` environment variables and config schema
+- [API Reference](https://quipumem.com/docs/api/): REST & MCP endpoints
+- [Deployment](https://quipumem.com/docs/deploy/): Docker Compose, Qdrant, TLS reverse proxy
+- [Install Script](https://quipumem.com/install.sh): POSIX shell release installer (Linux/macOS/Windows WSL)
