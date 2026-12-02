@@ -13,13 +13,35 @@ import (
 )
 
 // Limits applied when reading transcripts. Tool output is the bulk of a
-// coding transcript and rarely holds durable knowledge, so it is cut hard.
+// coding transcript, so it is capped at MaxToolChars using head+tail truncation
+// (ToolHeadChars + ToolTailChars) to retain both the command/header context and
+// trailing error diagnostics (panic, FAIL, Traceback, etc.).
 const (
 	MaxMessageChars = 4000
 	MaxToolChars    = 600
+	ToolHeadChars   = 200
+	ToolTailChars   = 400
 	MaxReadBytes    = 2 << 20 // raw transcript bytes per read
 	MaxBatchChars   = 200000  // message characters per upload
 )
+
+// ToolTruncation controls how tool messages longer than MaxToolChars are shortened.
+type ToolTruncation int
+
+const (
+	// ToolTruncateHeadTail keeps ToolHeadChars from the start and ToolTailChars
+	// from the end, noting how many characters were omitted in between.
+	ToolTruncateHeadTail ToolTruncation = iota
+	// ToolTruncateHeadOnly keeps only the first MaxToolChars runes (legacy behavior).
+	ToolTruncateHeadOnly
+	// ToolTruncateNone disables tool truncation (used by offline transcript analysis).
+	ToolTruncateNone
+)
+
+// ParseOptions configures transcript parsing.
+type ParseOptions struct {
+	ToolTruncation ToolTruncation
+}
 
 // ReadResult is the outcome of an incremental transcript read.
 type ReadResult struct {
@@ -38,6 +60,11 @@ type ReadResult struct {
 // converts them to messages. Lines that cannot be parsed are skipped: the
 // harnesses do not promise a stable transcript format.
 func ReadTranscript(h Name, path string, offset int64) (*ReadResult, error) {
+	return ReadTranscriptWithOptions(h, path, offset, ParseOptions{})
+}
+
+// ReadTranscriptWithOptions behaves like ReadTranscript with custom ParseOptions.
+func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOptions) (*ReadResult, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -60,7 +87,7 @@ func ReadTranscript(h Name, path string, offset int64) (*ReadResult, error) {
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
-			msgs := ParseLine(h, line)
+			msgs := ParseLineWithOptions(h, line, opts)
 			for _, m := range msgs {
 				chars += utf8.RuneCountInString(m.Content)
 			}
@@ -95,6 +122,11 @@ func ReadTranscript(h Name, path string, offset int64) (*ReadResult, error) {
 
 // ParseLine converts one transcript JSONL line to zero or more messages.
 func ParseLine(h Name, line []byte) []Message {
+	return ParseLineWithOptions(h, line, ParseOptions{})
+}
+
+// ParseLineWithOptions behaves like ParseLine with custom ParseOptions.
+func ParseLineWithOptions(h Name, line []byte, opts ParseOptions) []Message {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
 		return nil
@@ -118,11 +150,17 @@ func ParseLine(h Name, line []byte) []Message {
 		if m.Content == "" {
 			continue
 		}
-		limit := MaxMessageChars
 		if m.Role == "tool" {
-			limit = MaxToolChars
+			switch opts.ToolTruncation {
+			case ToolTruncateNone:
+			case ToolTruncateHeadOnly:
+				m.Content = truncate(m.Content, MaxToolChars)
+			default:
+				m.Content = truncateHeadTail(m.Content, ToolHeadChars, ToolTailChars)
+			}
+		} else {
+			m.Content = truncate(m.Content, MaxMessageChars)
 		}
-		m.Content = truncate(m.Content, limit)
 		out = append(out, m)
 	}
 	return out
@@ -142,6 +180,15 @@ func truncate(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n]) + " …[truncated]"
+}
+
+func truncateHeadTail(s string, head, tail int) string {
+	if utf8.RuneCountInString(s) <= head+tail {
+		return s
+	}
+	r := []rune(s)
+	omitted := len(r) - head - tail
+	return fmt.Sprintf("%s\n…[omitted %d chars]…\n%s", string(r[:head]), omitted, string(r[len(r)-tail:]))
 }
 
 // contentBlock is an Anthropic-style content block.

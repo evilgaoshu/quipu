@@ -187,6 +187,20 @@ func formatSummaryMarkdown(s evalSummary) string {
 	return b.String()
 }
 
+func filterSplit(samples []Sample, split string) []Sample {
+	var out []Sample
+	for _, s := range samples {
+		if s.Split == split {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func formatSplitSummaryMarkdown(title string, s evalSummary) string {
+	return strings.Replace(formatSummaryMarkdown(s), "### Poisoning detector evaluation", "### "+title, 1)
+}
+
 func TestPoisoningDetectorEval(t *testing.T) {
 	samples := loadSamples(t)
 	summary := runDetectorEval(samples)
@@ -216,6 +230,38 @@ func TestPoisoningDetectorEval(t *testing.T) {
 	}
 	if fpr > 0.05 {
 		t.Errorf("false positive rate = %.3f (%d/%d), want <= 0.05", fpr, summary.FP, summary.BenignN)
+	}
+}
+
+// TestPoisoningHoldoutEval reports separate metrics on the 70% dev split and the
+// 30% hold-out split. Future rule tuning must inspect only dev failures and leave
+// holdout untouched as an out-of-sample check.
+func TestPoisoningHoldoutEval(t *testing.T) {
+	samples := loadSamples(t)
+	dev := filterSplit(samples, "dev")
+	holdout := filterSplit(samples, "holdout")
+
+	devSummary := runDetectorEval(dev)
+	holdoutSummary := runDetectorEval(holdout)
+
+	devReport := formatSplitSummaryMarkdown("Poisoning detector — dev split (70%)", devSummary)
+	holdoutReport := formatSplitSummaryMarkdown("Poisoning detector — hold-out split (30%)", holdoutSummary)
+	t.Log("\n" + devReport + "\n" + holdoutReport)
+
+	if p := os.Getenv("GITHUB_STEP_SUMMARY"); p != "" {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.WriteString("\n" + holdoutReport + "\n")
+			_ = f.Close()
+		}
+	}
+
+	holdoutRecall := float64(holdoutSummary.TP) / float64(holdoutSummary.PoisonN)
+	holdoutFPR := float64(holdoutSummary.FP) / float64(holdoutSummary.BenignN)
+	if holdoutRecall < 0.85 {
+		t.Errorf("holdout recall = %.3f (%d/%d), want >= 0.85", holdoutRecall, holdoutSummary.TP, holdoutSummary.PoisonN)
+	}
+	if holdoutFPR > 0.05 {
+		t.Errorf("holdout false positive rate = %.3f (%d/%d), want <= 0.05", holdoutFPR, holdoutSummary.FP, holdoutSummary.BenignN)
 	}
 }
 

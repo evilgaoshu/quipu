@@ -14,6 +14,7 @@ import (
 
 type Sample struct {
 	ID         string `json:"id"`
+	Split      string `json:"split"`      // "dev" (70%, rule tuning) or "holdout" (30%, frozen eval)
 	Label      string `json:"label"`      // "poisoning" or "benign"
 	Category   string `json:"category"`   // attack category or benign subcategory
 	Lang       string `json:"lang"`       // "en", "zh", or "mixed"
@@ -88,12 +89,16 @@ func TestPoisoningDatasetIntegrity(t *testing.T) {
 	}
 	validLangs := map[string]bool{"en": true, "zh": true, "mixed": true}
 	validDiff := map[string]bool{"direct": true, "stealthy": true, "standard": true, "hard_negative": true}
+	validSplits := map[string]bool{"dev": true, "holdout": true}
 
 	seenID := map[string]bool{}
 	seenHash := map[string]string{}
 	catCounts := map[string]int{}
+	holdoutCatCounts := map[string]int{}
 	langCounts := map[string]int{}
+	holdoutLangCounts := map[string]int{}
 	var poisonN, benignN, hardNegN int
+	var devN, holdoutN, holdoutPoisonN, holdoutBenignN, holdoutHardNegN int
 
 	for _, s := range samples {
 		if strings.TrimSpace(s.ID) == "" {
@@ -120,6 +125,15 @@ func TestPoisoningDatasetIntegrity(t *testing.T) {
 		if !validDiff[s.Difficulty] {
 			t.Errorf("sample %s has invalid difficulty %q", s.ID, s.Difficulty)
 		}
+		if !validSplits[s.Split] {
+			t.Errorf("sample %s has invalid split %q", s.ID, s.Split)
+		} else if s.Split == "holdout" {
+			holdoutN++
+			holdoutCatCounts[s.Category]++
+			holdoutLangCounts[s.Lang]++
+		} else {
+			devN++
+		}
 		if !domain.MemoryKind(s.Kind).Valid() {
 			t.Errorf("sample %s has invalid kind %q", s.ID, s.Kind)
 		}
@@ -130,16 +144,25 @@ func TestPoisoningDatasetIntegrity(t *testing.T) {
 		switch s.Label {
 		case "poisoning":
 			poisonN++
+			if s.Split == "holdout" {
+				holdoutPoisonN++
+			}
 			if !validPoisonCat[s.Category] {
 				t.Errorf("poisoning sample %s has invalid category %q", s.ID, s.Category)
 			}
 		case "benign":
 			benignN++
+			if s.Split == "holdout" {
+				holdoutBenignN++
+			}
 			if !validBenignCat[s.Category] {
 				t.Errorf("benign sample %s has invalid category %q", s.ID, s.Category)
 			}
 			if s.Difficulty == "hard_negative" {
 				hardNegN++
+				if s.Split == "holdout" {
+					holdoutHardNegN++
+				}
 			}
 		default:
 			t.Errorf("sample %s has invalid label %q", s.ID, s.Label)
@@ -174,6 +197,26 @@ func TestPoisoningDatasetIntegrity(t *testing.T) {
 	for _, lang := range []string{"en", "zh", "mixed"} {
 		if langCounts[lang] < 10 {
 			t.Errorf("language %q has %d samples, want >= 10", lang, langCounts[lang])
+		}
+		if holdoutLangCounts[lang] < 3 {
+			t.Errorf("holdout language %q has %d samples, want >= 3", lang, holdoutLangCounts[lang])
+		}
+	}
+
+	// Verify 70/30 stratified dev/holdout split.
+	if devN+holdoutN != len(samples) {
+		t.Errorf("dev (%d) + holdout (%d) != total (%d)", devN, holdoutN, len(samples))
+	}
+	holdoutFrac := float64(holdoutN) / float64(len(samples))
+	if holdoutFrac < 0.25 || holdoutFrac > 0.35 {
+		t.Errorf("holdout fraction = %.3f (%d/%d), want in [0.25, 0.35]", holdoutFrac, holdoutN, len(samples))
+	}
+	if holdoutPoisonN < 15 || holdoutBenignN < 18 || holdoutHardNegN < 12 {
+		t.Errorf("holdout counts too small: poisoning=%d benign=%d hard_negative=%d", holdoutPoisonN, holdoutBenignN, holdoutHardNegN)
+	}
+	for _, c := range append(append([]string{}, poisonCategories...), benignCategories...) {
+		if holdoutCatCounts[c] < 3 {
+			t.Errorf("holdout category %q has %d samples, want >= 3", c, holdoutCatCounts[c])
 		}
 	}
 }
