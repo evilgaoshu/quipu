@@ -340,3 +340,40 @@ func TestHookClientSendsRuleMemoryIDs(t *testing.T) {
 		t.Fatalf("Stop should not attach rule_memory_ids, got %v", stopInfo.RuleMemoryIDs)
 	}
 }
+
+func TestRunAttachesTranscriptStats(t *testing.T) {
+	home := t.TempDir()
+	tpath := filepath.Join(t.TempDir(), "session.jsonl")
+	content := strings.Join([]string{
+		`{"type":"queue-operation","operation":"enqueue"}`,
+		`{"type":"unknown_v9","payload":{"text":"hello"}}`,
+		`{"type":"user","message":{"role":"user","content":"Hello Quipu"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(tpath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newFake(t)
+	getenv := env(map[string]string{"QUIPU_URL": srv.URL, "QUIPU_API_KEY": "qp_test"})
+	runHook(t, home, getenv, "Stop", map[string]any{
+		"session_id":      "stats-sess-1",
+		"hook_event_name": "Stop",
+		"transcript_path": tpath,
+		"cwd":             t.TempDir(),
+	})
+	if len(srv.bodies) != 1 {
+		t.Fatalf("expected 1 server call, got %d", len(srv.bodies))
+	}
+	var info harness.ClientInfo
+	if err := json.Unmarshal(srv.body(0)["quipu"], &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.TranscriptStats == nil {
+		t.Fatalf("expected TranscriptStats in quipu payload")
+	}
+	if info.TranscriptStats.LinesRead != 3 || info.TranscriptStats.MessagesParsed != 1 || info.TranscriptStats.LinesSkipped != 2 {
+		t.Fatalf("unexpected TranscriptStats: %+v", info.TranscriptStats)
+	}
+	if info.TranscriptStats.SkippedTypes["queue-operation"] != 1 || info.TranscriptStats.SkippedTypes["unknown_v9"] != 1 {
+		t.Fatalf("unexpected SkippedTypes: %+v", info.TranscriptStats.SkippedTypes)
+	}
+}

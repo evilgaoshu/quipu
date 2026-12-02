@@ -256,10 +256,13 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
           "transcript": true, "offset_from": 1200, "offset_to": 5310,
           "messages": [{"role": "user|assistant|tool", "content": "…（已在本地脱敏）", "at": "…"}],
           "redactions": ["aws_access_key"],
-          "rule_memory_ids": ["01JD..."]}
+          "rule_memory_ids": ["01JD..."],
+          "transcript_stats": {"lines_read": 29, "messages_parsed": 4, "lines_skipped": 25, "skipped_types": {"attachment": 10}}}
 ```
 
 `rule_memory_ids`（**Experimental (may change in 1.x)**）：注入类事件时，`quipu hook` 从当前仓库规则文件（`CLAUDE.md`、`AGENTS.md`、`.cursor/rules/quipu.mdc`）的受管区块里读出的 `quipu:id`，服务端注入时排除这些记忆，避免与规则文件重复。本机回环的 `type: http` hook 也会直接读取。
+
+`transcript_stats`（**Experimental (may change in 1.x)**）：上报类事件读取本地 JSONL transcript 时附带的可选统计（读了多少行、解析出多少条消息、跳过多少行、跳过行的 `type` 计数），服务端累计存在 `sessions.meta.transcript_stats` 中，供 `quipu doctor` 和 `GET /v1/stats/report` 发现静默解析失效。
 
 按 `hook_event_name` 分派到内部事件：
 
@@ -511,3 +514,33 @@ CLI：`quipu import <file|-> [--format] [--project] [--project-by] [--dry-run] [
 - `extraction*` 来自 `extraction_runs`（token 为提供方报告的值，含思考 token）；`avg_duration_ms` 只算 ok 和 failed 的运行。`provider` 从运行记录的模型名 `provider/model` 拆出。
 - `providers` 是**整个实例**的 provider 调用计数（provider 调用不归属到 project），只对实例管理员、且没有 `project_id` 过滤时返回。由进程内计数器每 30 秒（及退出时）写入 `provider_usage` 表，按天、kind、provider、model、purpose 汇总。`purpose`：`extract`（提炼）、`query`（检索和注入的查询向量）、`index`（记忆向量化、重建）、`test`（连通性测试）、`other`。embedding 的 `items` 是文本条数，`input_tokens` 是按 `internal/tokens` 的**估算**；LLM 的 token 是提供方报告的值。
 - 性能：十万条记忆、二十五万个版本、两万次注入（六万条注入项）、五千次提炼的数据集上，三个接口在 de（AMD EPYC）上最慢一次分别约 140 ms / 150 ms / 30 ms（`days=365`；`days=30` 约 60 / 90 / 15 ms），基准见 `internal/service/stats_bench_test.go`（`go test ./internal/service -run '^$' -bench Stats -benchtime 10x`，超过 200 ms 即失败，同时检查查询计划用到了索引）。
+
+### `GET /v1/stats/report`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+只读的自用周报与采集健康检查端点，同时支持**用户会话与 Agent API Key**（因此开发机上的 `quipu report usage` 可直接复用 `quipu login` / `client.toml` 凭据调用），结果严格限定在调用者拥有 `read` 权限的 project 范围内。
+
+查询参数：`project_id`（逗号分隔或重复，默认全部可读 project）、`since`（相对时长如 `7d`/`24h`、`YYYY-MM-DD` 或 RFC3339 时间戳）、`days`（`since` 省略时的天数，1–365，默认 7）、`top`（`injection.top_injected` 长度，1–50，默认 10）。
+
+```
+{generated_at, window: {days, since, until, project_ids}, projects: [{id, name, kind}],
+ capture: {sessions, fragments, last_reported_at?, by_harness: [{harness, sessions, fragments, last_reported_at?}],
+           health: {recent_window_sessions, harnesses: [...], alerts: [{harness, code, severity, message, ...}]}},
+ extraction: {total_runs, by_status, skipped_reasons: [{reason, count}], skipped_no_llm,
+              outcomes: {created, duplicate, pending_review, update_proposed, archive_proposed, skipped},
+              per_run_avg: {created, duplicate, pending_review, skipped},
+              server_path: {runs, ok, failed, skipped, duration_ms, avg_duration_ms, input_tokens, output_tokens},
+              client_path: {同上}},
+ quality: {created_in_window, rejected_count, archived_count, edited_count, merged_count, noise_count,
+           rejected_rate, archived_rate, edited_rate, merged_rate, noise_rate,
+           pending_reviews, oldest_pending_at?, oldest_pending_hours?, poisoning_hits},
+ injection: {session_start: {injections, items, avg_items, avg_chars, avg_tokens},
+             prompt: {同上},
+             top_injected: [{id, project_id, kind, mode, preview, injections, hits, tokens, last_injected_at}],
+             active_memories, never_injected, never_injected_rate, active_auto, never_injected_auto, excluded_by_rules}}
+```
+
+- **隐私保护**：响应绝不返回记忆正文，`injection.top_injected[].preview` 严格截断至最多 40 个字符。
+- `capture.health.alerts` 在某 harness 近 10 个会话解析率过低（`low_parse_rate`）或完全没有片段（`zero_fragments`）时报警。
+- `extraction.skipped_no_llm` 单独标出因未配置 LLM 而跳过的提炼次数；`server_path` 与 `client_path` 按 `extraction_runs.model` 是否以 `client:` 开头拆分。

@@ -1993,6 +1993,44 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/StatsUsage"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/stats/report:
+    get:
+      tags: [stats]
+      operationId: getStatsReport
+      summary: Dogfood usage and capture-health report (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Read-only operational and dogfooding summary across capture activity,
+        transcript parse health, extraction runs (including server vs client
+        paths and skipped reasons such as missing LLM), memory quality proxies,
+        review queue age, poisoning detections, and injections.
+
+        Available to both users and agents; all figures are scoped strictly to
+        projects where the caller has `read` permission. Full memory content is
+        never returned: `injection.top_injected` contains only IDs and
+        truncated previews (at most 40 runes).
+      parameters:
+        - $ref: "#/components/parameters/StatsProjects"
+        - name: days
+          in: query
+          description: Window length in days when `since` is omitted (default 7, max 365).
+          schema: {type: integer, minimum: 1, maximum: 365, default: 7}
+        - name: since
+          in: query
+          description: Window start as a relative duration (`7d`, `24h`), date (`YYYY-MM-DD`), or RFC3339 timestamp. Overrides `days`.
+          schema: {type: string}
+        - name: top
+          in: query
+          description: Length of `injection.top_injected`.
+          schema: {type: integer, minimum: 1, maximum: 50, default: 10}
+      responses:
+        "200":
+          description: Usage report.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsageReport"}
+        default: {$ref: "#/components/responses/Error"}
 
   # -------------------------------------------------------- import-export
   /v1/import:
@@ -3284,6 +3322,20 @@ components:
           type: array
           description: "Experimental (may change in 1.x). Memory IDs already present in managed blocks of repository rule files (CLAUDE.md, AGENTS.md, .cursor/rules/quipu.mdc); excluded from injection to avoid duplication."
           items: {type: string}
+        transcript_stats:
+          $ref: "#/components/schemas/TranscriptStats"
+          description: "Experimental (may change in 1.x). Per-read transcript line and skipped-type counters reported by `quipu hook` for capture health monitoring."
+    TranscriptStats:
+      type: object
+      description: "Experimental (may change in 1.x). Summary of one incremental transcript read."
+      required: [lines_read, messages_parsed, lines_skipped]
+      properties:
+        lines_read: {type: integer}
+        messages_parsed: {type: integer}
+        lines_skipped: {type: integer}
+        skipped_types:
+          $ref: "#/components/schemas/StatsCounts"
+          description: "Counts of skipped JSONL lines grouped by line/payload type."
     HookClientResponse:
       type: object
       required: [output, session_id, last_event_offset, appended, extract_queued, injected, server_ms]
@@ -4011,6 +4063,192 @@ components:
         extraction_by_model: {type: array, items: {$ref: "#/components/schemas/ExtractionStats"}}
         extraction_series: {type: array, items: {$ref: "#/components/schemas/ExtractionDay"}}
         providers: {$ref: "#/components/schemas/ProviderStats"}
+    StatsWindow:
+      type: object
+      required: [days, since, until, project_ids]
+      properties:
+        days: {type: integer}
+        since: {$ref: "#/components/schemas/Timestamp"}
+        until: {$ref: "#/components/schemas/Timestamp"}
+        project_ids: {type: array, items: {type: string}}
+    ReportProjectRef:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string}
+    TypeCount:
+      type: object
+      required: [type, count]
+      properties:
+        type: {type: string}
+        count: {type: integer}
+    HarnessCaptureStats:
+      type: object
+      required: [harness, sessions, fragments]
+      properties:
+        harness: {type: string}
+        sessions: {type: integer}
+        fragments: {type: integer}
+        last_reported_at: {$ref: "#/components/schemas/Timestamp"}
+    HarnessHealth:
+      type: object
+      required: [harness, recent_sessions, sessions_with_fragments, sessions_without_fragments, sessions_with_stats, lines_read, messages_parsed, lines_skipped]
+      properties:
+        harness: {type: string}
+        recent_sessions: {type: integer}
+        sessions_with_fragments: {type: integer}
+        sessions_without_fragments: {type: integer}
+        sessions_with_stats: {type: integer}
+        lines_read: {type: integer}
+        messages_parsed: {type: integer}
+        lines_skipped: {type: integer}
+        parse_rate: {type: number}
+        top_skipped_types: {type: array, items: {$ref: "#/components/schemas/TypeCount"}}
+        last_seen_at: {$ref: "#/components/schemas/Timestamp"}
+    CaptureAlert:
+      type: object
+      required: [harness, code, severity, message]
+      properties:
+        harness: {type: string}
+        code: {type: string, enum: [low_parse_rate, zero_fragments]}
+        severity: {type: string}
+        message: {type: string}
+        parse_rate: {type: number}
+        lines_read: {type: integer}
+        messages_parsed: {type: integer}
+        top_skipped_types: {type: array, items: {$ref: "#/components/schemas/TypeCount"}}
+    CaptureHealth:
+      type: object
+      required: [recent_window_sessions, harnesses, alerts]
+      properties:
+        recent_window_sessions: {type: integer}
+        harnesses: {type: array, items: {$ref: "#/components/schemas/HarnessHealth"}}
+        alerts: {type: array, items: {$ref: "#/components/schemas/CaptureAlert"}}
+    CaptureReport:
+      type: object
+      required: [sessions, fragments, by_harness, health]
+      properties:
+        sessions: {type: integer}
+        fragments: {type: integer}
+        last_reported_at: {$ref: "#/components/schemas/Timestamp"}
+        by_harness: {type: array, items: {$ref: "#/components/schemas/HarnessCaptureStats"}}
+        health: {$ref: "#/components/schemas/CaptureHealth"}
+    ReasonCount:
+      type: object
+      required: [reason, count]
+      properties:
+        reason: {type: string}
+        count: {type: integer}
+    ExtractionOutcomesReport:
+      type: object
+      required: [created, duplicate, pending_review, update_proposed, archive_proposed, skipped]
+      properties:
+        created: {type: integer}
+        duplicate: {type: integer}
+        pending_review: {type: integer}
+        update_proposed: {type: integer}
+        archive_proposed: {type: integer}
+        skipped: {type: integer}
+    ExtractionPerRunAvg:
+      type: object
+      required: [created, duplicate, pending_review, skipped]
+      properties:
+        created: {type: number}
+        duplicate: {type: number}
+        pending_review: {type: number}
+        skipped: {type: number}
+    ExtractionPathStats:
+      type: object
+      required: [runs, ok, failed, skipped, duration_ms, avg_duration_ms, input_tokens, output_tokens]
+      properties:
+        runs: {type: integer}
+        ok: {type: integer}
+        failed: {type: integer}
+        skipped: {type: integer}
+        duration_ms: {type: integer}
+        avg_duration_ms: {type: number}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+    ExtractionReport:
+      type: object
+      required: [total_runs, by_status, skipped_reasons, skipped_no_llm, outcomes, per_run_avg, server_path, client_path]
+      properties:
+        total_runs: {type: integer}
+        by_status: {$ref: "#/components/schemas/StatsCounts"}
+        skipped_reasons: {type: array, items: {$ref: "#/components/schemas/ReasonCount"}}
+        skipped_no_llm: {type: integer}
+        outcomes: {$ref: "#/components/schemas/ExtractionOutcomesReport"}
+        per_run_avg: {$ref: "#/components/schemas/ExtractionPerRunAvg"}
+        server_path: {$ref: "#/components/schemas/ExtractionPathStats"}
+        client_path: {$ref: "#/components/schemas/ExtractionPathStats"}
+    QualityReport:
+      type: object
+      required: [created_in_window, rejected_count, archived_count, edited_count, merged_count, noise_count, rejected_rate, archived_rate, edited_rate, merged_rate, noise_rate, pending_reviews, poisoning_hits]
+      properties:
+        created_in_window: {type: integer}
+        rejected_count: {type: integer}
+        archived_count: {type: integer}
+        edited_count: {type: integer}
+        merged_count: {type: integer}
+        noise_count: {type: integer}
+        rejected_rate: {type: number}
+        archived_rate: {type: number}
+        edited_rate: {type: number}
+        merged_rate: {type: number}
+        noise_rate: {type: number}
+        pending_reviews: {type: integer}
+        oldest_pending_at: {$ref: "#/components/schemas/Timestamp"}
+        oldest_pending_hours: {type: number}
+        poisoning_hits: {type: integer}
+    EventInjectionReport:
+      type: object
+      required: [injections, items, avg_items, avg_chars, avg_tokens]
+      properties:
+        injections: {type: integer}
+        items: {type: integer}
+        avg_items: {type: number}
+        avg_chars: {type: number}
+        avg_tokens: {type: number}
+    TopMemoryPreview:
+      type: object
+      required: [id, project_id, kind, mode, preview, injections, hits, tokens, last_injected_at]
+      properties:
+        id: {type: string}
+        project_id: {type: string}
+        kind: {type: string}
+        mode: {type: string}
+        preview: {type: string, description: "Memory content truncated to at most 40 runes."}
+        injections: {type: integer}
+        hits: {type: integer}
+        tokens: {type: integer}
+        last_injected_at: {$ref: "#/components/schemas/Timestamp"}
+    InjectionReport:
+      type: object
+      required: [session_start, prompt, top_injected, active_memories, never_injected, never_injected_rate, active_auto, never_injected_auto, excluded_by_rules]
+      properties:
+        session_start: {$ref: "#/components/schemas/EventInjectionReport"}
+        prompt: {$ref: "#/components/schemas/EventInjectionReport"}
+        top_injected: {type: array, items: {$ref: "#/components/schemas/TopMemoryPreview"}}
+        active_memories: {type: integer}
+        never_injected: {type: integer}
+        never_injected_rate: {type: number}
+        active_auto: {type: integer}
+        never_injected_auto: {type: integer}
+        excluded_by_rules: {type: integer}
+    UsageReport:
+      type: object
+      description: "Experimental (may change in 1.x). Dogfood usage and capture-health report."
+      required: [generated_at, window, projects, capture, extraction, quality, injection]
+      properties:
+        generated_at: {$ref: "#/components/schemas/Timestamp"}
+        window: {$ref: "#/components/schemas/StatsWindow"}
+        projects: {type: array, items: {$ref: "#/components/schemas/ReportProjectRef"}}
+        capture: {$ref: "#/components/schemas/CaptureReport"}
+        extraction: {$ref: "#/components/schemas/ExtractionReport"}
+        quality: {$ref: "#/components/schemas/QualityReport"}
+        injection: {$ref: "#/components/schemas/InjectionReport"}
 
     # ---- oauth
     OAuthError:

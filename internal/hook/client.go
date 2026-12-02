@@ -323,6 +323,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 	)
 	for round := 0; ; round++ {
 		var more bool
+		info.TranscriptStats = nil
 		if state != nil {
 			rr, err := harness.ReadTranscript(o.Harness, tpath, state.Offset)
 			if err != nil {
@@ -340,6 +341,10 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				}
 				info.Messages, info.OffsetFrom, info.OffsetTo, info.Transcript = rr.Messages, from, rr.Offset, true
 				info.Redactions = dedupe(red)
+				if rr.Stats.LinesRead > 0 {
+					stats := rr.Stats
+					info.TranscriptStats = &stats
+				}
 				more = rr.More
 			}
 		}

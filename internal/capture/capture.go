@@ -206,6 +206,9 @@ type Fragment struct {
 	// OffsetFrom/OffsetTo: transcript byte range covered (0 when the
 	// messages came from hook fields rather than the transcript file).
 	OffsetFrom, OffsetTo int64
+	// TranscriptStats carries optional per-read parse counts from the hook
+	// client so the server can track capture health in sessions.meta.
+	TranscriptStats *harness.TranscriptStats
 }
 
 // Append stores a fragment (redacted again server-side) and returns the
@@ -213,7 +216,8 @@ type Fragment struct {
 // transcript offset) and sessions whose projects have extraction off are
 // skipped.
 func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Fragment) (int, error) {
-	if len(f.Messages) == 0 && f.OffsetTo == 0 {
+	hasStats := f.TranscriptStats != nil && (f.TranscriptStats.LinesRead > 0 || f.TranscriptStats.MessagesParsed > 0 || f.TranscriptStats.LinesSkipped > 0)
+	if len(f.Messages) == 0 && f.OffsetTo == 0 && !hasStats {
 		return 0, nil
 	}
 	if f.OffsetTo > 0 && f.OffsetTo <= sess.LastEventOffset {
@@ -238,6 +242,10 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 		}
 		evs = append(evs, store.SessionEvent{Role: role, Content: content, Tokens: tokens.Estimate(content), CreatedAt: now})
 	}
+	var mergedStats map[string]any
+	if hasStats {
+		mergedStats = mergeTranscriptStats(sess.Meta, f.TranscriptStats)
+	}
 	err := s.st.InTx(ctx, func(q *store.Q) error {
 		if len(evs) > 0 {
 			if _, err := q.AppendSessionEvents(ctx, sess.ID, evs); err != nil {
@@ -250,6 +258,15 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 			}
 			sess.LastEventOffset = f.OffsetTo
 		}
+		if mergedStats != nil {
+			if err := q.PatchSessionMeta(ctx, sess.ID, map[string]any{metaTranscriptStats: mergedStats}); err != nil {
+				return err
+			}
+			if sess.Meta == nil {
+				sess.Meta = map[string]any{}
+			}
+			sess.Meta[metaTranscriptStats] = mergedStats
+		}
 		return nil
 	})
 	if err != nil {
@@ -260,8 +277,51 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 
 // Meta keys used by the hook flow.
 const (
-	metaPendingPrompt = "pending_prompt"
+	metaPendingPrompt   = "pending_prompt"
+	metaTranscriptStats = "transcript_stats"
 )
+
+const maxSessionSkippedTypes = 50
+
+func mergeTranscriptStats(meta map[string]any, add *harness.TranscriptStats) map[string]any {
+	cur := store.ParseTranscriptStats(meta)
+	if add.LinesRead > 0 {
+		cur.LinesRead += add.LinesRead
+	}
+	if add.MessagesParsed > 0 {
+		cur.MessagesParsed += add.MessagesParsed
+	}
+	if add.LinesSkipped > 0 {
+		cur.LinesSkipped += add.LinesSkipped
+	}
+	if len(add.SkippedTypes) > 0 {
+		if cur.SkippedTypes == nil {
+			cur.SkippedTypes = map[string]int{}
+		}
+		for k, n := range add.SkippedTypes {
+			if n <= 0 {
+				continue
+			}
+			key := domain.TruncateRunes(strings.TrimSpace(k), 64)
+			if key == "" {
+				key = "<unknown>"
+			}
+			if _, exists := cur.SkippedTypes[key]; !exists && len(cur.SkippedTypes) >= maxSessionSkippedTypes {
+				key = "<other>"
+			}
+			cur.SkippedTypes[key] += n
+		}
+	}
+	out := map[string]any{
+		"lines_read":      cur.LinesRead,
+		"messages_parsed": cur.MessagesParsed,
+		"lines_skipped":   cur.LinesSkipped,
+	}
+	if len(cur.SkippedTypes) > 0 {
+		out["skipped_types"] = cur.SkippedTypes
+	}
+	return out
+}
 
 // RememberPrompt keeps the latest prompt so a turn end reported without a
 // transcript (http hooks, Codex --ephemeral) can still record it.
@@ -283,7 +343,12 @@ func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, 
 		if _, ok := sess.Meta[metaPendingPrompt]; ok {
 			_ = s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{metaPendingPrompt: nil})
 		}
-		return Fragment{Messages: in.Quipu.Messages, OffsetFrom: in.Quipu.OffsetFrom, OffsetTo: in.Quipu.OffsetTo}
+		return Fragment{
+			Messages:        in.Quipu.Messages,
+			OffsetFrom:      in.Quipu.OffsetFrom,
+			OffsetTo:        in.Quipu.OffsetTo,
+			TranscriptStats: in.Quipu.TranscriptStats,
+		}
 	}
 	var msgs []harness.Message
 	if p, ok := sess.Meta[metaPendingPrompt].(string); ok && p != "" {

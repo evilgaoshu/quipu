@@ -158,3 +158,111 @@ func TestReadTranscriptWithOptionsCodex(t *testing.T) {
 		t.Fatalf("codex head-only should not include trailing fatal error: %+v", rrHO.Messages)
 	}
 }
+
+func TestReadTranscriptStats(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "claude.jsonl")
+	lines := []string{
+		`{"type":"queue-operation","operation":"enqueue"}`,
+		`{"type":"user","message":{"role":"user","content":"Hello Quipu"}}`,
+		`{"type":"assistant","isMeta":true,"message":{"role":"assistant","content":"meta"}}`,
+		`{"type":"attachment","attachment":{"type":"hook"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}`,
+		`not-valid-json`,
+		``,
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rr, err := ReadTranscript(ClaudeCode, p, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr.Stats.LinesRead != 6 {
+		t.Fatalf("LinesRead = %d, want 6", rr.Stats.LinesRead)
+	}
+	if rr.Stats.MessagesParsed != 3 {
+		t.Fatalf("MessagesParsed = %d, want 3 (1 user + 1 text + 1 tool_use)", rr.Stats.MessagesParsed)
+	}
+	if rr.Stats.LinesSkipped != 4 {
+		t.Fatalf("LinesSkipped = %d, want 4", rr.Stats.LinesSkipped)
+	}
+	for typ, want := range map[string]int{
+		"queue-operation": 1,
+		"assistant:meta":  1,
+		"attachment":      1,
+		"<invalid_json>":  1,
+	} {
+		if got := rr.Stats.SkippedTypes[typ]; got != want {
+			t.Errorf("SkippedTypes[%q] = %d, want %d (all=%v)", typ, got, want, rr.Stats.SkippedTypes)
+		}
+	}
+}
+
+// TestRealTranscriptFixtures verifies that our parsers extract every user,
+// tool and assistant message from real (sanitized) transcripts produced by the
+// current CLI versions, and that TranscriptStats accurately counts skipped
+// plumbing lines.
+//
+// Captured CLI versions:
+//   - Claude Code: 2.1.334 (testdata/claude_code_2.1.334.jsonl)
+//   - Codex CLI:   0.173.0 (testdata/codex_0.173.0.jsonl)
+func TestRealTranscriptFixtures(t *testing.T) {
+	t.Run("claude-code 2.1.334", func(t *testing.T) {
+		rr, err := ReadTranscript(ClaudeCode, filepath.Join("testdata", "claude_code_2.1.334.jsonl"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr.Stats.LinesRead != 29 {
+			t.Fatalf("LinesRead = %d, want 29", rr.Stats.LinesRead)
+		}
+		if rr.Stats.MessagesParsed != 4 || len(rr.Messages) != 4 {
+			t.Fatalf("MessagesParsed = %d (len=%d), want 4: %+v", rr.Stats.MessagesParsed, len(rr.Messages), rr.Messages)
+		}
+		if rr.Stats.LinesSkipped != 25 {
+			t.Fatalf("LinesSkipped = %d, want 25 (skipped_types=%v)", rr.Stats.LinesSkipped, rr.Stats.SkippedTypes)
+		}
+		wantRoles := []string{"user", "tool", "tool", "assistant"}
+		wantSubstr := []string{"Run 'ls'", "[tool Bash] ls", "[tool result] hello.txt", "hello.txt"}
+		for i := range wantRoles {
+			if rr.Messages[i].Role != wantRoles[i] {
+				t.Errorf("msg[%d].Role = %q, want %q", i, rr.Messages[i].Role, wantRoles[i])
+			}
+			if !strings.Contains(rr.Messages[i].Content, wantSubstr[i]) {
+				t.Errorf("msg[%d].Content = %q, want substring %q", i, rr.Messages[i].Content, wantSubstr[i])
+			}
+		}
+		if rr.Stats.SkippedTypes["attachment"] == 0 || rr.Stats.SkippedTypes["queue-operation"] == 0 {
+			t.Errorf("expected skipped plumbing types in %v", rr.Stats.SkippedTypes)
+		}
+	})
+
+	t.Run("codex 0.173.0", func(t *testing.T) {
+		rr, err := ReadTranscript(Codex, filepath.Join("testdata", "codex_0.173.0.jsonl"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr.Stats.LinesRead != 25 {
+			t.Fatalf("LinesRead = %d, want 25", rr.Stats.LinesRead)
+		}
+		if rr.Stats.MessagesParsed != 5 || len(rr.Messages) != 5 {
+			t.Fatalf("MessagesParsed = %d (len=%d), want 5: %+v", rr.Stats.MessagesParsed, len(rr.Messages), rr.Messages)
+		}
+		if rr.Stats.LinesSkipped != 20 {
+			t.Fatalf("LinesSkipped = %d, want 20 (skipped_types=%v)", rr.Stats.LinesSkipped, rr.Stats.SkippedTypes)
+		}
+		wantRoles := []string{"user", "assistant", "tool", "tool", "assistant"}
+		wantSubstr := []string{"Run 'ls'", "ls", "[tool exec]", "hello.txt", "hello.txt"}
+		for i := range wantRoles {
+			if rr.Messages[i].Role != wantRoles[i] {
+				t.Errorf("msg[%d].Role = %q, want %q", i, rr.Messages[i].Role, wantRoles[i])
+			}
+			if !strings.Contains(rr.Messages[i].Content, wantSubstr[i]) {
+				t.Errorf("msg[%d].Content = %q, want substring %q", i, rr.Messages[i].Content, wantSubstr[i])
+			}
+		}
+		if rr.Stats.SkippedTypes["response_item:message:developer"] == 0 || rr.Stats.SkippedTypes["session_meta"] == 0 {
+			t.Errorf("expected skipped plumbing types in %v", rr.Stats.SkippedTypes)
+		}
+	})
+}

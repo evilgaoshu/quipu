@@ -507,6 +507,43 @@
     ]
   },
   {
+    "path": "quipu report",
+    "use": "report"
+  },
+  {
+    "path": "quipu report usage",
+    "use": "usage",
+    "flags": [
+      {
+        "name": "api-key",
+        "type": "string"
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "default": "markdown"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      },
+      {
+        "name": "project",
+        "type": "stringSlice",
+        "default": "[]"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      },
+      {
+        "name": "since",
+        "type": "string",
+        "default": "7d"
+      }
+    ]
+  },
+  {
     "path": "quipu restore",
     "use": "restore \u003cfile\u003e",
     "flags": [

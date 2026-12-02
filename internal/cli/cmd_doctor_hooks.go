@@ -106,6 +106,39 @@ func checkHookActivity(ctx context.Context, st *store.Store, d *doctor) {
 		WHERE status = 'failed' AND created_at > ?`, store.FormatTime(time.Now().Add(-7*24*time.Hour))).Scan(&failed, &lastErr); err == nil && failed > 0 {
 		d.report(levelWarn, "extraction", "%d failed extraction run(s) in the last 7 days; e.g. %s", failed, lastErr)
 	}
+	var noLLM int
+	if err := st.QueryRow(ctx, `SELECT COUNT(*) FROM extraction_runs
+		WHERE status = 'skipped' AND error LIKE '%no LLM%' AND created_at > ?`, store.FormatTime(time.Now().Add(-7*24*time.Hour))).Scan(&noLLM); err == nil && noLLM > 0 {
+		d.report(levelWarn, "extraction", "%d extraction run(s) skipped in the last 7 days because no LLM provider is configured", noLLM)
+	}
+	checkCaptureHealth(ctx, st, d)
+}
+
+func checkCaptureHealth(ctx context.Context, st *store.Store, d *doctor) {
+	sessions, err := st.RecentCaptureSessions(ctx, store.CaptureHealthFilter{
+		PerHarnessLimit: store.CaptureHealthRecentLimit,
+	})
+	if err != nil || len(sessions) == 0 {
+		return
+	}
+	health := store.EvaluateCaptureHealth(sessions, store.CaptureHealthRecentLimit)
+	alerted := map[string]bool{}
+	for _, al := range health.Alerts {
+		alerted[al.Harness] = true
+		d.report(levelWarn, "capture", "%s", al.Message)
+	}
+	for _, hh := range health.Harnesses {
+		if alerted[hh.Harness] {
+			continue
+		}
+		if hh.ParseRate != nil {
+			d.report(levelOK, "capture", "harness %s: %d/%d recent session(s) have fragments; transcript parse rate %.1f%% (%d messages / %d lines)",
+				hh.Harness, hh.SessionsWithFragments, hh.RecentSessions, *hh.ParseRate*100, hh.MessagesParsed, hh.LinesRead)
+		} else {
+			d.report(levelOK, "capture", "harness %s: %d/%d recent session(s) have fragments",
+				hh.Harness, hh.SessionsWithFragments, hh.RecentSessions)
+		}
+	}
 }
 
 // checkCodexTrust verifies that the trust hashes written by the installer

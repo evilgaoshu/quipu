@@ -304,6 +304,10 @@ The OAuth settings (`[oauth]` in `config.toml`) are listed in the
    `quipu login https://quipu.example.com` creates (or picks) the machine's
    agent through the browser and stores its key for the hooks; see
    [multiple machines](harness-setup.md#multiple-machines-and-a-remote-server).
+5. Run `quipu report usage --since 7d` (Experimental) once a week from your
+   workstation—or `quipu doctor` on the server—to verify that hooks are
+   capturing transcript fragments, extraction is not silently skipped, and the
+   review queue stays manageable.
 
 ## Backups and upgrades
 
