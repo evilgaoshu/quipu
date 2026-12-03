@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Suspense, useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { auth } from '../api/endpoints'
-import { qk, useMe, useReviewCount } from '../api/queries'
+import { qk, useHealth, useMe, useReviewCount } from '../api/queries'
 import { useI18n, type Lang, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
 import { useTheme, type ThemePref } from '../lib/theme'
@@ -83,9 +83,16 @@ function ProjectSwitcher() {
   )
 }
 
+function formatVersion(raw: string | undefined): string | null {
+  const v = raw?.trim()
+  if (!v) return null
+  return /^\d/.test(v) ? `v${v}` : v
+}
+
 export function Layout() {
   const { t } = useI18n()
   const me = useMe()
+  const health = useHealth()
   const pending = useReviewCount()
   const location = useLocation()
   const navigate = useNavigate()
@@ -118,6 +125,7 @@ export function Layout() {
   }
 
   const name = me.data?.user?.display_name || me.data?.principal.username || me.data?.principal.user_id || ''
+  const version = formatVersion(health.data?.version)
   const count = pending.data?.pending ?? 0
   const isAdmin = Boolean(me.data?.principal.is_admin)
   const nav: { to: string; key: MessageKey; badge?: string }[] = [
@@ -181,23 +189,34 @@ export function Layout() {
             </>
           ) : null}
         </nav>
-        <div className="sidebar-foot">
+        {version ? (
+          <div className="sidebar-foot">
+            <span className="sidebar-version" title={`${t('app.name')} ${version}`} data-testid="sidebar-version">
+              {version}
+            </span>
+          </div>
+        ) : null}
+      </aside>
+      <div className="shell-body">
+        <header className="topbar">
           <Preferences />
           <div className="user">
-            <span className="user-name" title={t('shell.signedInAs', { name })}>
-              {name}
-            </span>
+            {name ? (
+              <span className="user-name" title={t('shell.signedInAs', { name })}>
+                {name}
+              </span>
+            ) : null}
             <button type="button" className="btn btn-sm btn-ghost" onClick={signOut}>
               {t('shell.signOut')}
             </button>
           </div>
-        </div>
-      </aside>
-      <main id="main" ref={mainRef} tabIndex={-1} className="main">
-        <Suspense fallback={<Loading />}>
-          <Outlet />
-        </Suspense>
-      </main>
+        </header>
+        <main id="main" ref={mainRef} tabIndex={-1} className="main">
+          <Suspense fallback={<Loading />}>
+            <Outlet />
+          </Suspense>
+        </main>
+      </div>
     </div>
   )
 }

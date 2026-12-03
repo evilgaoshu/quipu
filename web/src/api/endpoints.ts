@@ -41,6 +41,7 @@ import type {
   DomainReview,
   Grant,
   GrantEntry,
+  HealthStatus,
   IndexStatus,
   LoginChallenge,
   LoginRequest,
@@ -154,6 +155,26 @@ export const demo = {
         return { enabled: false }
       }
       throw e
+    }
+  },
+}
+
+// ---- health ---------------------------------------------------------------
+
+export const health = {
+  /** Public: returns server health and build version from GET /healthz. */
+  async get(): Promise<HealthStatus | null> {
+    try {
+      return await request<HealthStatus>('GET', '/healthz', { skipAuthRedirect: true, skipReauth: true })
+    } catch (e) {
+      // 503 degraded still returns the HealthStatus JSON body (including version).
+      if (e && typeof e === 'object' && 'body' in e) {
+        const b = (e as { body?: unknown }).body
+        if (b && typeof b === 'object' && typeof (b as { version?: unknown }).version === 'string') {
+          return b as HealthStatus
+        }
+      }
+      return null
     }
   },
 }

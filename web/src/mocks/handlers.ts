@@ -97,6 +97,12 @@ export function createHandlers(ctx: Ctx) {
     ...createMFAHandlers({ db, route }),
     ...createSessionHandlers({ db, route }),
 
+    // ---- health -------------------------------------------------------------
+    http.get(
+      '/healthz',
+      route(() => HttpResponse.json({ status: 'ok', version: db.version, api_version: '1', db: 'ok' }), { public: true }),
+    ),
+
     // ---- demo ---------------------------------------------------------------
     http.get(
       '/v1/demo',

@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { en } from '../i18n/en'
 import { zh } from '../i18n/zh'
-import { resetDB, testDB } from './server'
+import { resetDB, server, testDB } from './server'
 import { currentLocation, renderApp } from './utils'
 
 describe('login', () => {
@@ -82,6 +83,44 @@ describe('shell', () => {
     await user.selectOptions(screen.getByLabelText('语言'), 'en')
     expect(await screen.findByRole('heading', { name: 'Memories' })).toBeInTheDocument()
     expect(document.documentElement.lang).toBe('en')
+  })
+
+  it('places language, theme, username, and sign-out in the top bar and version in the sidebar footer', async () => {
+    renderApp('/memories')
+    const header = await screen.findByRole('banner')
+    const sidebar = screen.getByRole('complementary')
+
+    expect(within(header).getByLabelText('Language')).toBeInTheDocument()
+    expect(within(header).getByLabelText('Theme')).toBeInTheDocument()
+    expect(within(header).getByText('Admin')).toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+
+    expect(within(sidebar).queryByLabelText('Language')).toBeNull()
+    expect(within(sidebar).queryByLabelText('Theme')).toBeNull()
+    expect(within(sidebar).queryByRole('button', { name: 'Sign out' })).toBeNull()
+    expect(await within(sidebar).findByTestId('sidebar-version')).toHaveTextContent('v1.0.0')
+  })
+
+  it('formats non-numeric versions and still shows version on degraded healthz', async () => {
+    server.use(
+      http.get('/healthz', () =>
+        HttpResponse.json({ status: 'degraded', version: 'dev', api_version: '1', db: 'unavailable' }, { status: 503 }),
+      ),
+    )
+    renderApp('/memories')
+    const sidebar = await screen.findByRole('complementary')
+    expect(await within(sidebar).findByTestId('sidebar-version')).toHaveTextContent('dev')
+  })
+
+  it('omits the version footer cleanly when /healthz is unavailable', async () => {
+    server.use(http.get('/healthz', () => HttpResponse.error()))
+    renderApp('/memories')
+    await screen.findByRole('heading', { name: 'Memories' })
+    const sidebar = screen.getByRole('complementary')
+    await waitFor(() => {
+      expect(within(sidebar).queryByTestId('sidebar-version')).toBeNull()
+    })
+    expect(sidebar.textContent).not.toContain('undefined')
   })
 
   it('has a complete Chinese dictionary with matching placeholders', () => {

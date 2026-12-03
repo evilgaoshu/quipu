@@ -2,11 +2,12 @@
 // them; shared reads live here.
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { agents, auth, demo, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
+import { agents, auth, demo, health, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
 import type { MemoryFilters, ReviewStatus, StatsParams } from './types'
 
 export const qk = {
   demo: ['demo'] as const,
+  health: ['health'] as const,
   me: ['me'] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
@@ -46,6 +47,10 @@ export const qk = {
 
 export function useDemo() {
   return useQuery({ queryKey: qk.demo, queryFn: demo.status, staleTime: 5 * 60_000, retry: false })
+}
+
+export function useHealth() {
+  return useQuery({ queryKey: qk.health, queryFn: health.get, staleTime: 5 * 60_000, retry: false })
 }
 
 export function useMe() {
