@@ -77,6 +77,7 @@ func TestAntigravityProjectScope(t *testing.T) {
 	home := t.TempDir()
 	o := opts(t, harness.Antigravity, home)
 	o.Scope, o.ProjectDir = ScopeProject, filepath.Join(home, "proj")
+	o.APIKey = "qp_never_write_to_project"
 	p, err := Install(o)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +85,9 @@ func TestAntigravityProjectScope(t *testing.T) {
 	d := p.Diff()
 	if !strings.Contains(d, filepath.Join("proj", ".agents", "hooks.json")) || !strings.Contains(d, filepath.Join("proj", ".agents", "mcp_config.json")) {
 		t.Fatalf("diff:\n%s", d)
+	}
+	if strings.Contains(d, "qp_never_write_to_project") {
+		t.Fatalf("project-scoped antigravity config leaked literal API key:\n%s", d)
 	}
 }
 

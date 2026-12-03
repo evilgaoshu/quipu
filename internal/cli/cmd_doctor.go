@@ -16,6 +16,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/buildinfo"
 	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/hook"
+	"github.com/evilgaoshu/quipu/internal/install"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -98,7 +99,26 @@ func runDoctor(ctx context.Context, g *globalFlags, d *doctor) {
 	checkBackup(ctx, cfg, d)
 	checkRetrieval(ctx, cfg, d)
 	checkHooks(ctx, cfg, d)
+	checkService(cfg, d)
 	checkServer(ctx, cfg, d)
+}
+
+func checkService(cfg *config.Config, d *doctor) {
+	if !install.IsLocalURL(cfg.ServerURL()) {
+		return
+	}
+	st := inspectUserService(serviceFlags{})
+	if !st.Supported {
+		return
+	}
+	switch {
+	case st.Installed && st.Active:
+		d.report(levelOK, "service", "running (%s: %s)", st.Kind, st.Path)
+	case st.Installed:
+		d.report(levelWarn, "service", "installed (%s) but not running; start it with `quipu service install`", st.Path)
+	default:
+		d.report(levelInfo, "service", "not installed (run `quipu service install` to keep Quipu running in the background)")
+	}
 }
 
 func checkDatabase(ctx context.Context, cfg *config.Config, d *doctor) {
@@ -167,33 +187,56 @@ func checkDatabase(ctx context.Context, cfg *config.Config, d *doctor) {
 
 func checkServer(ctx context.Context, cfg *config.Config, d *doctor) {
 	base := cfg.ServerURL()
+	clientSt, _ := hook.LoadSettings(cfg.Home, os.Getenv)
+	manifests := loadInstallManifests(cfg.Home)
+	hasClients := len(manifests) > 0 || clientSt.Key != "" || inspectUserService(serviceFlags{}).Installed
+
 	client := &http.Client{Timeout: 2 * time.Second}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
 	resp, err := client.Do(req)
 	if err != nil {
-		d.report(levelInfo, "server", "not reachable at %s (start it with `quipu serve`)", base)
+		if hasClients {
+			d.report(levelWarn, "server", "not reachable at %s — hooks cannot reach the server and will fail open (start it with `quipu service install` or `quipu serve`)", base)
+		} else {
+			d.report(levelInfo, "server", "not reachable at %s (start it with `quipu service install` or `quipu serve`)", base)
+		}
 		return
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		d.report(levelWarn, "server", "%s/healthz returned %s", base, resp.Status)
+		d.report(levelWarn, "server", "%s/healthz returned %s (hooks cannot reach a healthy server)", base, resp.Status)
 		return
 	}
 	d.report(levelOK, "server", "running at %s", base)
 
+	// Verify the server URL that hooks actually target when it differs from config.toml.
+	hookTarget := base
+	if clientSt.URL != "" && strings.TrimRight(clientSt.URL, "/") != strings.TrimRight(base, "/") {
+		hookTarget = strings.TrimRight(clientSt.URL, "/")
+		hreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, hookTarget+"/healthz", nil)
+		hresp, herr := client.Do(hreq)
+		if herr != nil {
+			d.report(levelWarn, "hook", "hooks target %s which is not reachable (hooks will fail open): %v", hookTarget, herr)
+			return
+		}
+		hresp.Body.Close()
+		if hresp.StatusCode != http.StatusOK {
+			d.report(levelWarn, "hook", "hooks target %s/healthz returned %s", hookTarget, hresp.Status)
+			return
+		}
+	}
+
 	key := cfg.Client.APIKey
 	keySource := ""
-	if key == "" {
-		if st, err := hook.LoadSettings(cfg.Home, os.Getenv); err == nil && st.Key != "" {
-			key = st.Key
-			keySource = hook.ClientConfigPath(cfg.Home)
-		}
+	if key == "" && clientSt.Key != "" {
+		key = clientSt.Key
+		keySource = hook.ClientConfigPath(cfg.Home)
 	}
 	if key == "" {
 		d.report(levelInfo, "api key", "QUIPU_API_KEY not set and no key in client.toml; skipping authentication check")
 		return
 	}
-	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/auth/me", nil)
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, hookTarget+"/v1/auth/me", nil)
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -224,7 +267,11 @@ func checkServer(ctx context.Context, cfg *config.Config, d *doctor) {
 		return
 	}
 	if keySource != "" {
-		d.report(levelOK, "api key", "valid for agent %q (user %s) via %s (export QUIPU_API_KEY for MCP / HTTP hooks)", body.Principal.AgentName, body.Principal.Username, keySource)
+		if manifestsNeedKeyEnv(manifests) {
+			d.report(levelOK, "api key", "valid for agent %q (user %s) via %s (export QUIPU_API_KEY for MCP / HTTP hooks)", body.Principal.AgentName, body.Principal.Username, keySource)
+		} else {
+			d.report(levelOK, "api key", "valid for agent %q (user %s) via %s (hooks and stdio MCP can reach %s)", body.Principal.AgentName, body.Principal.Username, keySource, hookTarget)
+		}
 	} else {
 		d.report(levelOK, "api key", "valid for agent %q (user %s)", body.Principal.AgentName, body.Principal.Username)
 	}

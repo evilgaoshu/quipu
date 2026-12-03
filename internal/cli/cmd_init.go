@@ -38,6 +38,7 @@ const (
 	envInitLLMModel   = "QUIPU_INIT_LLM_MODEL"
 	envInitEmbedModel = "QUIPU_INIT_EMBEDDING_MODEL"
 	envInitExtractor  = "QUIPU_INIT_EXTRACTOR"
+	envInitService    = "QUIPU_INIT_SERVICE"
 )
 
 // initLookPath locates local harness CLIs (overridden in tests).
@@ -61,6 +62,7 @@ type initFlags struct {
 	embedDim       int
 	skipTest       bool
 	extractor      string
+	service        bool
 }
 
 func newInitCmd(g *globalFlags) *cobra.Command {
@@ -96,10 +98,11 @@ variables; nothing is asked when standard input is not a terminal or with
   QUIPU_INIT_LLM_MODEL        chat model for extraction        (--llm-model)
   QUIPU_INIT_EMBEDDING_MODEL  embedding model                  (--embedding-model)
   QUIPU_INIT_EXTRACTOR        server | auto | client           (--extractor; Experimental, may change in 1.x)
+  QUIPU_INIT_SERVICE          true | false                     (--service; install & start user service; Experimental, may change in 1.x)
 
 Examples:
-  # Zero extra API keys (uses your local Claude Code / Codex subscription; Experimental)
-  quipu init --non-interactive --provider none --extractor auto
+  # Zero extra API keys + background service (uses your local Claude Code / Codex subscription; Experimental)
+  quipu init --non-interactive --provider none --extractor auto --service
 
   # Platform provider (OpenAI-compatible or Gemini)
   QUIPU_ADMIN_PASSWORD=... QUIPU_INIT_API_KEY=... quipu init --non-interactive \
@@ -122,6 +125,7 @@ Examples:
 	fl.IntVar(&f.embedDim, "embedding-dim", 0, "embedding dimension (default: known per model, 768 for Gemini)")
 	fl.BoolVar(&f.skipTest, "skip-provider-test", false, "do not call the provider once to check the settings")
 	fl.StringVar(&f.extractor, "extractor", "", "where session extraction runs: server, auto or client; \"auto\" uses your local claude/codex CLI when no LLM provider is configured (default $"+envInitExtractor+"; Experimental, may change in 1.x)")
+	fl.BoolVar(&f.service, "service", false, "install and start Quipu as a background user service via systemd/launchd (in interactive mode, init asks by default; also $"+envInitService+"; Experimental, may change in 1.x)")
 	return cmd
 }
 
@@ -151,7 +155,14 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	if err != nil {
 		return err
 	}
-	defer a.Close()
+	closed := false
+	closeApp := func() {
+		if !closed {
+			closed = true
+			_ = a.Close()
+		}
+	}
+	defer closeApp()
 
 	if f.username == "" {
 		f.username = osUsername()
@@ -186,6 +197,13 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 			providerLines[i] = strings.Replace(providerLines[i], "(no automatic extraction)", "(using client-side extraction)", 1)
 		}
 	}
+	// Close the local DB handle before optionally launching the background service.
+	closeApp()
+
+	serviceLine, serviceRunning, err := initService(ctx, out, g, cfg, f, cmd.Flags().Changed("service"), pr, os.Getenv)
+	if err != nil {
+		return err
+	}
 
 	status := func(created bool) string {
 		if created {
@@ -206,10 +224,18 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	if extractorLine != "" {
 		fmt.Fprintln(out, extractorLine)
 	}
+	if serviceLine != "" {
+		fmt.Fprintln(out, serviceLine)
+	}
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next:")
-	fmt.Fprintf(out, "  quipu serve                                 # Web UI, REST and MCP on %s\n", cfg.ServerURL())
-	fmt.Fprintln(out, "  quipu install claude-code --create-agent    # in another terminal: hooks + MCP for Claude Code")
+	if serviceRunning {
+		fmt.Fprintln(out, "  quipu install claude-code    # connect Claude Code (or: codex, gemini-cli)")
+		fmt.Fprintln(out, "  quipu doctor                 # verify service, hooks and MCP")
+	} else {
+		fmt.Fprintf(out, "  quipu serve                  # Web UI, REST and MCP on %s (or: quipu service install)\n", cfg.ServerURL())
+		fmt.Fprintln(out, "  quipu install claude-code    # connect Claude Code (or: codex, gemini-cli)")
+	}
 	return nil
 }
 
@@ -664,4 +690,88 @@ func initExtractor(
 			pr.Say("Please answer y or n.")
 		}
 	}
+}
+
+// initService installs and starts the user background service (systemd /
+// launchd) when requested via --service / QUIPU_INIT_SERVICE, or by asking in
+// interactive mode (default yes).
+func initService(
+	ctx context.Context,
+	out io.Writer,
+	g *globalFlags,
+	cfg *config.Config,
+	f initFlags,
+	flagChanged bool,
+	pr prompter,
+	getenv func(string) string,
+) (summaryLine string, running bool, err error) {
+	want := false
+	explicit := false
+	if flagChanged {
+		want = f.service
+		explicit = true
+	} else if raw := strings.TrimSpace(getenv(envInitService)); raw != "" {
+		b, perr := strconv.ParseBool(raw)
+		if perr != nil {
+			return "", false, fmt.Errorf("%s=%q: want true or false", envInitService, raw)
+		}
+		want = b
+		explicit = true
+	}
+
+	if explicit && !want {
+		return "", false, nil
+	}
+
+	if !explicit {
+		if pr == nil {
+			return "", false, nil
+		}
+		st := inspectUserService(serviceFlags{})
+		if !st.Supported {
+			return "", false, nil
+		}
+		if probeServerHealth(ctx, cfg.ServerURL()) {
+			if st.Installed && st.Active {
+				return fmt.Sprintf("%-15s running at %s (%s)", "Service:", cfg.ServerURL(), st.Kind), true, nil
+			}
+			return fmt.Sprintf("%-15s already running at %s", "Service:", cfg.ServerURL()), true, nil
+		}
+		pr.Say("")
+		q := fmt.Sprintf("Install and start Quipu as a background service (%s)? (y/n)", st.Kind)
+		for {
+			ans, askErr := pr.Ask(q, "y")
+			if errors.Is(askErr, io.EOF) {
+				return "", false, nil
+			}
+			if askErr != nil {
+				return "", false, askErr
+			}
+			switch strings.ToLower(strings.TrimSpace(ans)) {
+			case "y", "yes":
+				want = true
+			case "n", "no":
+				return "", false, nil
+			default:
+				pr.Say("Please answer y or n.")
+				continue
+			}
+			break
+		}
+	}
+
+	if !want {
+		return "", false, nil
+	}
+	res, err := installUserService(ctx, out, g, serviceFlags{}, true)
+	if err != nil {
+		return "", false, err
+	}
+	if res.Started && res.Reachable {
+		return fmt.Sprintf("%-15s running at %s (%s: %s)", "Service:", res.ServerURL, res.Kind, res.Path), true, nil
+	}
+	if res.Started {
+		return fmt.Sprintf("%-15s started (%s: %s; run `quipu doctor` to verify)", "Service:", res.Kind, res.Path), true, nil
+	}
+	return fmt.Sprintf("%-15s written to %s (not started automatically; see warning above)", "Service:", res.Path), false, nil
 }

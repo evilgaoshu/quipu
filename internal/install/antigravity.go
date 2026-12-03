@@ -77,7 +77,7 @@ func planAntigravity(o *Options, remove bool) (*Plan, error) {
 	if doc.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
-	p.add(hooksPath, before, after, fileMode(hooksPath, 0o644))
+	p.add(hooksPath, before, after, fileMode(hooksPath, defaultFileMode(o, 0o644)))
 
 	mb, err := readFile(mcpPath)
 	if err != nil {
@@ -87,12 +87,16 @@ func planAntigravity(o *Options, remove bool) (*Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", mcpPath, err)
 	}
+	// Never write a literal API key into a project-scoped (git-tracked) file.
 	auth := ""
-	if o.APIKey != "" {
-		auth = "Bearer " + o.APIKey
-	} else if a := existingBearer(mdoc); a != "" {
-		auth = a // keep the key written by an earlier install
-	} else {
+	if o.Scope == ScopeUser {
+		if o.APIKey != "" {
+			auth = "Bearer " + o.APIKey
+		} else if a := existingBearer(mdoc); a != "" {
+			auth = a // keep the key written by an earlier install
+		}
+	}
+	if auth == "" {
 		auth = "Bearer ${" + o.KeyEnv + "}"
 	}
 	srv := NewObject()
@@ -111,12 +115,15 @@ func planAntigravity(o *Options, remove bool) (*Plan, error) {
 	if mdoc.Len() == 0 && (mb == nil || remove) {
 		mafter = nil
 	}
-	// The file may hold a literal key.
-	p.add(mcpPath, mb, mafter, 0o600)
+	if o.Scope == ScopeUser {
+		p.add(mcpPath, mb, mafter, 0o600)
+	} else {
+		p.add(mcpPath, mb, mafter, fileMode(mcpPath, 0o644))
+	}
 
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: []string{hooksPath, mcpPath},
-			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin}
+			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, MCPAuth: o.EffectiveMCPAuth(), HookMode: HookModeCommand}
 		p.Notes = append(p.Notes,
 			"Antigravity support follows its documentation and has not been tested against a real install yet.",
 			"Antigravity has no prompt or session-end hook: memories are injected at session start only (search on demand with the memory_search tool), turns are reported on Stop, and extraction runs when enough has accumulated or after 30 minutes of inactivity.")

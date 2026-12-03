@@ -39,8 +39,7 @@ const (
 
 // Hook modes for Claude Code (the only harness with http hooks).
 const (
-	// HookModeAuto: http hooks for injection when the server is local,
-	// command hooks otherwise; reports always use command hooks.
+	// HookModeAuto: command hooks (reading client.toml, no env var needed).
 	HookModeAuto    = "auto"
 	HookModeCommand = "command"
 	HookModeHTTP    = "http"
@@ -81,9 +80,11 @@ type Options struct {
 	// cannot read it from the environment (Antigravity documents no
 	// variable expansion in headers, so the key is written literally).
 	APIKey string
-	// MCPAuth is how the harness authenticates to /mcp: "key" (default,
-	// Bearer API key from KeyEnv) or "oauth" (no Authorization header: the
-	// harness discovers Quipu's authorization server and signs in itself).
+	// MCPAuth is how the harness authenticates to /mcp:
+	//   - "auto" (default): "stdio" for local claude-code/codex, else "key"
+	//   - "stdio": `quipu mcp stdio` proxy reading client.toml (Experimental)
+	//   - "key": Streamable HTTP with Bearer API key from KeyEnv
+	//   - "oauth": Streamable HTTP without Authorization header (OAuth 2.1)
 	MCPAuth string
 	// Now stamps backups (tests).
 	Now func() time.Time
@@ -147,13 +148,16 @@ func (o *Options) defaults() error {
 	}
 	switch o.MCPAuth {
 	case "":
-		o.MCPAuth = MCPAuthKey
-	case MCPAuthKey, MCPAuthOAuth:
+		o.MCPAuth = MCPAuthAuto
+	case MCPAuthAuto, MCPAuthStdio, MCPAuthKey, MCPAuthOAuth:
 	default:
-		return fmt.Errorf("mcp auth %q: want key|oauth", o.MCPAuth)
+		return fmt.Errorf("mcp auth %q: want auto|stdio|key|oauth", o.MCPAuth)
 	}
 	if o.MCPAuth == MCPAuthOAuth && o.Harness == harness.Antigravity {
 		return errors.New("--mcp-auth oauth is not supported for antigravity (its documentation describes no OAuth for MCP); use an API key")
+	}
+	if o.MCPAuth == MCPAuthStdio && o.Harness != harness.ClaudeCode && o.Harness != harness.Codex {
+		return fmt.Errorf("--mcp-auth stdio is currently supported for claude-code and codex (got %s)", o.Harness)
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -163,12 +167,62 @@ func (o *Options) defaults() error {
 
 // MCP authentication modes (Options.MCPAuth).
 const (
+	MCPAuthAuto  = "auto"
+	MCPAuthStdio = "stdio"
 	MCPAuthKey   = "key"
 	MCPAuthOAuth = "oauth"
 )
 
+// EffectiveMCPAuth resolves MCPAuthAuto to a concrete mode for the harness and server.
+func (o *Options) EffectiveMCPAuth() string {
+	m := o.MCPAuth
+	if m == "" || m == MCPAuthAuto {
+		if (o.Harness == harness.ClaudeCode || o.Harness == harness.Codex) && IsLocalURL(o.ServerURL) {
+			return MCPAuthStdio
+		}
+		return MCPAuthKey
+	}
+	return m
+}
+
+// EffectiveHookMode resolves HookModeAuto to a concrete hook mode for Claude Code.
+func (o *Options) EffectiveHookMode() string {
+	if o.HookMode == HookModeHTTP {
+		return HookModeHTTP
+	}
+	return HookModeCommand
+}
+
+// NeedsKeyEnv reports whether the installed configuration references KeyEnv in
+// the environment (true for key-auth HTTP MCP or Claude Code HTTP hooks).
+func (o *Options) NeedsKeyEnv() bool {
+	if o.Harness == harness.ClaudeCode && o.EffectiveHookMode() == HookModeHTTP {
+		return true
+	}
+	if o.Harness == harness.Antigravity && o.Scope == ScopeUser && o.APIKey != "" {
+		return false
+	}
+	return o.EffectiveMCPAuth() == MCPAuthKey
+}
+
 // oauthMCP reports whether the MCP entry is written without a key.
-func (o *Options) oauthMCP() bool { return o.MCPAuth == MCPAuthOAuth }
+func (o *Options) oauthMCP() bool { return o.EffectiveMCPAuth() == MCPAuthOAuth }
+
+// stdioMCP reports whether the MCP entry uses `quipu mcp stdio`.
+func (o *Options) stdioMCP() bool { return o.EffectiveMCPAuth() == MCPAuthStdio }
+
+// mcpStdioArgs returns the argument list for `quipu mcp stdio`.
+func mcpStdioArgs(o *Options) []string {
+	return []string{"mcp", "stdio", "--harness", string(o.Harness)}
+}
+
+// defaultFileMode returns 0600 for user-scope files and projectDef for project-scope files.
+func defaultFileMode(o *Options, projectDef os.FileMode) os.FileMode {
+	if o.Scope == ScopeUser {
+		return 0o600
+	}
+	return projectDef
+}
 
 // Change is one file to write (or delete when After is nil).
 type Change struct {
@@ -196,6 +250,8 @@ type Manifest struct {
 	AddedMCP  bool      `json:"added_mcp"`
 	ServerURL string    `json:"server_url"`
 	QuipuBin  string    `json:"quipu_bin"`
+	MCPAuth   string    `json:"mcp_auth,omitempty"`
+	HookMode  string    `json:"hook_mode,omitempty"`
 	TrustKeys []string  `json:"trust_keys,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -477,8 +533,8 @@ func shortHash(s string) string {
 	return fmt.Sprintf("%08x", h)
 }
 
-// isLocalURL reports loopback server URLs.
-func isLocalURL(raw string) bool {
+// IsLocalURL reports loopback server URLs.
+func IsLocalURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
@@ -486,3 +542,5 @@ func isLocalURL(raw string) bool {
 	h := u.Hostname()
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
+
+func isLocalURL(raw string) bool { return IsLocalURL(raw) }

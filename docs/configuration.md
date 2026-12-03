@@ -269,6 +269,7 @@ The model names are examples; use any chat or embedding model your provider offe
 | `--embedding-dim` | | Embedding dimension for models Quipu does not know. |
 | `--skip-provider-test` | | Do not call the provider once after saving. |
 | `--extractor` | `QUIPU_INIT_EXTRACTOR` | **Experimental (may change in 1.x).** Write `[capture].extractor` (`server`, `auto`, or `client`) to `config.toml`. In interactive mode, choosing `--provider none` (or `none` at the prompt) while `claude` or `codex` is on `PATH` offers to set `extractor = "auto"` (default yes); non-interactive runs keep the global default `server` unless `--extractor` is passed. |
+| `--service` | `QUIPU_INIT_SERVICE` | **Experimental (may change in 1.x).** Install and start Quipu as a background user service (`systemd` on Linux, `launchd` on macOS), reusing `quipu service install`. In interactive mode, `quipu init` asks at the end (default yes); non-interactive runs skip it unless `--service` / `QUIPU_INIT_SERVICE=true` is set. |
 | `--non-interactive` | | Never prompt. |
 
 ```sh
@@ -291,7 +292,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_ADMIN_USER` | `quipu serve --init` | Admin username for container setups (default `admin`). |
 | `QUIPU_ADMIN_PASSWORD`, `QUIPU_ADMIN_PASSWORD_FILE` | `quipu init`, `quipu serve --init` | Admin password, applied only while the admin has none. |
 | `QUIPU_ADMIN_PASSWORD_TEMPORARY` | `quipu init`, `quipu serve --init` | `false` keeps the admin password from standard input or the variables above; by default it must be changed at the first Web sign-in (`quipu init --temporary-password`). |
-| `QUIPU_API_KEY` | harnesses, hook client | Agent API key. The MCP entries written by `quipu install` read it from the harness's environment; the hook client falls back to `client.toml`. |
+| `QUIPU_API_KEY` | harnesses, hook client, `quipu mcp stdio` | Agent API key override. Local `claude-code` and `codex` installs read `client.toml` via `quipu hook` and `quipu mcp stdio` without needing `QUIPU_API_KEY`; `--mcp-auth key`, `--hook-mode http`, and other harnesses read it from the environment. |
 | `QUIPU_URL`, `QUIPU_SERVER_URL` | hook client, Claude Code plugin | Server URL (default `http://127.0.0.1:7737`). |
 | `QUIPU_PROFILE` | hook client, `quipu install` | Use this `client.toml` profile instead of the current one. |
 | `QUIPU_HOOK_TIMEOUT` | hook client | One timeout for every hook call (defaults: 2 s for injection, 5 s for reporting). |

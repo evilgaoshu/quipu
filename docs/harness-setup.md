@@ -18,25 +18,27 @@ Quipu plugs into coding-agent harnesses in two ways:
 
 ## Before you start
 
-1. A running server: `quipu init` once, then `quipu serve` (default `http://127.0.0.1:7737`).
+1. A running server: `quipu init` once (in a terminal, it offers to install and start Quipu as a background user service via `systemd`/`launchd`, default yes; or pass `--service` / run `quipu service install` / `quipu serve`, default `http://127.0.0.1:7737`).
 2. Extraction & search:
-   - **Zero extra API keys (Experimental, may change in 1.x):** if you already have `claude` or `codex` signed in locally, run `quipu init --provider none --extractor auto` (or confirm the interactive prompt during `quipu init`). Report hooks (`Stop`, `PreCompact`, `SessionEnd`) always run as local `quipu hook` command hooks and automatically launch `quipu extract-worker` in the background; without an embedding provider, retrieval uses FTS5 keyword search.
-   - **Platform providers (optional):** configure an LLM provider for server-side extraction and an embedding provider for semantic retrieval (asked by `quipu init`, or in the Web UI settings, or `[llm]` / `[embedding]` in `~/.quipu/config.toml`; see [configuration.md](configuration.md)). `quipu doctor` reports the effective extractor mode, local CLI availability, and the latest extraction run.
-3. An agent and API key for the harness. The simplest way, on the machine where the server runs:
+   - **Zero extra API keys (Experimental, may change in 1.x):** if you already have `claude` or `codex` signed in locally, run `quipu init --non-interactive --provider none --extractor auto --service` (or confirm the interactive prompts during `quipu init`). Report hooks (`Stop`, `PreCompact`, `SessionEnd`) always run as local `quipu hook` command hooks and automatically launch `quipu extract-worker` in the background; without an embedding provider, retrieval uses FTS5 keyword search.
+   - **Platform providers (optional):** configure an LLM provider for server-side extraction and an embedding provider for semantic retrieval (asked by `quipu init`, or in the Web UI settings, or `[llm]` / `[embedding]` in `~/.quipu/config.toml`; see [configuration.md](configuration.md)). `quipu doctor` reports the background service, server/hook connectivity, effective extractor mode, local CLI availability, and the latest extraction run.
+3. Connect your harness:
 
    ```sh
-   quipu install claude-code --create-agent
+   quipu install claude-code    # or: quipu install codex
    ```
 
-   This creates an agent named `claude-code@<hostname>` with `read, inject, write, update` on your personal projects, stores its key in `~/.quipu/client.toml` (mode 0600, under `[keys]`, one key per harness) and prints it once. If the server runs elsewhere, run `quipu login <server-url>` first (see [Multiple machines](#multiple-machines-and-a-remote-server)), or create the agent in the Web UI (or with `quipu agent create`) and pass `--api-key qp_...`.
+   On a local setup where `~/.quipu/quipu.db` exists and no key is saved for that harness yet, `quipu install` automatically creates an agent named `<harness>@<hostname>` with `read, inject, write, update` on your personal projects and stores its key in `~/.quipu/client.toml` (mode `0600`, under `[keys]`, one key per harness). For local `claude-code` and `codex`, MCP defaults to `quipu mcp stdio` (Experimental, may change in 1.x) and all hooks default to `quipu hook` command hooks — **no API keys appear in harness or project files, and no `QUIPU_API_KEY` environment variable is needed**.
 
-4. Export the key where you start the harness. The MCP connection (and Claude Code's http hook) read it from the environment:
+   If the server runs elsewhere (team or remote VPS), run `quipu login <server-url>` first (see [Multiple machines](#multiple-machines-and-a-remote-server)), or create the agent in the Web UI (or with `quipu agent create`) and pass `--api-key qp_...`.
+
+4. Environment variables (only needed for `--mcp-auth key` or `--hook-mode http`, or other harnesses like Gemini CLI / Cursor):
 
    ```sh
    export QUIPU_API_KEY=qp_...
    ```
 
-   The command hooks also find it in `~/.quipu/client.toml`. Use `--key-env NAME` if you want a different variable name.
+   Use `--key-env NAME` if you want a different variable name. Project-scoped files (`.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.agents/mcp_config.json`) never contain literal API keys.
 
 Every install is idempotent and merges into your existing configuration. Each file that changes is backed up next to itself as `<file>.quipu-backup-<time>`. Add `--dry-run` to see the diff without writing anything, and `quipu uninstall <harness>` removes exactly what Quipu added.
 
@@ -48,7 +50,7 @@ Common flags:
 | `--server URL` | Server URL (default: `client.toml`'s `server_url`, then `server.public_url`, then the listen address). |
 | `--approve-writes` | Also pre-approve `memory_add`, `memory_update` and `memory_archive`. Read-only tools are always pre-approved. |
 | `--create-agent`, `--agent-name`, `--api-key` | See above. |
-| `--mcp-auth key\|oauth` | `key` (default): the MCP entry sends `Authorization: Bearer ${QUIPU_API_KEY}`. `oauth`: no key in the MCP entry; the harness signs in to Quipu with OAuth itself ([OAuth](#oauth)). Not for Antigravity. |
+| `--mcp-auth auto\|stdio\|key\|oauth` | `auto` (default): `stdio` (`quipu mcp stdio`, Experimental) for local `claude-code` / `codex`, `key` otherwise. `stdio`: run `quipu mcp stdio` reading `client.toml` (no env var, `claude-code`/`codex`). `key`: Streamable HTTP with `Authorization: Bearer ${QUIPU_API_KEY}`. `oauth`: no key in the MCP entry; the harness signs in with OAuth ([OAuth](#oauth)). |
 | `--dry-run` | Print the diff only. |
 
 ## Claude Code
@@ -60,15 +62,15 @@ quipu install claude-code            # or --scope project
 Writes:
 
 - `~/.claude/settings.json`: hooks for `SessionStart`, `UserPromptSubmit`, `Stop`, `PreCompact` and `SessionEnd`, plus `permissions.allow` entries for the Quipu MCP tools.
-- `~/.claude.json`: the `quipu` MCP server (`type: http`, `Authorization: Bearer ${QUIPU_API_KEY}`), the same entry `claude mcp add --scope user` would write.
-- With `--scope project`: `.claude/settings.json` and `.mcp.json` in the project instead. Claude Code asks you to approve the project's MCP server the first time it starts there.
+- `~/.claude.json`: the `quipu` MCP server (`type: stdio` running `quipu mcp stdio --harness claude-code` on local setups, Experimental; or `type: http` with `Authorization: Bearer ${QUIPU_API_KEY}` on remote setups / `--mcp-auth key`).
+- With `--scope project`: `.claude/settings.json` and `.mcp.json` in the project instead (never contains any API key). Claude Code asks you to approve the project's MCP server the first time it starts there.
 
 How the hooks run:
 
 | Event | Hook | Why |
 |---|---|---|
 | `SessionStart` | command: `quipu hook claude-code SessionStart` | Claude Code does not run http hooks on `SessionStart`; the command also reads the git remote so the session is bound to the right project. |
-| `UserPromptSubmit` | `type: http` to `<server>/v1/hooks/claude-code` when the server is local, otherwise the command | No process start on the per-prompt path. The difference is about 8 ms; use `--hook-mode command` to use commands everywhere (then the hooks don't need `QUIPU_API_KEY` in the environment). |
+| `UserPromptSubmit` | command: `quipu hook claude-code UserPromptSubmit` (default) | Reads the API key from `~/.quipu/client.toml` so no `QUIPU_API_KEY` env var is needed (~18–21 ms p95, vs ~5 ms for an http hook). Pass `--hook-mode http` to post directly to `<server>/v1/hooks/claude-code` using `$QUIPU_API_KEY`. |
 | `Stop`, `PreCompact`, `SessionEnd` | command | Only a local process can read the transcript file. The new part of the transcript is redacted locally before it is sent. |
 
 **Plugin alternative.** `integrations/claude-code/` in the repository is a Claude Code plugin with the same hooks (all command hooks, `quipu` must be on `PATH`) and MCP server (`${QUIPU_URL:-http://127.0.0.1:7737}/mcp`). Use either the plugin or `quipu install`, not both.
@@ -89,7 +91,7 @@ quipu install codex                  # --codex-home if CODEX_HOME is not ~/.code
 Writes:
 
 - `$CODEX_HOME/hooks.json`: command hooks for `SessionStart`, `UserPromptSubmit`, `Stop`, `PreCompact` and `SessionEnd` (Codex caps `SessionEnd` at 3 seconds).
-- `$CODEX_HOME/config.toml`: a block between `# >>> quipu` and `# <<< quipu` with `[mcp_servers.quipu]` (`url`, `bearer_token_env_var = "QUIPU_API_KEY"`, per-tool `approval_mode = "approve"` for the read-only tools, `default_tools_approval_mode = "approve"` with `--approve-writes`) and the hook trust entries. Nothing outside the block is touched; if you already have your own `[mcp_servers.quipu]`, the install stops and asks you to remove it.
+- `$CODEX_HOME/config.toml`: a block between `# >>> quipu` and `# <<< quipu` with `[mcp_servers.quipu]` (`command` + `args = ["mcp", "stdio", "--harness", "codex"]` on local setups, Experimental; or `url` + `bearer_token_env_var = "QUIPU_API_KEY"` on remote setups / `--mcp-auth key`; per-tool `approval_mode = "approve"` for the read-only tools, `default_tools_approval_mode = "approve"` with `--approve-writes`) and the hook trust entries. Nothing outside the block is touched; if you already have your own `[mcp_servers.quipu]`, the install stops and asks you to remove it.
 
 **Hook trust.** Codex silently skips hooks it has not been told to trust when it runs `codex exec`, and the interactive TUI says "Hooks need review". The installer records trust for its own hooks (`[hooks.state."<path>:<event>:<group>:<handler>"] trusted_hash = ...`), so they run right away. If you edit the hook commands by hand, or prefer to review them yourself, install with `--no-trust-hooks` and approve them in the TUI with `/hooks`. `quipu doctor` checks that the trust entries are still there.
 
@@ -119,7 +121,7 @@ quipu install antigravity --create-agent     # or --api-key qp_..., --scope proj
 Writes (the App, the IDE and the CLI share these files):
 
 - `~/.gemini/config/hooks.json` (or `.agents/hooks.json` with `--scope project`): a hook named `quipu` with two command hooks, `SessionStart` (5 s) and `Stop` (10 s). Other hooks in the file are left alone; an existing hook named `quipu` that Quipu did not write stops the install.
-- `~/.gemini/config/mcp_config.json` (or `.agents/mcp_config.json`): `mcpServers.quipu` with `serverUrl` (Streamable HTTP; Antigravity does not support `httpUrl` or SSE) and an `Authorization` header. The documentation says nothing about environment variables in headers, so the installer writes the **literal key** when it knows one (`--create-agent`, `--api-key`, or the key in `~/.quipu/client.toml`) and sets the file to mode 0600. Without a key it writes `Bearer ${QUIPU_API_KEY}` and tells you to run it again with a key if the tools fail with 401.
+- `~/.gemini/config/mcp_config.json` (or `.agents/mcp_config.json`): `mcpServers.quipu` with `serverUrl` (Streamable HTTP; Antigravity does not support `httpUrl` or SSE) and an `Authorization` header. In `--scope user` (file mode `0600`), the installer writes the literal key when it knows one; in `--scope project`, literal keys are never written (uses `Bearer ${QUIPU_API_KEY}`).
 
 What works and what does not:
 

@@ -2,16 +2,19 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -30,6 +33,90 @@ var runCommand = func(out io.Writer, name string, args ...string) error {
 	c := exec.Command(name, args...)
 	c.Stdout, c.Stderr = out, out
 	return c.Run()
+}
+
+// queryServiceActive reports whether the installed user service is currently
+// active (replaced in tests).
+var queryServiceActive = func(goos string) bool {
+	if goos == "darwin" {
+		domain := "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchdLabel
+		return exec.Command("launchctl", "print", domain).Run() == nil
+	}
+	out, err := exec.Command("systemctl", "--user", "is-active", systemdUnitName).Output()
+	return err == nil && strings.TrimSpace(string(out)) == "active"
+}
+
+// probeServerHealth checks whether GET <base>/healthz returns 200 OK (replaced in tests).
+var probeServerHealth = func(ctx context.Context, base string) bool {
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+type serviceInstallResult struct {
+	Path      string
+	Kind      string // "systemd user unit" or "launchd agent"
+	Started   bool
+	Reachable bool
+	ServerURL string
+}
+
+type userServiceStatus struct {
+	Supported bool
+	Installed bool
+	Active    bool
+	Path      string
+	Kind      string
+}
+
+func serviceKindLabel(goos string) string {
+	if goos == "darwin" {
+		return "launchd agent"
+	}
+	return "systemd user unit"
+}
+
+func inspectUserService(f serviceFlags) userServiceStatus {
+	goos := serviceOS(f)
+	path, err := servicePath(goos)
+	if err != nil {
+		return userServiceStatus{}
+	}
+	st := userServiceStatus{
+		Supported: true,
+		Path:      path,
+		Kind:      serviceKindLabel(goos),
+	}
+	if _, err := os.Stat(path); err == nil {
+		st.Installed = true
+		st.Active = queryServiceActive(goos)
+	}
+	return st
+}
+
+func waitForServerHealth(ctx context.Context, base string, maxWait time.Duration) bool {
+	deadline := time.Now().Add(maxWait)
+	for {
+		if probeServerHealth(ctx, base) {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 }
 
 type serviceFlags struct {
@@ -101,21 +188,26 @@ func servicePath(goos string) (string, error) {
 }
 
 func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
+	_, err := installUserService(context.Background(), out, g, f, false)
+	return err
+}
+
+func installUserService(ctx context.Context, out io.Writer, g *globalFlags, f serviceFlags, waitHealth bool) (serviceInstallResult, error) {
 	goos := serviceOS(f)
 	path, err := servicePath(goos)
 	if err != nil {
-		return err
+		return serviceInstallResult{}, err
 	}
 	cfg, err := g.loadConfig()
 	if err != nil {
-		return err
+		return serviceInstallResult{}, err
 	}
 	if _, err := os.Stat(cfg.DBPath()); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no database at %s; run `quipu init` first", cfg.DBPath())
+		return serviceInstallResult{}, fmt.Errorf("no database at %s; run `quipu init` first", cfg.DBPath())
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return serviceInstallResult{}, err
 	}
 	if r, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = r
@@ -124,7 +216,7 @@ func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
 	if g.configFile != "" {
 		cf, err := filepath.Abs(g.configFile)
 		if err != nil {
-			return err
+			return serviceInstallResult{}, err
 		}
 		args = append(args, "--config", cf)
 	}
@@ -134,18 +226,23 @@ func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
 	} else {
 		content = systemdUnit(args)
 	}
+	res := serviceInstallResult{
+		Path:      path,
+		Kind:      serviceKindLabel(goos),
+		ServerURL: cfg.ServerURL(),
+	}
 	if f.dryRun {
 		fmt.Fprintf(out, "# %s\n%s", path, content)
-		return nil
+		return res, nil
 	}
 	if err := config.EnsureHome(cfg.Home); err != nil {
-		return err
+		return res, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return res, err
 	}
 	if err := os.WriteFile(path, content, 0o644); err != nil {
-		return err
+		return res, err
 	}
 	fmt.Fprintf(out, "wrote %s\n", path)
 
@@ -163,7 +260,7 @@ func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
 		for _, c := range start {
 			fmt.Fprintf(out, "  %s\n", strings.Join(c, " "))
 		}
-		return nil
+		return res, nil
 	}
 	for _, c := range start {
 		if err := runCommand(out, c[0], c[1:]...); err != nil {
@@ -171,8 +268,12 @@ func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
 			for _, c := range start {
 				fmt.Fprintf(out, "  %s\n", strings.Join(c, " "))
 			}
-			return nil
+			return res, nil
 		}
+	}
+	res.Started = true
+	if waitHealth {
+		res.Reachable = waitForServerHealth(ctx, cfg.ServerURL(), 3*time.Second)
 	}
 	fmt.Fprintf(out, "started; the server is at %s\n", cfg.ServerURL())
 	if goos == "darwin" {
@@ -181,7 +282,7 @@ func runServiceInstall(out io.Writer, g *globalFlags, f serviceFlags) error {
 		fmt.Fprintln(out, "status: systemctl --user status quipu   logs: journalctl --user -u quipu")
 		fmt.Fprintln(out, "to keep it running after you log out: loginctl enable-linger $USER")
 	}
-	return nil
+	return res, nil
 }
 
 func runServiceUninstall(out io.Writer, f serviceFlags) error {

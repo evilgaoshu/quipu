@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/evilgaoshu/quipu/internal/harness"
 )
@@ -12,13 +13,17 @@ import (
 // in ~/.claude.json (user scope, what `claude mcp add --scope user` writes)
 // or .mcp.json (project scope).
 //
-// Hooks: UserPromptSubmit uses a `type: http` hook that POSTs straight to
-// the server when it is local (no process start on the per-prompt hot
-// path). SessionStart is a command hook: Claude Code 2.1 does not run http
-// hooks on SessionStart (measured), and the command also supplies the git
-// remote for project binding. Report events (Stop, PreCompact,
-// SessionEnd) always run `quipu hook`, because only a local process can
-// read the transcript file.
+// Hooks: all hooks default to `type: command` (`quipu hook`), reading the API
+// key from client.toml so no QUIPU_API_KEY environment variable is needed.
+// Passing --hook-mode http switches UserPromptSubmit to a `type: http` hook
+// that POSTs straight to the server (with Authorization: Bearer $QUIPU_API_KEY).
+// SessionStart and report events (Stop, PreCompact, SessionEnd) always run
+// `quipu hook`.
+//
+// MCP: defaults to `type: stdio` (`quipu mcp stdio --harness claude-code`) for
+// local servers, reading client.toml with no API key in config or env. Remote
+// servers default to `type: http` with ${QUIPU_API_KEY}, or pass
+// --mcp-auth stdio|key|oauth explicitly.
 func planClaude(o *Options, remove bool) (*Plan, error) {
 	p := &Plan{Harness: o.Harness, Scope: o.Scope}
 	var settingsPath, mcpPath string
@@ -44,7 +49,7 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: \"hooks\" is not an object", settingsPath)
 	}
-	useHTTP := o.HookMode == HookModeHTTP || (o.HookMode == HookModeAuto && isLocalURL(o.ServerURL))
+	useHTTP := o.EffectiveHookMode() == HookModeHTTP
 	want := map[string]*Object{}
 	var order []string
 	for _, k := range harness.Events(harness.ClaudeCode) {
@@ -104,7 +109,7 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	if settings.Len() == 0 && (before == nil || remove) {
 		after = nil
 	}
-	p.add(settingsPath, before, after, fileMode(settingsPath, 0o644))
+	p.add(settingsPath, before, after, fileMode(settingsPath, defaultFileMode(o, 0o644)))
 
 	// MCP server.
 	mb, err := readFile(mcpPath)
@@ -127,12 +132,18 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 		}
 	} else {
 		srv := NewObject()
-		srv.Set("type", "http")
-		srv.Set("url", o.ServerURL+"/mcp")
-		if !o.oauthMCP() {
-			hdr := NewObject()
-			hdr.Set("Authorization", "Bearer ${"+o.KeyEnv+"}")
-			srv.Set("headers", hdr)
+		if o.stdioMCP() {
+			srv.Set("type", "stdio")
+			srv.Set("command", o.QuipuBin)
+			srv.Set("args", toAny(mcpStdioArgs(o)))
+		} else {
+			srv.Set("type", "http")
+			srv.Set("url", o.ServerURL+"/mcp")
+			if !o.oauthMCP() {
+				hdr := NewObject()
+				hdr.Set("Authorization", "Bearer ${"+o.KeyEnv+"}")
+				srv.Set("headers", hdr)
+			}
 		}
 		servers.Set(MCPName, srv)
 	}
@@ -146,21 +157,28 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	if doc.Len() == 0 && (mb == nil || remove) {
 		mafter = nil
 	}
-	p.add(mcpPath, mb, mafter, fileMode(mcpPath, 0o600))
+	p.add(mcpPath, mb, mafter, fileMode(mcpPath, defaultFileMode(o, 0o644)))
 
 	if !remove {
 		p.Manifest = &Manifest{Harness: string(o.Harness), Scope: string(o.Scope), Files: []string{settingsPath, mcpPath},
-			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin}
+			AddedMCP: added, ServerURL: o.ServerURL, QuipuBin: o.QuipuBin, MCPAuth: o.EffectiveMCPAuth(), HookMode: o.EffectiveHookMode()}
 		if useHTTP {
 			p.Notes = append(p.Notes, fmt.Sprintf("UserPromptSubmit uses an http hook to %s; SessionStart, Stop, PreCompact and SessionEnd run %s.",
 				o.ServerURL, hookCommand(o, "<event>")))
 		}
-		if o.oauthMCP() {
+		switch {
+		case o.stdioMCP():
+			if useHTTP {
+				p.Notes = append(p.Notes, fmt.Sprintf("MCP runs via `quipu mcp stdio` (Experimental), reading %s/client.toml; the UserPromptSubmit http hook still reads %s from the environment (use --hook-mode command to rely on client.toml only).", o.QuipuHome, o.KeyEnv))
+			} else {
+				p.Notes = append(p.Notes, fmt.Sprintf("MCP runs via `quipu mcp stdio` (Experimental) and all hooks run via `quipu hook`; both read %s/client.toml automatically (no %s environment variable needed).", o.QuipuHome, o.KeyEnv))
+			}
+		case o.oauthMCP():
 			p.Notes = append(p.Notes, "MCP uses OAuth: run /mcp in Claude Code, choose quipu and authenticate (a browser opens Quipu's consent page).")
 			if useHTTP {
 				p.Notes = append(p.Notes, fmt.Sprintf("The UserPromptSubmit http hook still reads %s from the environment; use --hook-mode command to rely on client.toml only.", o.KeyEnv))
 			}
-		} else {
+		default:
 			p.Notes = append(p.Notes, fmt.Sprintf("Claude Code must see the API key: export %s=qp_... in the shell that starts claude (the MCP server and http hooks read it from the environment).", o.KeyEnv))
 		}
 		if o.Scope == ScopeProject {
@@ -170,7 +188,8 @@ func planClaude(o *Options, remove bool) (*Plan, error) {
 	return p, nil
 }
 
-// ownsMCP reports whether the existing quipu MCP entry points at serverURL.
+// ownsMCP reports whether the existing quipu MCP entry was written by Quipu
+// (pointing at serverURL or running `quipu mcp stdio`).
 func ownsMCP(servers *Object, serverURL string) bool {
 	v, ok := servers.Get(MCPName)
 	if !ok {
@@ -181,7 +200,16 @@ func ownsMCP(servers *Object, serverURL string) bool {
 		return false
 	}
 	u := str(mustGet(o, "url")) + str(mustGet(o, "httpUrl")) + str(mustGet(o, "serverUrl"))
-	return u == serverURL+"/mcp"
+	if u == serverURL+"/mcp" {
+		return true
+	}
+	if cmd := str(mustGet(o, "command")); strings.Contains(cmd, "quipu") {
+		args := arr(mustGet(o, "args"))
+		if len(args) >= 2 && str(args[0]) == "mcp" && str(args[1]) == "stdio" {
+			return true
+		}
+	}
+	return false
 }
 
 func prefixed(prefix string, names []string) []string {

@@ -40,33 +40,37 @@ Under five minutes with **zero extra API keys** if you already use Claude Code o
 
 Want to explore the Web console first? Open the [live demo](https://demo.quipumem.com) and sign in with username `demo` and password `quipu-demo` (seeded with sample memories, version history, relations, reviews, injection logs and statistics; data resets every hour).
 
-### Personal setup (zero extra API keys)
+### Personal setup (zero extra API keys, no environment variables)
 
-Already signed in to `claude` (or `codex`)? Four commands get automatic memory extraction and injection running locally:
+Already signed in to `claude` (or `codex`)? Install the binary, then run two commands and start coding:
 
 ```sh
-# 1. Install the quipu binary (~/.local/bin)
+# Install the quipu binary (~/.local/bin)
 curl -fsSL https://quipumem.com/install.sh | sh
 
-# 2. Initialise (creates ~/.quipu and enables background extraction via your local Claude Code / Codex CLI)
-quipu init --provider none --extractor auto
+# 1. Initialise ~/.quipu, enable local subscription extraction, and start the background service
+quipu init
 
-# 3. Start the local server (or run `quipu service install` to keep it running in the background)
-quipu serve
-
-# 4. In another terminal: connect Claude Code (or `codex`), export the printed key, and verify
-quipu install claude-code --create-agent
-export QUIPU_API_KEY=qp_...        # add to your shell profile so MCP and prompt hooks see it
-quipu doctor
+# 2. Connect Claude Code (or `codex`) — creates the local agent and stores its key in ~/.quipu/client.toml (mode 0600)
+quipu install claude-code
 ```
 
-How this works without any API keys:
+Then just run `claude` (or `codex`) directly — no `export QUIPU_API_KEY`, no separate `quipu serve` terminal. For non-interactive setup:
 
-- **Automatic extraction (Experimental, may change in 1.x):** `--extractor auto` (or running `quipu init` interactively, pressing Enter to skip the Web password if you only want CLI/hooks for now, choosing `none`, and confirming the prompt) writes `extractor = "auto"` to `~/.quipu/config.toml`. After a session ends, the local `Stop` / `PreCompact` / `SessionEnd` command hooks spawn `quipu extract-worker` in the background using your existing `claude` / `codex` subscription (this consumes subscription quota; the global default remains `server`).
+```sh
+quipu init --non-interactive --provider none --extractor auto --service
+quipu install claude-code
+```
+
+How this works without API keys or environment variables:
+
+- **Background service (Experimental, may change in 1.x):** in a terminal, `quipu init` asks whether to install and start Quipu as a user background service (`systemd` on Linux, `launchd` on macOS, default yes; non-interactive: `--service`, or run `quipu service install` anytime).
+- **Zero env vars (`quipu mcp stdio`, Experimental, may change in 1.x):** on a local setup, `quipu install claude-code` and `quipu install codex` configure MCP via `quipu mcp stdio` and all hooks via `quipu hook` command hooks. Both read the server URL and API key from `~/.quipu/client.toml` (mode `0600`), so no API keys or `${QUIPU_API_KEY}` variables ever appear in harness or project configs. For team or remote deployments, `--mcp-auth key`, `--mcp-auth oauth`, and `--hook-mode http` remain available.
+- **Automatic extraction (Experimental, may change in 1.x):** in interactive `quipu init` (press Enter to skip the Web password if you only want CLI/hooks for now, choose `none`, and confirm `[y]`) or with `--extractor auto`, Quipu writes `extractor = "auto"` to `~/.quipu/config.toml`. After a session ends, local `Stop` / `PreCompact` / `SessionEnd` command hooks spawn `quipu extract-worker` in the background using your existing `claude` / `codex` subscription (consumes subscription quota; global default remains `server`).
 - **Search without embeddings:** without an embedding provider, Quipu automatically uses SQLite FTS5 keyword search (with CJK bigrams and compound identifiers) — nothing breaks.
-- **Check health anytime:** `quipu doctor` reports the effective extractor mode, whether `claude`/`codex` is on `PATH`, hook activity, and the latest extraction run (warning if extraction is silently skipped).
+- **Check health anytime:** `quipu doctor` confirms the background service is running, hooks and stdio MCP can reach and authenticate to the server, the effective extractor mode, and the latest extraction run (and warns prominently if the server is down or extraction was skipped).
 
-Codex CLI and Gemini CLI work the same way: `quipu install codex --create-agent`, `quipu install gemini-cli --create-agent`. `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
+Codex CLI works the same way (`quipu install codex`); Gemini CLI is also supported (`quipu install gemini-cli`). `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
 
 ### Optional: Platform LLM / Embedding providers
 
