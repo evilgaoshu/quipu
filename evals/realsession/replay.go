@@ -311,7 +311,19 @@ func Replay(ctx context.Context, sessions []SessionFile, opts ReplayOptions) (*R
 			continue
 		}
 
-		rec, dbSessID := replayOneSession(ctx, srv.URL, apiKey, a, sf, parseOpts, modeName)
+		var rec SessionRecord
+		var dbSessID string
+		for attempt := 0; attempt < 3; attempt++ {
+			rec, dbSessID = replayOneSession(ctx, srv.URL, apiKey, a, sf, parseOpts, modeName)
+			if rec.Status != extract.RunFailed || (!strings.Contains(rec.Error, "rate_limited") && !strings.Contains(rec.Error, "429")) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(45*(attempt+1)) * time.Second):
+			}
+		}
 		if dbSessID != "" {
 			sessionKeyByDBSessionID[dbSessID] = sf.SessionKey
 		}
@@ -540,11 +552,11 @@ func replayOneSession(ctx context.Context, baseURL, apiKey string, a *app.App, s
 		rec.Status = extract.RunSkipped
 		return rec, startReply.SessionID
 	}
+	// ListExtractionRuns returns runs newest-first; the latest run determines
+	// final status/error so a successful retry supersedes an earlier failure.
+	rec.Status = runs[0].Status
+	rec.Error = runs[0].Error
 	for _, r := range runs {
-		rec.Status = r.Status
-		if r.Error != "" {
-			rec.Error = r.Error
-		}
 		rec.Chunks += r.Chunks
 		rec.Proposed += r.Proposed
 		rec.LLMCalls += r.LLMCalls

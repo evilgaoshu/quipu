@@ -238,7 +238,7 @@ func inferProject(h harness.Name, rel, cwd string) string {
 }
 
 func projectFromPath(p string) string {
-	clean := filepath.ToSlash(strings.TrimSpace(p))
+	clean := filepath.ToSlash(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
 	clean = strings.TrimRight(clean, "/")
 	if clean == "" {
 		return ""
