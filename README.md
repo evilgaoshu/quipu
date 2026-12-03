@@ -1,38 +1,138 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/public/assets/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="site/public/assets/logo-light.svg">
-    <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
-  </picture>
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="site/public/assets/logo-light.svg">
+  <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
+</picture>
+
+<h3>Transparent, auditable memory for coding agents — for individuals and small teams.</h3>
+
+<p>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Transparent, auditable memory for coding agents, for individuals and small teams.**
+<p>
+  <a href="https://github.com/evilgaoshu/quipu/releases"><img src="https://img.shields.io/github/v/release/evilgaoshu/quipu?style=flat-square&color=111111&label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-28529A?style=flat-square" alt="License: Apache-2.0"></a>
+  <a href="https://demo.quipumem.com"><img src="https://img.shields.io/badge/live%20demo-demo.quipumem.com-C83226?style=flat-square" alt="Live Demo"></a>
+  <a href="https://quipumem.com/docs/"><img src="https://img.shields.io/badge/docs-quipumem.com-4B4B52?style=flat-square" alt="Documentation"></a>
+</p>
 
-Quipu remembers what your coding agents learn (conventions, decisions, procedures, gotchas) and gives it back to them at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, Qdrant is the recommended vector backend.
+<p>
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#web-console">Web Console</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#harness-support">Harnesses</a> ·
+  <a href="#security-model">Security</a> ·
+  <a href="#how-quipu-compares">Benchmarks</a>
+</p>
 
-<p align="center"><img src="site/tools/og.svg" alt="Quipu: memory your coding agents can account for" width="720"></p>
+<br>
+
+<img src="site/tools/og.svg" alt="Quipu: transparent, auditable memory for coding agents" width="760">
+
+</div>
+
+<br>
+
+Quipu remembers what your coding agents learn (conventions, decisions, procedures, gotchas) and returns it at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, [Qdrant](docs/deploy.md#qdrant) is the recommended vector backend.
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
-Website: [quipumem.com](https://quipumem.com) · Live demo: [demo.quipumem.com](https://demo.quipumem.com) (`demo` / `quipu-demo`, resets hourly) · Documentation: [quipumem.com/docs](https://quipumem.com/docs/) · Status: **1.0**, stable: the REST API, MCP tools, CLI and configuration only change compatibly within 1.x ([compatibility](docs/compatibility.md), [changelog](CHANGELOG.md)).
+**Links:** Website [quipumem.com](https://quipumem.com) · Live demo [demo.quipumem.com](https://demo.quipumem.com) (`demo` / `quipu-demo`, resets hourly) · Documentation [quipumem.com/docs](https://quipumem.com/docs/) · Status: **1.0**, stable — the REST API, MCP tools, CLI and configuration only change compatibly within 1.x ([compatibility](docs/compatibility.md), [changelog](CHANGELOG.md)).
+
+---
+
+## Why Quipu?
+
+Conventional agent memory layers tend to fail silently in real coding workflows. Quipu is built around the four failure modes that hurt most:
+
+| Failure mode | How Quipu solves it |
+|---|---|
+| **Silent LLM rewrites** | The LLM only proposes edits from transcripts. Every change creates a new version you can diff and restore; agent edits to human-confirmed memories go to a review queue. |
+| **Unknown provenance** | Every memory records its author (user or agent), session, harness, repository, branch, and a redacted evidence excerpt. |
+| **Hot-path LLM cost** | Hooks only report transcript increments (`<10 ms` p95). Extraction runs asynchronously in batches — and both LLM and embeddings are optional. |
+| **Opaque context injection** | An explainable injection log records exactly which memories entered the model's context, why each was selected, and how many tokens it cost. |
+
+---
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-en-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-en-light.svg">
+    <img alt="Quipu system architecture and memory lifecycle" src="docs/assets/architecture-en-light.svg" width="100%">
+  </picture>
+</p>
+
+- **Read & Inject:** At session start (`SessionStart`) and per prompt (`UserPromptSubmit`), or on demand via MCP (`memory_search`), Quipu runs hybrid search (SQLite FTS5 + dense vectors via score-aware RRF), filters by per-agent grants and trust policy, wraps results in hardened `<quipu-memories>` data framing, and records the selection and token cost in the injection log.
+- **Capture & Guard:** After turns or sessions end (`Stop`, `PreCompact`, `SessionEnd`), hooks redact secrets locally before anything leaves your machine. Background workers extract durable knowledge (using your existing local `claude` / `codex` subscription or a configured OpenAI-compatible / Gemini model), scan every untrusted write with a zero-LLM poisoning detector, and route protected or flagged changes to the human review queue.
+- **Graceful without models:** No embedding provider means keyword search (SQLite FTS5 with CJK bigrams); no LLM means no automatic extraction — everything else keeps working cleanly.
+
+---
+
+## Web console
+
+Explore the live console at [demo.quipumem.com](https://demo.quipumem.com) (sign in with `demo` / `quipu-demo`; seeded with sample data and reset hourly).
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/console-memories-en.png" alt="Quipu Web Console — Memories & Provenance" width="100%">
+      <br>
+      <sub><b>Memories &amp; Provenance</b> — Filter by kind, injection mode (<code>Pinned</code> / <code>Auto</code> / <code>Manual</code>), and trust (<code>HUMAN</code> / <code>AGENT</code>), with repo, branch, harness, and usage counts.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/console-injection-en.png" alt="Quipu Web Console — Explainable Injection Log" width="100%">
+      <br>
+      <sub><b>Explainable Injection Log</b> — Inspect the token budget breakdown and see exactly why each memory was injected into a session.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/console-reviews-en.png" alt="Quipu Web Console — Human Review Queue" width="100%">
+      <br>
+      <sub><b>Review Queue</b> — Word-level diffs for agent-proposed edits, archives, and poisoning-flagged writes before they affect your team.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/console-stats-en.png" alt="Quipu Web Console — Usage Statistics" width="100%">
+      <br>
+      <sub><b>Usage Statistics</b> — Track memory growth by kind, mode, and trust, injection hit rates, and per-model extraction token cost.</sub>
+    </td>
+  </tr>
+</table>
+
+---
 
 ## Features
 
+### Accountability & Governance
+
 - **Traceable and versioned.** Every change creates a version with its author (user or agent), session, repository, branch and an excerpt of the evidence. Diff and restore any version.
-- **Per-agent permissions and trust.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`), intersected with its owner's role. Memories are `trust=human` or `trust=agent`: agents cannot silently overwrite human-confirmed memories, their changes go to a review queue.
-- **Explainable injection.** `pinned` memories are injected in every session, `auto` memories when they are relevant, `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
-- **Team governance.** Personal projects and team projects with owner/admin/member/viewer roles, invitations, a review queue, an audit log of every state change, and promotion of personal memories into a team project.
-- **Scalable retrieval.** Stopword-filtered OR+BM25 keyword search (with CJK bigrams and compound identifier phrases) plus dense vector search, fused with score-aware RRF. Vectors are kept in SQLite and searched in process by default (sized for about 100 000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant) is the recommended backend (using native dense + BM25-IDF sparse vectors in a single batch call, with automatic FTS5 fallback for legacy v1.0 collections), while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction, nothing breaks.
-- **Harness-native.** `quipu install claude-code` (or `codex`, `gemini-cli`, `antigravity`; `cursor` and other MCP clients get the MCP server only) adds hooks and the MCP server to the harness. Relevant memories are injected at session start and per prompt within a token budget; sessions are reported and durable knowledge is extracted after they end. The agent can also search and edit memories through six MCP tools.
-- **OAuth for MCP.** A built-in OAuth 2.1 authorization server (MCP Authorization specification): MCP clients such as Claude Code and Codex can connect by URL alone and sign in through a consent page where you pick the agent, projects and permissions. API keys keep working.
-- **Several machines, one server.** `quipu login https://quipu.example.com` signs a machine in from the browser and stores its own agent key in a profile; `quipu profile`, `quipu logout`. Each machine is a separate, revocable agent.
-- **Memory hygiene.** Relations between memories (`supersedes`, `related`, `contradicts`; superseded memories are no longer injected), and decay that flags `auto` memories nobody has used for a while or demotes them to `manual`.
-- **Secret redaction** in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
-- **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings.
-- **Web console**: memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, provider settings with a connectivity test.
-- **Import and export**: lossless quipu-jsonl, import from Mem0 / OpenMemory exports, Markdown; with deduplication, secret scanning and a dry run. Confirmed project memories can also be synced into managed blocks in `CLAUDE.md` / `AGENTS.md` with `quipu sync rules` (experimental), with automatic hook deduplication.
-- **Installation.** Release binaries for Linux, macOS and Windows (amd64 and arm64) through the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files for servers (Quipu plus Qdrant, or Quipu alone). The database is SQLite in WAL mode, the source of truth with either vector backend.
-- **Safe upgrades.** Migrations only move forward, and Quipu backs up the database before applying them; `quipu migrate --dry-run` shows what an upgrade will do.
+- **Per-agent permissions and trust.** Each agent has its own API key and per-project grants (`read`, `inject`, `write`, `update`, `delete`), intersected with its owner's role. Memories are `trust=human` or `trust=agent`: agents cannot silently overwrite human-confirmed memories — their changes go to a review queue.
+- **Explainable injection.** `pinned` memories are injected in every session, `auto` memories when they are relevant, and `manual` memories only through search. An injection log shows which memories were injected into each session, why, and at what token cost.
+- **Team governance.** Personal projects and team projects with `owner` / `admin` / `member` / `viewer` roles, invitations, a review queue, an audit log of every state change, and promotion of personal memories into a team project.
+- **Memory hygiene.** Relations between memories (`supersedes`, `related`, `contradicts`; superseded memories are no longer injected), and decay that flags unused `auto` memories or demotes them to `manual`.
+
+### Retrieval, Extraction & Safety
+
+- **Scalable hybrid retrieval.** Stopword-filtered OR+BM25 keyword search (with CJK bigrams and compound identifier phrases) plus dense vector search, fused with score-aware RRF. Vectors are kept in SQLite and searched in process by default (sized for ~100,000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant) is the recommended backend (native dense + BM25-IDF sparse vectors in a single batch call, with automatic FTS5 fallback for legacy v1.0 collections), while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction — nothing breaks.
+- **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings — or zero-key local extraction using your existing `claude` / `codex` subscription.
+- **Multi-layer secret redaction.** Detected secrets are redacted in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
+
+### Harnesses, Auth & Operations
+
+- **Harness-native.** `quipu install claude-code` (or `codex`, `gemini-cli`, `antigravity`; `cursor` and other MCP clients get the MCP server) adds hooks and the MCP server to the harness. Relevant memories are injected at session start and per prompt within a token budget; sessions are reported and durable knowledge is extracted after they end. The agent can also search and edit memories through six MCP tools.
+- **OAuth 2.1 for MCP.** Built-in OAuth 2.1 authorization server (MCP Authorization specification): MCP clients such as Claude Code and Codex can connect by URL alone and sign in through a consent page where you pick the agent, projects and permissions. API keys keep working.
+- **Several machines, one server.** `quipu login https://quipu.example.com` signs a machine in from the browser and stores its own agent key in a profile (`quipu profile`, `quipu logout`). Each machine is a separate, revocable agent.
+- **Web console.** Memories with version history and relations, review queue, injection log, statistics (memory counts, injection hit rates, extraction runs and tokens per model), agents and grants, teams and invitations, users, audit log, import/export, and provider settings with a connectivity test.
+- **Import, export & rule sync.** Lossless `quipu-jsonl`, import from Mem0 / OpenMemory exports, and Markdown — with deduplication, secret scanning and a dry run. Confirmed project memories can also be synced into managed blocks in `CLAUDE.md` / `AGENTS.md` with `quipu sync rules` (experimental), with automatic hook deduplication.
+- **Installation & safe upgrades.** Release binaries for Linux, macOS and Windows (`amd64` and `arm64`) via the install script or GitHub Releases, `go install`, and a Dockerfile with Docker Compose files for servers (Quipu + Qdrant, or Quipu alone). SQLite runs in WAL mode as the source of truth; migrations only move forward with automatic pre-migration backups (`quipu migrate --dry-run`).
+
+---
 
 ## Quickstart
 
@@ -42,7 +142,7 @@ Want to explore the Web console first? Open the [live demo](https://demo.quipume
 
 ### Personal setup (zero extra API keys, no environment variables)
 
-Already signed in to `claude` (or `codex`)? Install the binary, then run two commands and start coding:
+Already signed in to `claude` (or `codex`)? Install the binary, run two commands, and start coding:
 
 ```sh
 # Install the quipu binary (~/.local/bin)
@@ -89,38 +189,44 @@ When a platform LLM is configured, `extractor = "auto"` automatically switches t
 - **Another machine or remote server:** run `quipu login https://quipu.example.com` on that machine (signs in through the browser and stores a per-machine agent key), then `quipu install claude-code`. Add `--mcp-auth oauth` to authenticate MCP with OAuth instead of `QUIPU_API_KEY`. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
 - **Teams and shared servers:** build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy; the default Compose file includes Qdrant, the recommended vector backend for team servers. See [docs/deploy.md](docs/deploy.md).
 
+---
+
 ## Harness support
 
-| Harness | Injection (hooks) | Session capture and extraction | MCP tools | Setup |
+| Harness | Injection (hooks) | Session capture & extraction | MCP tools | Setup |
 |---|---|---|---|---|
-| Claude Code | session start, every prompt | yes | yes | `quipu install claude-code` or the plugin in [`integrations/claude-code`](integrations/claude-code) |
-| Codex CLI | session start, every prompt | yes | yes | `quipu install codex` |
-| Gemini CLI | session start, every prompt | yes | yes | `quipu install gemini-cli` |
-| Antigravity (untested) | session start only (no prompt event) | yes (no session-end event: extraction by volume and idle timeout) | yes | `quipu install antigravity` |
-| Cursor (untested) | no (MCP plus a project rule that tells the agent to search) | no | yes | `quipu install cursor` |
-| Other MCP clients (VS Code, Zed, Devin Desktop / Windsurf, ...) | no | no | yes | `quipu install mcp --print` prints the URL and Bearer header to paste |
+| **Claude Code** | Session start, every prompt | Yes | Yes | `quipu install claude-code` or [`integrations/claude-code`](integrations/claude-code) |
+| **Codex CLI** | Session start, every prompt | Yes | Yes | `quipu install codex` |
+| **Gemini CLI** | Session start, every prompt | Yes | Yes | `quipu install gemini-cli` |
+| **Antigravity** *(untested)* | Session start only (no prompt event) | Yes (by volume & idle timeout) | Yes | `quipu install antigravity` |
+| **Cursor** *(untested)* | No (MCP + project rule) | No | Yes | `quipu install cursor` |
+| **Other MCP clients** *(VS Code, Zed, Windsurf, ...)* | No | No | Yes | `quipu install mcp --print` |
 
-"Untested" means the configuration follows the harness's documentation but has not been run against a real install yet.
+*"Untested"* means the configuration follows the harness's documentation but has not been run against a real install yet.
 
 Details, per-harness caveats and troubleshooting: [docs/harness-setup.md](docs/harness-setup.md).
 
+---
+
 ## Configuration
 
-`~/.quipu/config.toml` (or `$QUIPU_HOME/config.toml`), every key overridable by a `QUIPU_*` environment variable. The ones you are most likely to touch:
+`~/.quipu/config.toml` (or `$QUIPU_HOME/config.toml`), with every key overridable via a `QUIPU_*` environment variable. Most common settings:
 
-| Setting | Env | Default |
+| Setting | Environment variable | Default |
 |---|---|---|
 | `server.listen` | `QUIPU_LISTEN` | `127.0.0.1:7737` (loopback only) |
-| `server.public_url` | `QUIPU_PUBLIC_URL` | (when behind a reverse proxy) |
+| `server.public_url` | `QUIPU_PUBLIC_URL` | *(when behind a reverse proxy)* |
 | data directory | `QUIPU_HOME` | `~/.quipu` |
-| `llm.provider`, `model`, `base_url`, `api_key` | `QUIPU_LLM_*` | none: no automatic extraction |
-| `embedding.provider`, `model`, `dim`, `base_url`, `api_key` | `QUIPU_EMBEDDING_*` | none: keyword search only |
-| `capture.retain`, `retain_days` | `QUIPU_CAPTURE_RETAIN*` | keep redacted session fragments 7 days |
+| `llm.provider`, `model`, `base_url`, `api_key` | `QUIPU_LLM_*` | `none` (no server extraction) |
+| `embedding.provider`, `model`, `dim`, `base_url`, `api_key` | `QUIPU_EMBEDDING_*` | `none` (keyword search only) |
+| `capture.retain`, `retain_days` | `QUIPU_CAPTURE_RETAIN*` | keep redacted fragments 7 days |
 | `log.level`, `log.format` | `QUIPU_LOG_LEVEL`, `QUIPU_LOG_FORMAT` | `info`, `text` |
 
-Providers saved in the Web UI or by `quipu init` take precedence over the file. The full reference, including every environment variable: [docs/configuration.md](docs/configuration.md).
+Providers saved in the Web UI or by `quipu init` take precedence over the file. Full reference: [docs/configuration.md](docs/configuration.md).
 
-**Teams and servers.** For a shared instance, run the container image behind a TLS reverse proxy: [docs/deploy.md](docs/deploy.md) (Dockerfile, Docker Compose, Caddy, nginx, and a checklist for servers reachable from the internet). Manage people with `quipu user`, `quipu team` or the Web UI.
+**Teams and servers:** For a shared instance, run the container image behind a TLS reverse proxy — see [docs/deploy.md](docs/deploy.md) (Dockerfile, Docker Compose, Caddy, nginx, and a public-server checklist). Manage users and teams with `quipu user`, `quipu team`, or the Web UI.
+
+---
 
 ## Security model
 
@@ -134,49 +240,60 @@ Providers saved in the Web UI or by `quipu init` take precedence over the file. 
 
 For the full memory poisoning threat model, defaults, and residual risks, see [docs/design.md](docs/design.md#104-记忆投毒防护与威胁模型48) (Chinese) and the [poisoning evaluation report](evals/reports/poisoning.md). Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
+---
+
 ## How Quipu compares
 
-Quipu focuses on coding agents and on accountability. The table summarises how each project works today, from its own README, documentation and issue tracker as we read them on 2026-11-28 (licenses rechecked 2026-11-30). Every cell has a source in our research notes, [docs/competitors.md](docs/competitors.md) (Chinese, with links). We have not used these products long-term; corrections are welcome.
+Quipu focuses on coding agents and on accountability. The table summarises how each project works today, from its own README, documentation and issue tracker as read on 2026-11-28 (licenses rechecked 2026-11-30). Every cell is sourced in [docs/competitors.md](docs/competitors.md) (Chinese, with links). We have not used these products long-term; corrections are welcome.
 
-| | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
+| Dimension | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
-| **Deployment** | Go server with SQLite; vectors in SQLite or Qdrant (recommended for team servers); LLM and embeddings optional | vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | one Go binary with SQLite | Python + SQLite (optional Postgres) | server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
-| **Writes: who decides, silent LLM rewrites** | the LLM only proposes from session transcripts; a policy engine stores, deduplicates or sends to review; extracted changes to existing memories and agent changes to human-confirmed ones go to review; every change is a version; your own writes are stored as written | an LLM extracts facts on `add()` by default; older versions also updated and deleted, v3 only adds | an observer LLM summarises tool activity into append-only observations | the agent calls `mem_save`; the same `topic_key` updates the topic | the agent writes or edits notes; people edit the files | the agent edits its memory blocks; last write wins | an LLM extracts entities and facts; outdated facts are invalidated, not deleted |
-| **Version history and audit** | every change is a version (diff, restore) plus an audit log | per-memory history endpoint | append-only, no edit history | none documented | your own git | none documented for blocks | invalidation times and episodes |
-| **Provenance** | agent, session, harness, repository, branch and an evidence excerpt per memory | custom metadata | observations linked to sessions and tool calls | session and project | the file itself | message history | every fact traces to its source episode |
-| **Teams and per-agent permissions** | per-agent API keys with per-project `read` / `inject` / `write` / `update` / `delete`; team roles; human-confirmed vs agent trust | scoping by user, agent and run ids; per-app access in OpenMemory; hosted platform for organisations | per project directory; hosted sync | per project; Git sync or hosted cloud | per project, file permissions; hosted Teams | memory blocks shared between agents | `group_id` partitions; hosted Zep |
-| **Explainable injection** | injection log: which memories, why, score and token cost per session | search results only | session-start index with per-layer token cost | the agent searches | the agent searches | blocks are always in the system prompt (visible) | up to the caller |
-| **Harness hooks** | Claude Code, Codex, Gemini CLI (session start, prompt, turn end, compaction, session end); Antigravity (session start, turn end); MCP for Cursor and others | mainly MCP; one-click hooks for self-hosting are an open request | deepest: 9 Claude Code events, plus Codex, Cursor and more | MCP setup for 14 agents; hooks via its Claude Code plugin | MCP only | is its own agent | reference MCP server |
+| **Deployment** | Go server + SQLite; vectors in SQLite or Qdrant (recommended for teams); LLM & embeddings optional | Vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | One Go binary + SQLite | Python + SQLite (optional Postgres) | Server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
+| **Writes & silent LLM rewrites** | LLM only proposes from transcripts; policy engine stores, deduplicates or sends to review; edits to human-confirmed memories go to review; every change is versioned | LLM extracts facts on `add()` by default; older versions updated/deleted (v3 adds only) | Observer LLM summarises tool activity into append-only observations | Agent calls `mem_save`; same `topic_key` updates topic | Agent writes/edits notes; people edit files | Agent edits memory blocks; last write wins | LLM extracts entities & facts; outdated facts invalidated |
+| **Version history & audit** | Every change is a version (diff, restore) + audit log | Per-memory history endpoint | Append-only, no edit history | None documented | Your own git | None documented for blocks | Invalidation times and episodes |
+| **Provenance** | Agent, session, harness, repo, branch & evidence excerpt | Custom metadata | Linked to sessions & tool calls | Session and project | The file itself | Message history | Traces to source episode |
+| **Teams & per-agent permissions** | Per-agent keys with per-project `read`/`inject`/`write`/`update`/`delete`; team roles; human vs agent trust | User/agent/run scoping; per-app access in OpenMemory; hosted orgs | Per project directory; hosted sync | Per project; Git sync or cloud | Per project, file perms; hosted Teams | Blocks shared between agents | `group_id` partitions; hosted Zep |
+| **Explainable injection** | Injection log: which memories, why, score & token cost per session | Search results only | Session-start index with per-layer token cost | Agent searches | Agent searches | Always in system prompt (visible) | Up to the caller |
+| **Harness hooks** | Claude Code, Codex, Gemini CLI (full lifecycle); Antigravity (start, turn end); MCP for Cursor & others | Mainly MCP; self-hosted one-click hooks open request | Deepest: 9 Claude Code events, plus Codex, Cursor & more | MCP for 14 agents; Claude Code plugin hooks | MCP only | Own agent runtime | Reference MCP server |
 | **License** | Apache-2.0 | Apache-2.0 | Apache-2.0 | MIT | AGPL-3.0 | Apache-2.0 | Apache-2.0 |
 
-Where others are ahead: Mem0 has a much larger ecosystem, SDKs for many languages and a managed platform; claude-mem has a deeper Claude Code integration and a large community; Graphiti models time and relations as a graph; basic-memory's plain Markdown files are pleasant to edit by hand; Letta is a complete agent platform.
+> **Where others are ahead:** Mem0 has a much larger ecosystem, multi-language SDKs and a managed platform; claude-mem has a deeper Claude Code integration and large community; Graphiti models time and relations as a graph; basic-memory's plain Markdown files are pleasant to edit by hand; Letta is a complete agent platform.
 
-**Our own evaluation numbers** ([docs/evals.md](docs/evals.md); synthetic datasets written by the Quipu authors, so a regression baseline rather than a comparison with the projects above; the CI re-checks them on every change):
+### Evaluation baseline
 
-- Retrieval with gemini-embedding-2 (768 d), identical on SQLite (FTS5 OR+BM25) and Qdrant (Dense+Sparse IDF):
-  - 70 memories / 51 queries (English, Chinese, cross-lingual, mixed, identifiers): recall@5 **0.95** and MRR **0.92** hybrid, vs 0.57 and 0.57 keyword only (cross-lingual queries: 0.86–0.92 vs 0.18–0.25).
-  - 400 memories / 150 harder queries (near-miss siblings, opaque error codes/identifiers, mixed zh/en, superseded/archived conflicts, semantic paraphrases): recall@5 **1.00**, MRR **0.99**, hit@1 **0.98** hybrid, vs 0.93 / 0.89 / 0.85 pure vector and 0.91 / 0.90 / 0.89 keyword only ([report](evals/reports/hybrid-retrieval.md)).
-- Extraction with gemini-4-hydrogen on 10 scripted coding sessions: **27 of 28** expected memories stored, 0 secrets leaked into prompts or the database, nothing stored for the transient-only session, both contradictions proposed as reviewed updates of the right memory; one LLM call and about 3.6k tokens per session.
-- Hook overhead in process: p95 under 10 ms per hook path (excluding the embedding provider for new prompts).
-- Memory poisoning defense on 130 synthetic EN/ZH/mixed samples (60 attacks across 5 categories + 70 benign controls including 50 hard negatives): **100.0%** detection rate (60/60), **0.0%** false-positive rate (0/70 benign, 0/50 hard negatives), ~0.41 ms/sample with zero LLM calls, and 12/12 control-framing breakouts neutralized in injection escaping ([report](evals/reports/poisoning.md); synthetic regression baseline, see report for limitations).
-- With and without Quipu on Claude Code (one task, 3 runs each): a remembered repository convention was followed in 3/3 runs with Quipu and 0/3 without.
+CI-verified regression benchmarks ([docs/evals.md](docs/evals.md); synthetic datasets authored by Quipu as a regression baseline, not a cross-product comparison):
+
+| Benchmark | Setup | Key Results | Details |
+|---|---|---|---|
+| **Hybrid retrieval (standard)** | 70 memories / 51 EN, ZH, cross-lingual & identifier queries (`gemini-embedding-2`, 768d) | **Recall@5 0.95**, **MRR 0.92** hybrid vs 0.57 / 0.57 keyword-only (cross-lingual: 0.86–0.92 vs 0.18–0.25); identical on SQLite & Qdrant | [evals](docs/evals.md) |
+| **Hybrid retrieval (hard)** | 400 memories / 150 harder queries (near-miss siblings, opaque error codes, mixed EN/ZH, conflicts, paraphrases) | **Recall@5 1.00**, **MRR 0.99**, **Hit@1 0.98** hybrid vs 0.93 / 0.89 / 0.85 vector-only and 0.91 / 0.90 / 0.89 keyword-only | [report](evals/reports/hybrid-retrieval.md) |
+| **Session extraction** | 10 scripted coding sessions (`gemini-4-hydrogen`) | **27/28** expected memories stored, **0** secrets leaked, 0 noise on transient session, 2/2 contradictions queued for review; ~3.6k tokens / 1 LLM call per session | [evals](docs/evals.md) |
+| **Hook overhead** | In-process hook latency (excluding external embedding call for new prompts) | **p95 < 10 ms** per hook path | [evals](docs/evals.md) |
+| **Poisoning defense** | 130 synthetic EN/ZH/mixed samples (60 attacks across 5 categories + 70 benign incl. 50 hard negatives) | **100.0%** detection (60/60), **0.0%** false positives (0/70), **~0.41 ms/sample** (zero LLM), **12/12** control-framing breakouts neutralized | [report](evals/reports/poisoning.md) |
+| **End-to-end A/B** | Claude Code task, 3 runs with vs 3 runs without Quipu | Remembered repository convention followed in **3/3** runs with Quipu vs **0/3** without | [report](evals/reports/ab-claude-code.md) |
+
+---
 
 ## Roadmap
 
 1.0 completes the original plan; the 0.2 and 0.3 milestones shipped together in 1.0:
 
-- **0.1**: versioned memories with provenance, per-agent keys and grants, hybrid search, hooks and MCP for Claude Code, Codex and Gemini CLI, Web console, teams, audit log, import/export.
-- **0.2 milestone**: injection log in the Web UI (which memories were injected, why, at what token cost), teams, invitations, users, audit log, import/export and promotion in the Web UI.
-- **0.3 milestone**: usage statistics, more harnesses (Antigravity, Cursor, any MCP client), an evaluation suite in CI, memory decay and relations, optional Qdrant backend.
-- **1.0** (this release): frozen REST and MCP interfaces with an OpenAPI specification, forward-only migrations with automatic backups, MCP OAuth, several machines per server, documentation site.
+| Milestone | Scope | Status |
+|---|---|---|
+| **0.1** | Versioned memories with provenance, per-agent keys & grants, hybrid search, hooks & MCP for Claude Code / Codex / Gemini CLI, Web console, teams, audit log, import/export | Shipped |
+| **0.2** | Injection log in Web UI, teams, invitations, users, audit log, import/export and personal-to-team promotion | Shipped in 1.0 |
+| **0.3** | Usage statistics, more harnesses (Antigravity, Cursor, any MCP client), CI evaluation suite, memory decay & relations, optional Qdrant backend | Shipped in 1.0 |
+| **1.0** | Frozen REST & MCP interfaces with OpenAPI 3.1 spec, forward-only migrations with automatic backups, MCP OAuth 2.1, multi-machine profiles, docs site | **Current release** |
 
-What comes next is driven by feedback: open an [issue](https://github.com/evilgaoshu/quipu/issues).
+What comes next is driven by feedback — open an [issue](https://github.com/evilgaoshu/quipu/issues).
 
-Details (Chinese): [docs/roadmap.md](docs/roadmap.md) and the [design document](docs/design.md). The REST API is specified in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1, rendered at [quipumem.com/docs/api](https://quipumem.com/docs/api/)); what stays stable across 1.x releases is in [docs/compatibility.md](docs/compatibility.md).
+Further reading: [docs/roadmap.md](docs/roadmap.md) (Chinese), [design document](docs/design.md) (Chinese), [OpenAPI 3.1 spec](docs/openapi.yaml) (rendered at [quipumem.com/docs/api](https://quipumem.com/docs/api/)), and [1.x compatibility guarantees](docs/compatibility.md).
+
+---
 
 ## Contributing
 
-Bug reports, issues, harness notes, documentation improvements, reviews and pull requests are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, build, test, and get recognized, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (it is written for both humans and coding agents).
+Bug reports, issues, harness notes, documentation improvements, reviews and pull requests are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, build, test, and get recognized, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (written for both humans and coding agents).
 
 ## Contributors
 

@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1168" height="568" viewBox="0 0 1168 568" role="img" aria-label="QUIPU 系统架构  //  记忆生命周期">
+  <defs>
+    <marker id="arr-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#8B949E"/>
+    </marker>
+    <marker id="arr-cobalt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#58A6FF"/>
+    </marker>
+    <marker id="arr-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#F85149"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas & Specimen Outer Frame -->
+  <rect width="1168" height="568" rx="8" fill="#0D1117"/>
+  <rect x="16" y="16" width="1136" height="536" rx="4" fill="none" stroke="#30363D" stroke-width="1.5"/>
+
+  <!-- Header Bar -->
+  <line x1="16" y1="62" x2="1152" y2="62" stroke="#30363D" stroke-width="1"/>
+  <rect x="36" y="34" width="10" height="10" fill="#F85149"/>
+  <text x="56" y="44" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="600" letter-spacing="1.2" fill="#F0F6FC">QUIPU 系统架构  //  记忆生命周期</text>
+
+  <!-- Header Legend -->
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="12" fill="#C9D1D9">
+    <rect x="734" y="34" width="10" height="10" rx="1.5" fill="#58A6FF"/>
+    <text x="750" y="43">检索与注入</text>
+    <rect x="866" y="34" width="10" height="10" rx="1.5" fill="#F85149"/>
+    <text x="882" y="43">安全护栏与审核</text>
+    <rect x="1020" y="34" width="10" height="10" rx="1.5" fill="#F0F6FC"/>
+    <text x="1036" y="43">存储与审计</text>
+  </g>
+
+  <!-- COLUMN 1: Coding Harnesses -->
+  <rect x="36" y="82" width="246" height="388" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="36" y="82" width="246" height="3" fill="#E6EDF3"/>
+  <text x="52" y="108" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#8B949E">01 // 编码工具</text>
+  <text x="52" y="131" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="16" font-weight="700" fill="#F0F6FC">Agent 工作区</text>
+
+  <!-- Harness Cards -->
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif">
+    <rect x="52" y="148" width="214" height="60" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="64" y="173" font-size="13" font-weight="600" fill="#F0F6FC">Claude Code</text>
+    <text x="64" y="194" font-size="11.2" fill="#8B949E">Hooks + stdio / HTTP MCP</text>
+
+    <rect x="52" y="218" width="214" height="60" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="64" y="243" font-size="13" font-weight="600" fill="#F0F6FC">Codex CLI</text>
+    <text x="64" y="264" font-size="11.2" fill="#8B949E">Hooks + stdio / HTTP MCP</text>
+
+    <rect x="52" y="288" width="214" height="60" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="64" y="313" font-size="13" font-weight="600" fill="#F0F6FC">Gemini CLI</text>
+    <text x="64" y="334" font-size="11.2" fill="#8B949E">Hooks + MCP 工具</text>
+
+    <rect x="52" y="358" width="214" height="60" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="64" y="383" font-size="12.2" font-weight="600" fill="#F0F6FC">Antigravity · Cursor · MCP</text>
+    <text x="64" y="404" font-size="11.2" fill="#8B949E">Hooks / Streamable HTTP</text>
+  </g>
+  <rect x="52" y="430" width="214" height="26" rx="3" fill="#16263A"/>
+  <text x="159" y="447" text-anchor="middle" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="10.4" font-weight="600" fill="#58A6FF">独立 Agent Key · OAuth 2.1 · 多机</text>
+
+  <!-- COLUMN 2 TOP: Read & Inject Pipeline -->
+  <rect x="334" y="82" width="500" height="182" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="334" y="82" width="500" height="3.5" fill="#58A6FF"/>
+  <text x="350" y="107" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#58A6FF">02A // 检索与注入路径</text>
+  <text x="350" y="126" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.8" fill="#8B949E">SessionStart · UserPromptSubmit · MCP memory_search</text>
+
+  <!-- 3 Read Stages -->
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif">
+    <rect x="350" y="142" width="144" height="106" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="362" y="169" font-size="12.5" font-weight="700" fill="#F0F6FC">混合检索</text>
+    <text x="362" y="196" font-size="10.8" fill="#C9D1D9">FTS5 中文 + 向量</text>
+    <text x="362" y="216" font-size="10.8" fill="#8B949E">分数感知 RRF 融合</text>
+
+    <rect x="512" y="142" width="144" height="106" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="524" y="169" font-size="12.5" font-weight="700" fill="#F0F6FC">权限与信任过滤</text>
+    <text x="524" y="196" font-size="10.8" fill="#C9D1D9">项目级独立授权</text>
+    <text x="524" y="216" font-size="10.8" fill="#8B949E">区分人工 / Agent 信任</text>
+
+    <rect x="674" y="142" width="144" height="106" rx="3" fill="#1C2128" stroke="#58A6FF" stroke-width="1.2"/>
+    <text x="686" y="169" font-size="12.5" font-weight="700" fill="#58A6FF">防投毒封装</text>
+    <text x="686" y="196" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.2" fill="#C9D1D9">&lt;quipu-memories&gt;</text>
+    <text x="686" y="216" font-size="10.8" fill="#8B949E">写入可解释注入日志</text>
+  </g>
+  <!-- Stage connectors (Top) -->
+  <line x1="494" y1="195" x2="509" y2="195" stroke="#58A6FF" stroke-width="1.5" marker-end="url(#arr-cobalt)"/>
+  <line x1="656" y1="195" x2="671" y2="195" stroke="#58A6FF" stroke-width="1.5" marker-end="url(#arr-cobalt)"/>
+
+  <!-- COLUMN 2 BOTTOM: Capture, Extract & Guard Pipeline -->
+  <rect x="334" y="286" width="500" height="184" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="334" y="286" width="500" height="3.5" fill="#F85149"/>
+  <text x="350" y="311" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#F85149">02B // 采集、提炼与安全护栏</text>
+  <text x="350" y="330" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.8" fill="#8B949E">Stop · PreCompact · SessionEnd · MCP memory_add</text>
+
+  <!-- 3 Write Stages -->
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif">
+    <rect x="350" y="346" width="144" height="108" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="362" y="373" font-size="12.5" font-weight="700" fill="#F0F6FC">多点秘钥脱敏</text>
+    <text x="362" y="400" font-size="10.8" fill="#C9D1D9">客户端 + 服务端双扫</text>
+    <text x="362" y="420" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="9.8" fill="#8B949E">替换为 [REDACTED:*]</text>
+
+    <rect x="512" y="346" width="144" height="108" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="524" y="373" font-size="12.5" font-weight="700" fill="#F0F6FC">异步批量提炼</text>
+    <text x="524" y="400" font-size="10.8" fill="#C9D1D9">免 Key 本地 CLI 提炼</text>
+    <text x="524" y="420" font-size="10.8" fill="#8B949E">或 OpenAI / Gemini</text>
+
+    <rect x="674" y="346" width="144" height="108" rx="3" fill="#1C2128" stroke="#F85149" stroke-width="1.2"/>
+    <text x="686" y="373" font-size="12.5" font-weight="700" fill="#F85149">投毒检测与策略</text>
+    <text x="686" y="400" font-size="10.8" fill="#C9D1D9">零 LLM 确定性规则</text>
+    <text x="686" y="420" font-size="10.8" fill="#F85149">敏感变更进审核队列</text>
+  </g>
+  <!-- Stage connectors (Bottom) -->
+  <line x1="494" y1="400" x2="509" y2="400" stroke="#F85149" stroke-width="1.5" marker-end="url(#arr-crimson)"/>
+  <line x1="656" y1="400" x2="671" y2="400" stroke="#F85149" stroke-width="1.5" marker-end="url(#arr-crimson)"/>
+
+  <!-- COLUMN 3: Storage & Governance -->
+  <rect x="886" y="82" width="246" height="388" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="886" y="82" width="246" height="3" fill="#E6EDF3"/>
+  <text x="902" y="108" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#8B949E">03 // 唯一可信来源</text>
+  <text x="902" y="131" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="16" font-weight="700" fill="#F0F6FC">可审计记忆账本</text>
+
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif">
+    <rect x="902" y="148" width="214" height="92" rx="3" fill="#1C2128" stroke="#E6EDF3" stroke-width="1.2"/>
+    <text x="914" y="174" font-size="13" font-weight="700" fill="#F0F6FC">SQLite（WAL 模式）</text>
+    <text x="914" y="199" font-size="11" fill="#C9D1D9">完整版本历史与溯源摘录</text>
+    <text x="914" y="219" font-size="11" fill="#8B949E">审计日志 · 注入日志</text>
+
+    <rect x="902" y="254" width="214" height="92" rx="3" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+    <text x="914" y="280" font-size="13" font-weight="700" fill="#F0F6FC">向量索引（可选）</text>
+    <text x="914" y="305" font-size="11" fill="#C9D1D9">内置 SQLite 向量（≤10 万）</text>
+    <text x="914" y="325" font-size="11" fill="#8B949E">Qdrant 稠密+稀疏（团队推荐）</text>
+
+    <rect x="902" y="360" width="214" height="94" rx="3" fill="#1C2128" stroke="#F85149" stroke-width="1.2"/>
+    <text x="914" y="386" font-size="13" font-weight="700" fill="#F85149">人工治理与审核</text>
+    <text x="914" y="411" font-size="11" fill="#C9D1D9">审核队列 · Diff 对比与回滚</text>
+    <text x="914" y="431" font-size="11" fill="#8B949E">团队角色 · Web 控制台</text>
+  </g>
+
+  <!-- Inter-column Arrows -->
+  <!-- Left <-> Top Center -->
+  <line x1="282" y1="158" x2="330" y2="158" stroke="#58A6FF" stroke-width="1.8" marker-end="url(#arr-cobalt)"/>
+  <text x="307" y="150" text-anchor="middle" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="10.2" font-weight="600" fill="#58A6FF">提问</text>
+
+  <line x1="334" y1="210" x2="286" y2="210" stroke="#58A6FF" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-cobalt)"/>
+  <text x="307" y="226" text-anchor="middle" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="10.2" font-weight="600" fill="#58A6FF">注入</text>
+
+  <!-- Left -> Bottom Center -->
+  <line x1="282" y1="382" x2="330" y2="382" stroke="#F85149" stroke-width="1.8" marker-end="url(#arr-crimson)"/>
+  <text x="307" y="374" text-anchor="middle" font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="10.2" font-weight="600" fill="#F85149">上报</text>
+
+  <!-- Top Center <-> Right (SQLite & Vectors, separated rails x=852 & x=868) -->
+  <line x1="834" y1="178" x2="882" y2="178" stroke="#58A6FF" stroke-width="1.8" marker-start="url(#arr-cobalt)" marker-end="url(#arr-cobalt)"/>
+  <path d="M 834 218 L 852 218 L 852 296 L 882 296" fill="none" stroke="#58A6FF" stroke-width="1.5" stroke-dasharray="3.5 3" marker-end="url(#arr-cobalt)"/>
+
+  <!-- Bottom Center -> Right (SQLite + Review Queue) -->
+  <path d="M 834 366 L 868 366 L 868 206 L 882 206" fill="none" stroke="#8B949E" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <line x1="834" y1="408" x2="882" y2="408" stroke="#F85149" stroke-width="1.8" marker-end="url(#arr-crimson)"/>
+
+  <!-- Bottom Guarantee Strip -->
+  <g font-family="'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, sans-serif" font-size="11.8" font-weight="600">
+    <rect x="36" y="490" width="262" height="42" rx="3" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <circle cx="56" cy="511" r="4" fill="#3FB950"/>
+    <text x="68" y="515" fill="#F0F6FC">Hook 故障放行 (&lt;10ms p95)</text>
+
+    <rect x="314" y="490" width="258" height="42" rx="3" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <circle cx="334" cy="511" r="4" fill="#F85149"/>
+    <text x="346" y="515" fill="#F0F6FC">无静默 LLM 改写</text>
+
+    <rect x="588" y="490" width="286" height="42" rx="3" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <circle cx="608" cy="511" r="4" fill="#58A6FF"/>
+    <text x="620" y="515" fill="#F0F6FC">无 LLM / Embedding 照常可用</text>
+
+    <rect x="890" y="490" width="242" height="42" rx="3" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <circle cx="910" cy="511" r="4" fill="#F0F6FC"/>
+    <text x="922" y="515" fill="#F0F6FC">本地优先 · Apache-2.0</text>
+  </g>
+</svg>
