@@ -1,0 +1,53 @@
+diff --git a/internal/harness/harness_test.go b/internal/harness/harness_test.go
+index b8493b0..4344f0a 100644
+--- a/internal/harness/harness_test.go
++++ b/internal/harness/harness_test.go
+@@ -95,6 +95,8 @@ const codexTranscript = `{"timestamp":"t","type":"session_meta","payload":{"id":
+ {"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the bug"}]}}
+ {"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"go test ./...\"]}"}}
+ {"timestamp":"t","type":"response_item","payload":{"type":"function_call_output","output":"{\"output\":\"PASS\",\"metadata\":{}}"}}
++{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.exec_command({cmd:\"ls\"}))\n"}}
++{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call_output","output":[{"type":"input_text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"calc.py"}]}}
+ {"timestamp":"t","type":"event_msg","payload":{"type":"user_message","message":"Fix the bug"}}
+ {"timestamp":"t","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed."}]}}
+ `
+@@ -123,7 +125,8 @@ func TestReadTranscript(t *testing.T) {
+ 	check(ClaudeCode, claudeTranscript, []string{
+ 		"user: Run the tests please", "assistant: Running them.", "tool: [tool Bash] make test", "tool: [tool result] ok all passed"})
+ 	check(Codex, codexTranscript, []string{
+-		"user: Fix the bug", "tool: [tool shell] bash -lc go test ./...", "tool: [tool result] PASS", "assistant: Fixed."})
++		"user: Fix the bug", "tool: [tool shell] bash -lc go test ./...", "tool: [tool result] PASS",
++		"tool: [tool exec] text(await tools.exec_command({cmd:\"ls\"}))", "tool: [tool result] calc.py", "assistant: Fixed."})
+ 	check(GeminiCLI, `{"type":"user","content":"hello"}
+ {"type":"gemini","content":"hi there"}
+ {"role":"model","parts":[{"text":"thinking","thought":true},{"text":"answer"}]}
+diff --git a/internal/hook/client_test.go b/internal/hook/client_test.go
+index 6bfaf07..3cbadde 100644
+--- a/internal/hook/client_test.go
++++ b/internal/hook/client_test.go
+@@ -175,6 +175,13 @@ func TestLoadSettings(t *testing.T) {
+ 	if err != nil || s.URL != "http://h:1" || s.Key != "qp_file" || s.InjectTimeout != time.Second || s.ReportTimeout != ReportTimeout {
+ 		t.Fatalf("%+v %v", s, err)
+ 	}
++	os.WriteFile(filepath.Join(home, ClientFile), []byte("api_key = \"qp_file\"\n[keys]\ncodex = \"qp_codex\"\n"), 0o600)
++	if s, _ := LoadSettingsFor(home, env(nil), harness.Codex); s.Key != "qp_codex" {
++		t.Fatalf("per-harness key: %+v", s)
++	}
++	if s, _ := LoadSettingsFor(home, env(nil), harness.ClaudeCode); s.Key != "qp_file" {
++		t.Fatalf("fallback key: %+v", s)
++	}
+ 	s, _ = LoadSettings(home, env(map[string]string{"QUIPU_SERVER_URL": "http://e", "QUIPU_API_KEY": "qp_env"}))
+ 	if s.URL != "http://e" || s.Key != "qp_env" {
+ 		t.Fatalf("%+v", s)
+diff --git a/internal/install/install_test.go b/internal/install/install_test.go
+index 3470f9d..4ac58c2 100644
+--- a/internal/install/install_test.go
++++ b/internal/install/install_test.go
+@@ -82,6 +82,7 @@ func TestClaudeInstallMergeIdempotentUninstall(t *testing.T) {
+ 	s := read(t, settings)
+ 	for _, want := range []string{`"model": "opus"`, "notify-send done", `"type": "http"`, "/v1/hooks/claude-code",
+ 		`"Bearer $QUIPU_API_KEY"`, "/opt/quipu/bin/quipu hook claude-code Stop", "/opt/quipu/bin/quipu hook claude-code SessionEnd",
++		"/opt/quipu/bin/quipu hook claude-code SessionStart",
+ 		"mcp__quipu__memory_search", "Bash(ls:*)"} {
+ 		if !strings.Contains(s, want) {
+ 			t.Errorf("settings lack %q:\n%s", want, s)

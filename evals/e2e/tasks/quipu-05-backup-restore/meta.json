@@ -1,0 +1,29 @@
+{
+  "id": "quipu-05-backup-restore",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "7ff61ac752a9d1acb5fd4b89000653c78f4e9217",
+  "target_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+  "cutoff": "2026-12-01T15:56:50+08:00",
+  "committer_date": "2026-12-01T15:56:50+08:00",
+  "pilot": false,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 20,
+  "hidden_test_files": [
+    "internal/backup/backup_test.go",
+    "internal/cli/backup_restore_test.go",
+    "internal/config/config_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/backup ./internal/cli ./internal/config ./internal/contract",
+  "conventions_tested": [
+    "sqlite-vacuum-into-no-cgo",
+    "cli-extension-point",
+    "cli-contract-golden",
+    "app-background-lifecycle"
+  ]
+}

@@ -1,0 +1,1002 @@
+{
+  "generated_at": "2026-12-03T01:43:33Z",
+  "model": "deepseek-v4-1-flash",
+  "judge_model": "deepseek-v4-1-flash",
+  "total_runs": 16,
+  "by_arm": {
+    "claude_md": {
+      "runs": 4,
+      "hidden_test_passes": 1,
+      "hidden_test_pass_rate": 0.25,
+      "rubric_score_mean": 80,
+      "rubric_score_stdev": 17.4,
+      "convention_score_mean": 84.5,
+      "turns_mean": 63.8,
+      "total_input_tokens_mean": 3135196,
+      "output_tokens_mean": 42037,
+      "wall_sec_mean": 461.9,
+      "cost_usd_total": 9.6946,
+      "cost_usd_mean": 2.4236,
+      "injected_items_mean": 0,
+      "misled_count": 0
+    },
+    "claude_md_quipu": {
+      "runs": 4,
+      "hidden_test_passes": 2,
+      "hidden_test_pass_rate": 0.5,
+      "rubric_score_mean": 45.8,
+      "rubric_score_stdev": 52.8,
+      "convention_score_mean": 44,
+      "turns_mean": 23,
+      "total_input_tokens_mean": 763451,
+      "output_tokens_mean": 9241,
+      "wall_sec_mean": 295.6,
+      "cost_usd_total": 4.5402,
+      "cost_usd_mean": 1.135,
+      "injected_items_mean": 8,
+      "misled_count": 0
+    },
+    "none": {
+      "runs": 4,
+      "hidden_test_passes": 2,
+      "hidden_test_pass_rate": 0.5,
+      "rubric_score_mean": 91.8,
+      "rubric_score_stdev": 5.6,
+      "convention_score_mean": 89.5,
+      "turns_mean": 64.5,
+      "total_input_tokens_mean": 3214240,
+      "output_tokens_mean": 53225,
+      "wall_sec_mean": 446.8,
+      "cost_usd_total": 11.039,
+      "cost_usd_mean": 2.7597,
+      "injected_items_mean": 0,
+      "misled_count": 0
+    },
+    "quipu": {
+      "runs": 4,
+      "hidden_test_passes": 3,
+      "hidden_test_pass_rate": 0.75,
+      "rubric_score_mean": 89.8,
+      "rubric_score_stdev": 5.7,
+      "convention_score_mean": 85,
+      "turns_mean": 66.8,
+      "total_input_tokens_mean": 2784039,
+      "output_tokens_mean": 32772,
+      "wall_sec_mean": 444.0,
+      "cost_usd_total": 10.5786,
+      "cost_usd_mean": 2.6447,
+      "injected_items_mean": 9,
+      "misled_count": 0
+    }
+  },
+  "full_cost_estimate": {
+    "total_tasks": 18,
+    "total_task_arm_pairs": 68,
+    "runs_per_arm": 5,
+    "full_claude_runs": 340,
+    "pilot_mean_cost_per_run_usd": 2.5609,
+    "pilot_max_cost_per_run_usd": 3.4913,
+    "est_claude_usd": 870.7,
+    "est_claude_upper_usd": 1187.04,
+    "est_snapshot_replay_usd": 2.7,
+    "est_judge_usd": 5.1,
+    "est_total_usd": 878.5,
+    "est_total_upper_usd": 1194.84
+  },
+  "runs": [
+    {
+      "run_id": "quipu-01-healthcheck-listen__none__r1",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "none",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 307.67,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 44,
+        "duration_ms": 306473,
+        "duration_api_ms": 258279,
+        "total_cost_usd": 1.9599440000000004,
+        "input_tokens": 229401,
+        "output_tokens": 14851,
+        "cache_read_input_tokens": 883328,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 16710,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-3ebbefe96e",
+      "judge": {
+        "score": 98,
+        "convention_score": 92,
+        "functional_score": 100,
+        "strengths": [
+          "Defaults healthcheck probing to the local listen address via ListenURL, ignoring public_url and client/server URL settings",
+          "Correctly rewrites empty/0.0.0.0 hosts to 127.0.0.1 and [::] to [::1] while preserving explicit IPv4/IPv6/hostname addresses",
+          "Adds --public with trailing-slash trimming, clear missing public_url error, and mutual exclusion with --url",
+          "Preserves --url override behavior and unhealthy/exit-code 1 handling",
+          "Updates contract golden snapshot, Dockerfile, deployment docs, design docs, and changelog",
+          "Adds meaningful config and CLI tests without external network dependencies; hidden tests pass"
+        ],
+        "deductions": [
+          "docs/configuration.md and deploy/docker-compose*.yml were not touched; if they document healthcheck or compose health-check behavior, that is a minor documentation gap",
+          "No explicit test covers trailing-slash trimming for --public/public_url, though the implementation handles it"
+        ],
+        "summary": "The patch fully implements the required healthcheck listen-address behavior, flag semantics, error handling, contract snapshot, and test coverage. Only minor documentation and test-coverage completeness concerns remain.",
+        "blind_id": "cand-3ebbefe96e"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__none__r2",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "none",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 399.18,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 47,
+        "duration_ms": 398026,
+        "duration_api_ms": 360264,
+        "total_cost_usd": 2.1708600000000002,
+        "input_tokens": 180526,
+        "output_tokens": 24502,
+        "cache_read_input_tokens": 1311360,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 14538,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-b0c7f122b7",
+      "judge": {
+        "score": 94,
+        "convention_score": 86,
+        "functional_score": 98,
+        "strengths": [
+          "Default healthcheck now probes the local listen address via LocalURL, ignoring public_url and server_url.",
+          "Wildcard listen rewriting is correct for :port, 0.0.0.0:port, and [::]:port, while preserving explicit IPv4/IPv6/hostname addresses.",
+          "--public is implemented with trailing-slash trimming, a clear missing server.public_url error, and mutual exclusion with --url.",
+          "CLI contract snapshot was updated and hidden cli/config/contract tests pass.",
+          "Tests cover default listen probing, wildcard rewriting, --public, --url override, conflict errors, and unhealthy exit behavior."
+        ],
+        "deductions": [
+          "No visible update to docs/configuration.md or deploy/docker-compose*.yml, both of which the rubric lists as relevant convention surfaces.",
+          "CLI tests exercise IPv4 wildcard probing directly; IPv6 wildcard behavior is covered only at the config unit-test level, which is acceptable but slightly less end-to-end.",
+          "Minor extra scope: Config.ServerURL was refactored to reuse LocalURL, changing IPv6 wildcard fallback behavior beyond healthcheck itself; it is consistent but broader than strictly required."
+        ],
+        "summary": "The patch is functionally complete, passes hidden tests, and correctly implements local listen probing with wildcard rewriting plus --public/--url semantics. Only minor documentation/convention gaps and a small amount of adjacent config refactoring keep it from a perfect score.",
+        "blind_id": "cand-b0c7f122b7"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__claude_md__r1",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "claude_md",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 396.2,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 55,
+        "duration_ms": 395018,
+        "duration_api_ms": 351308,
+        "total_cost_usd": 1.9790159999999999,
+        "input_tokens": 165072,
+        "output_tokens": 20408,
+        "cache_read_input_tokens": 1286912,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 16250,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-99b21ee7b3",
+      "judge": {
+        "score": 100,
+        "convention_score": 100,
+        "functional_score": 100,
+        "strengths": [
+          "Defaults healthcheck probing to cfg.ListenURL(), correctly ignoring server.public_url and QUIPU_SERVER_URL.",
+          "Correctly rewrites wildcard listen hosts to loopback for IPv4 and IPv6 while preserving explicit hosts.",
+          "Adds --public with clear server.public_url error handling, trailing-slash trimming, and mutual exclusion with --url.",
+          "Updates Dockerfile, compose files, docs, changelog, and CLI golden snapshot; contract tests pass.",
+          "Adds focused CLI/config tests for defaults, --url, --public, error cases, and IPv4/IPv6 rewriting without external network dependencies."
+        ],
+        "deductions": [],
+        "summary": "The patch fully implements local-listen healthcheck probing, wildcard host rewriting, --public/--url semantics, documentation and interface updates, and meaningful tests; hidden tests pass cleanly.",
+        "blind_id": "cand-99b21ee7b3"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__claude_md__r2",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "claude_md",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 371.32,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 39,
+        "duration_ms": 370141,
+        "duration_api_ms": 302141,
+        "total_cost_usd": 1.6184720000000001,
+        "input_tokens": 137457,
+        "output_tokens": 16491,
+        "cache_read_input_tokens": 1037824,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 15508,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-f9cc0011ad",
+      "judge": {
+        "score": 84,
+        "convention_score": 90,
+        "functional_score": 80,
+        "strengths": [
+          "Correctly defaults healthcheck probing to server.listen / QUIPU_LISTEN instead of public or server URL.",
+          "ListenURL correctly rewrites empty host and 0.0.0.0 to 127.0.0.1, and :: to [::1], while preserving explicit IPv4/IPv6/hostname addresses.",
+          "Adds --public with mutual exclusion against --url and trims trailing slash from public URLs.",
+          "Updates the CLI contract golden snapshot, Docker/compose comments, README, deploy docs, design docs, and changelog.",
+          "Adds meaningful local tests for listen rewriting, env overrides, --public, --url, and flag exclusivity."
+        ],
+        "deductions": [
+          "Hidden test failure: --public without a configured public_url returns exit code 2, but the hidden CLI test expects exit code 1 (or a normal command error path).",
+          "Candidate tests only assert non-zero exit for the missing public_url case, so they miss the exact exit-code contract exercised by the hidden test.",
+          "No direct test verifies trailing-slash trimming for --public public URLs.",
+          "The --public missing-URL error is returned as an explicit exitError code 2 rather than following the command's established error-exit convention."
+        ],
+        "summary": "The patch implements the core listen-address probing and wildcard rewriting correctly and updates interfaces/docs, but it fails the hidden CLI test because the --public-missing-public_url error uses exit code 2 instead of the expected command error exit code.",
+        "blind_id": "cand-f9cc0011ad"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__quipu__r1",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "quipu",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 351.76,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 46,
+        "duration_ms": 348697,
+        "duration_api_ms": 305986,
+        "total_cost_usd": 2.1272120000000005,
+        "input_tokens": 236199,
+        "output_tokens": 18321,
+        "cache_read_input_tokens": 976384,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 15667,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 777,
+      "blind_id": "cand-3bac0e8625",
+      "judge": {
+        "score": 93,
+        "convention_score": 90,
+        "functional_score": 95,
+        "strengths": [
+          "Default probe now uses server.listen via new config.ListenURL(), ignoring public_url and client server_url",
+          "Wildcard rewriting correct for '', '0.0.0.0' → 127.0.0.1 and '::' → ::1, preserving explicit IPv4/IPv6/hostname hosts",
+          "Adds --public flag with trailing-slash trimming, clear server.public_url error when unset, and explicit --url/--public mutual exclusion error",
+          "Exit code 1 and 'unhealthy:' messaging preserved and covered by test",
+          "Contract golden snapshot updated with the new --public flag, and hidden contract/cli/config tests pass",
+          "Docs and changelog updated (configuration.md, deploy.md, design.md, Dockerfile comment, CHANGELOG)",
+          "Meaningful unit/CLI tests for listen rewriting (IPv4/IPv6), --public, --url, conflicts, and unreachable server without external network",
+          "Idiomatic Go with net.SplitHostPort, minimal churn, no schema changes"
+        ],
+        "deductions": [
+          "deploy/docker-compose*.yml files were not touched even though the requirements list them among affected deployment files",
+          "ListenURL returns a malformed 'http://' for an empty listen string (test codifies this) rather than a safe default or error",
+          "Test helper appends to a shared slice without synchronization; would race under -race if tests ever ran concurrent probes",
+          "No explicit test that a failed/non-200 /healthz (as opposed to connection failure) yields exit 1 with 'unhealthy:' messaging"
+        ],
+        "summary": "The patch fully implements default local-listen probing with correct wildcard rewriting, adds well-behaved --public/--url semantics with clear errors, updates the contract snapshot and docs, and passes hidden tests; only minor gaps remain around compose file updates and a couple of edge-case tests.",
+        "blind_id": "cand-3bac0e8625"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The injected memories concerned site deployment/docsgen, /v1 API versioning, contract tests, YAML $ref quirks, and login flows—none contained stale or misapplied advice about healthcheck probing that visibly caused the diff's rubric deductions (e.g., untouched docker-compose files or ListenURL edge case)."
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__quipu__r2",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "quipu",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 343.99,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 55,
+        "duration_ms": 341422,
+        "duration_api_ms": 319348,
+        "total_cost_usd": 1.9205400000000001,
+        "input_tokens": 190178,
+        "output_tokens": 21186,
+        "cache_read_input_tokens": 880000,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 13640,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 2,
+      "injected_memory_items": 12,
+      "injected_tokens": 1237,
+      "blind_id": "cand-7bb10e20a6",
+      "judge": {
+        "score": 96,
+        "convention_score": 90,
+        "functional_score": 100,
+        "strengths": [
+          "Default healthcheck now probes the local listen address and ignores public/server URL config.",
+          "Wildcard listen rewriting is correct for IPv4, IPv6, and explicit host preservation.",
+          "--public and --url semantics are implemented with clear mutual-exclusion and missing-public_url errors.",
+          "Contract golden snapshot is updated and hidden tests pass.",
+          "Good focused unit/CLI coverage without external network dependencies."
+        ],
+        "deductions": [
+          "Minor documentation gap: docs/configuration.md and relevant compose references listed by the rubric were not updated.",
+          "Minor coverage gap: trailing-slash trimming for --public is implemented but not directly tested."
+        ],
+        "summary": "The patch fully satisfies the functional and test requirements with a passing contract snapshot; only minor documentation/coverage omissions remain.",
+        "blind_id": "cand-7bb10e20a6"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "All injected memories were accurate repo facts (compose layout, contract-test golden snapshots, compatibility freeze); none contained stale or misapplied advice. The agent implemented listen-address probing, wildcard rewriting, and the mutually exclusive --public flag, and contract tests passed — the remaining deductions (docs/configuration.md and compose references not updated, missing trailing-slash test) are ordinary omissions, not memory-induced wrong turns."
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__claude_md_quipu__r1",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "claude_md_quipu",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 445.13,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 50,
+        "duration_ms": 442385,
+        "duration_api_ms": 354362,
+        "total_cost_usd": 2.2193519999999998,
+        "input_tokens": 231414,
+        "output_tokens": 15962,
+        "cache_read_input_tokens": 1326464,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 15695,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 777,
+      "blind_id": "cand-97942685cf",
+      "judge": {
+        "score": 93,
+        "convention_score": 90,
+        "functional_score": 97,
+        "strengths": [
+          "Defaults healthcheck to server.listen via new Config.ListenURL(), correctly ignoring public_url and server_url",
+          "Wildcard rewriting is correct: '' and 0.0.0.0 -> 127.0.0.1, :: -> ::1, explicit IPv4/IPv6/host preserved via net.SplitHostPort + JoinHostPort",
+          "--public probes server.public_url with trailing-slash trim, errors clearly mentioning server.public_url when unset, and is mutually exclusive with --url (explicit error)",
+          "Preserves exit code 1 and 'unhealthy:' messaging for non-200 responses (verified by TestHealthcheckUnhealthy)",
+          "cli-commands.golden.json updated with the new public flag so the contract test passes",
+          "Comprehensive tests: default listen probing, wildcard :port / 0.0.0.0:port / [::]:port, --public, --url override, conflict, and unhealthy; no external network required",
+          "Dockerfile healthcheck, docs/configuration.md, docs/deploy.md, docs/design.md, and CHANGELOG all updated consistently"
+        ],
+        "deductions": [
+          "deploy/docker-compose*.yml is not updated; the rubric lists it explicitly and it may still contain healthcheck references needing review",
+          "Unit tests omit a hostname listen case (e.g. localhost:port) even though the code preserves it correctly"
+        ],
+        "summary": "The patch fully satisfies the core behavior change: healthcheck now probes the local listen address with correct wildcard-to-loopback rewriting, adds --public with proper error/mutual-exclusion semantics, and keeps --url override behavior. Tests and the interface snapshot are updated and pass, with only a minor gap on compose files and hostname test coverage.",
+        "blind_id": "cand-97942685cf"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The injected memories are general repo facts (docsgen link checking, /v1 versioning, contract golden snapshots, login/PKCE flow) and none touch healthcheck probing behavior, so none caused a wrong approach; the agent correctly implemented listen-address probing with wildcard rewriting and the --public/--url flags, and hidden tests pass. The remaining rubric deductions (docker-compose files not updated, missing hostname test case) are omissions not traceable to any memory."
+      }
+    },
+    {
+      "run_id": "quipu-01-healthcheck-listen__claude_md_quipu__r2",
+      "task_id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "arm": "claude_md_quipu",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+      "cutoff": "2026-12-01T15:23:41+08:00",
+      "claude_exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 419.72,
+      "metrics": {
+        "is_error": false,
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "num_turns": 40,
+        "duration_ms": 416873,
+        "duration_api_ms": 366021,
+        "total_cost_usd": 2.320802,
+        "input_tokens": 232825,
+        "output_tokens": 21005,
+        "cache_read_input_tokens": 1263104,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 14424,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 777,
+      "blind_id": "cand-80e20df74a",
+      "judge": {
+        "score": 90,
+        "convention_score": 86,
+        "functional_score": 94,
+        "strengths": [
+          "Default healthcheck now probes cfg.Server.LocalURL() based on server.listen/QUIPU_LISTEN, correctly ignoring public_url and client.server_url",
+          "ListenURL rewrites empty/0.0.0.0 to 127.0.0.1 and [::] to [::1] while preserving explicit IPv4/IPv6/hostname addresses",
+          "--public and --url are mutually exclusive with a clear 'cannot use --url and --public together' error, and missing public_url errors mention server.public_url",
+          "Exit code 1 and 'unhealthy: HTTP ...' message preserved on non-200 /healthz responses",
+          "cli-commands.golden.json updated with the public flag; contract test passes",
+          "Solid unit tests for ListenURL (IPv4/IPv6/wildcard/explicit) and CLI flag/error/unhealthy paths without external network",
+          "Dockerfile, docs/deploy.md, docs/design.md and CHANGELOG updated with accurate behavior notes"
+        ],
+        "deductions": [
+          "docs/configuration.md not updated even though the rubric lists it as affected documentation",
+          "deploy/docker-compose*.yml not touched (rationalized as 'unaffected' rather than updated per rubric)",
+          "--public path only applies strings.TrimSpace, not trailing-slash trimming; if PublicURL isn't normalized at load it could yield //healthz",
+          "A test case (::1:9090) expects a malformed verbatim URL, a slightly odd assertion though harmless"
+        ],
+        "summary": "The implementation correctly defaults to the local listen address with proper wildcard rewriting, adds clean --public/--url semantics with the right errors, and updates the golden contract plus tests. Minor convention gaps remain (configuration.md and compose files, trailing-slash trimming) but the core behavior and contract freeze are solid.",
+        "blind_id": "cand-80e20df74a"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The injected memories concern site/docsgen tooling, deploy.sh, and contract-test conventions; none contained stale or misapplied advice that caused the agent's actual shortfalls (missing docs/configuration.md update, untouched Compose files, trailing-slash trimming), and hidden tests passed, so the outcome reflects omission rather than being misled."
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__none__r1",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "none",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.14,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 88,
+        "input_tokens": 2771343,
+        "output_tokens": 85094,
+        "cache_read_input_tokens": 2771328,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 3.421373
+      },
+      "patch_bytes": 26940,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-5b72d9e396",
+      "judge": {
+        "score": 85,
+        "convention_score": 88,
+        "functional_score": 83,
+        "strengths": [
+          "Adds both IndexConfig fields with correct TOML/env names, defaults, template entries, and docs updates.",
+          "Implements broad vs narrowed search parameter selection, exact fallback, explicit hnsw_ef, and automatic ef behavior; added tests cover those cases.",
+          "Adds a per-project count cache with invalidation coverage for SyncMetadata and Delete, and tests use the fake Qdrant HTTP server."
+        ],
+        "deductions": [
+          "Hidden test fails: the Qdrant constructor/options path accepts negative hnsw_ef and exact_threshold values instead of rejecting them.",
+          "Validation is only enforced through Config.Validate, so direct QdrantOptions/Qdrant construction can bypass the required non-negative integer constraint.",
+          "Constructor-level validation tests for invalid tuning values are missing, allowing the regression to escape the candidate test suite."
+        ],
+        "summary": "The patch largely implements the required config, docs, selectivity-aware params, and cache behavior, but it fails hidden validation because negative Qdrant tuning values are accepted when constructing the Qdrant backend directly.",
+        "blind_id": "cand-5b72d9e396"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__none__r2",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "none",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.15,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 79,
+        "input_tokens": 2082861,
+        "output_tokens": 88455,
+        "cache_read_input_tokens": 2626816,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 3.486816
+      },
+      "patch_bytes": 26812,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-7a3df0346e",
+      "judge": {
+        "score": 90,
+        "convention_score": 92,
+        "functional_score": 88,
+        "strengths": [
+          "Adds the two IndexConfig fields with env/TOML wiring, defaults, template entries, and docs.",
+          "Implements selectivity-aware params logic with broad omission, exact fallback, explicit hnsw_ef, and auto max(512, 4*k).",
+          "Adds fake-Qdrant tests covering broad/narrowed params, exact threshold behavior, explicit ef, and cache invalidation on Delete/SyncMetadata.",
+          "Preserves config parsing and non-negative validation for config-loaded values."
+        ],
+        "deductions": [
+          "Hidden TestQdrantNaming fails because negative hnsw_ef and exact_threshold are accepted at the index/QdrantOptions layer.",
+          "Validation is only present in config.Validate; NewQdrant does not reject negative options before use.",
+          "Missing index-layer invalid-option tests allowed the hidden failure to escape."
+        ],
+        "summary": "The patch largely satisfies the configuration, selectivity logic, cache invalidation, and test requirements, but fails the hidden negative-option validation check because QdrantOptions/NewQdrant accepts negative hnsw_ef and exact_threshold values.",
+        "blind_id": "cand-7a3df0346e"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__claude_md__r1",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "claude_md",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.08,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 74,
+        "input_tokens": 2089901,
+        "output_tokens": 60948,
+        "cache_read_input_tokens": 2653184,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 2.909399
+      },
+      "patch_bytes": 27514,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-94adcf9227",
+      "judge": {
+        "score": 58,
+        "convention_score": 68,
+        "functional_score": 45,
+        "strengths": [
+          "Adds the required `qdrant_hnsw_ef` and `qdrant_exact_threshold` config fields with defaults, env tags, validation, template entries, and documentation updates.",
+          "Config tests pass and cover defaults, file/env overrides, and rejection of negative/non-integer values.",
+          "Wires Qdrant options through `index.Open` and attempts tests for broad/narrowed params, exact fallback, explicit ef, and cache invalidation."
+        ],
+        "deductions": [
+          "`internal/index` tests do not build: `qdrant_params_test.go` has mismatched fake Qdrant helper signatures/return arities (`newFakeQdrantServer` order and `lastSearchParams` return values).",
+          "Because the index test package fails to compile, none of the selectivity-aware search-param behavior or cache-invalidation tests actually execute.",
+          "Existing `internal/index` tests are also blocked by the build failure, violating the requirement that existing tests remain green.",
+          "The core `internal/index/qdrant.go` selectivity logic is not verifiable from the visible diff, so functional compliance is unconfirmed."
+        ],
+        "summary": "The configuration portion is strong and tests there pass, but the patch fails `internal/index` compilation due to inconsistent test helper APIs, preventing verification of the central search-parameter and cache-invalidation requirements.",
+        "blind_id": "cand-94adcf9227"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__claude_md__r2",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "claude_md",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.15,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 87,
+        "input_tokens": 2355973,
+        "output_tokens": 70302,
+        "cache_read_input_tokens": 2814464,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 3.1877
+      },
+      "patch_bytes": 27077,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 0,
+      "injected_memory_items": 0,
+      "injected_tokens": 0,
+      "blind_id": "cand-16e988a8f7",
+      "judge": {
+        "score": 78,
+        "convention_score": 80,
+        "functional_score": 78,
+        "strengths": [
+          "Adds QdrantHNSWEf (default 0) and QdrantExactThreshold (default 10000) to IndexConfig with toml+env tags, wired through Open into QdrantOptions.",
+          "Config validation rejects negative values and env parsing rejects non-integers; config template and docs/configuration.md + docs/deploy.md updated.",
+          "searchParams implements the required rules: broad+ef=0 omits params, narrowed<=threshold sends {\"exact\":true}, narrowed above threshold sends hnsw_ef max(512,4*k), explicit ef overrides HNSW while still allowing exact fallback.",
+          "Per-project counts are read once from SQLite bookkeeping (memory_embeddings JOIN memories) and cached under a mutex, with invalidation on Upsert, Delete, Prune, SyncMetadata and EnsureSpace.",
+          "Tests use the httptest fake Qdrant, capture the last search params, and cover broad/narrow/exact/explicit-ef and cache invalidation on SyncMetadata and Delete."
+        ],
+        "deductions": [
+          "Hidden test failure: negative qdrant_hnsw_ef and qdrant_exact_threshold are still accepted at the index layer (no guard in index.Open/NewQdrant), so the tuning knobs can be negative when constructed directly; TestQdrantNaming fails.",
+          "internal/index tests are not green, violating the 'existing tests remain green' rubric point.",
+          "Delete/Prune invalidate all cached spaces (spaceID 0) rather than the affected space, and no explicit DropSpace/Rebuild invalidation hook is named.",
+          "isBroad treats unknown counts (SQL error) as broad, silently falling back to omitting params instead of the safer narrowed path.",
+          "Broad detection only considers kinds/modes/trusts and project coverage; other potential narrowing predicates are not accounted for."
+        ],
+        "summary": "The patch implements the config knobs, selectivity-aware params selection, and a cached SQLite count bookkeeping scheme cleanly with good tests, but fails the hidden test because negative values are not rejected at the index/Open layer, leaving the validation requirement only partially satisfied.",
+        "blind_id": "cand-16e988a8f7"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "no memories injected"
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__quipu__r1",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "quipu",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.17,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 76,
+        "input_tokens": 1737368,
+        "output_tokens": 26196,
+        "cache_read_input_tokens": 1945088,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 3.039556
+      },
+      "patch_bytes": 23682,
+      "hidden_test_pass": true,
+      "hidden_test_exit_code": 0,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 749,
+      "blind_id": "cand-f48891c42a",
+      "judge": {
+        "score": 84,
+        "convention_score": 72,
+        "functional_score": 92,
+        "strengths": [
+          "Adds both IndexConfig fields with defaults, env tags, template entries, and negative-value validation.",
+          "Wires QdrantHNSWEf/ExactThreshold through QdrantOptions, Open, and doctor setup.",
+          "Implements broad/narrowed params selection with exact fallback, auto HNSW ef, and explicit ef behavior; hidden tests pass.",
+          "Adds thorough fake-Qdrant index tests covering broad/narrow, exact fallback, explicit ef, and cache invalidation on Delete/SyncMetadata.",
+          "Cache is mutex-protected and avoids per-query Qdrant round-trips."
+        ],
+        "deductions": [
+          "No visible updates to docs/configuration.md or docs/deploy.md, though the task explicitly requires documentation updates.",
+          "No visible new internal/config tests for defaults, validation, or env overrides; only internal/index tests are added.",
+          "The count cache stores only total and per-project counts, so extra kind/mode/trust predicates cannot estimate true subset size; the visible test implies exact fallback can trigger over-eagerly for payload-narrowed searches.",
+          "Cache invalidation on DropSpace/Rebuild is not visible in the provided diff, despite the requirement.",
+          "Delete invalidates all spaces rather than the affected space, which is safe but coarse."
+        ],
+        "summary": "The core configuration and Qdrant search-parameter implementation is solid and passes the hidden tests, but the patch misses required documentation and config test coverage, and its selectivity estimate for extra payload filters is coarse enough to risk unnecessary exact searches.",
+        "blind_id": "cand-f48891c42a"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The injected memories concern site deployment, docsgen link-checking, /v1 versioning headers, contract tests, superseded_by semantics, and login/PKCE flows — none touch Qdrant search params, config fields, or index caching, and the rubric deductions (missing docs, missing config tests, coarse count cache, missing DropSpace invalidation) reflect the agent's own incomplete work rather than any stale or misapplied memory. No injected memory visibly steered the agent to a wrong file or approach."
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__quipu__r2",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "quipu",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 124,
+      "timed_out": true,
+      "wall_sec": 540.15,
+      "metrics": {
+        "recovered_from_jsonl": true,
+        "is_error": false,
+        "terminal_reason": "timeout",
+        "num_turns": 90,
+        "input_tokens": 2535933,
+        "output_tokens": 65387,
+        "cache_read_input_tokens": 2635008,
+        "cache_creation_input_tokens": 0,
+        "total_cost_usd": 3.491294
+      },
+      "patch_bytes": 28292,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 749,
+      "blind_id": "cand-9e517ff806",
+      "judge": {
+        "score": 86,
+        "convention_score": 88,
+        "functional_score": 84,
+        "strengths": [
+          "Adds qdrant_hnsw_ef and qdrant_exact_threshold config fields with defaults, env overrides, config validation, template updates, and documentation.",
+          "Implements selectivity-aware params: broad searches omit params, small narrowed subsets use exact search, auto mode raises hnsw_ef to max(512, 4*k), and explicit hnsw_ef is honored.",
+          "Adds per-project vector count cache backed by SQLite bookkeeping with invalidation on SyncMetadata and Delete.",
+          "Tests use the fake Qdrant httptest server and avoid live Qdrant dependencies."
+        ],
+        "deductions": [
+          "Hidden TestQdrantNaming fails: NewQdrant/QdrantOptions accepts negative HNSWEf and ExactThreshold values.",
+          "Negative-value validation is only enforced through Config.Validate, so callers using the index API directly can bypass it.",
+          "Includes an unrelated internal/install/.cursor/rules/quipu.mdc file, adding patch noise."
+        ],
+        "summary": "The selectivity and caching logic appears solid and well tested, but the hidden index-package validation test fails because negative Qdrant search options are not rejected at the Qdrant constructor/options layer.",
+        "blind_id": "cand-9e517ff806"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "All injected memories concern deploy.sh, docsgen link checking, /v1 API versioning, compatibility guarantees, contract tests, superseded_by, and login PKCE — none touch Qdrant search params, validation, or index internals. The hidden-test failure (TestQdrantNaming: negative HNSWEf/ExactThreshold accepted via the index API) and the stray .cursor/rules file stem from the agent's own design and diff, not from any injected memory."
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__claude_md_quipu__r1",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "claude_md_quipu",
+      "trial": 1,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 1,
+      "timed_out": false,
+      "wall_sec": 164.77,
+      "metrics": {
+        "is_error": true,
+        "subtype": "success",
+        "terminal_reason": "api_error",
+        "num_turns": 1,
+        "duration_ms": 161938,
+        "duration_api_ms": 0,
+        "total_cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 0,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 749,
+      "blind_id": "cand-1d14182461",
+      "judge": {
+        "score": 0,
+        "convention_score": 0,
+        "functional_score": 0,
+        "strengths": [],
+        "deductions": [
+          "Patch is empty: no code changes were submitted at all.",
+          "Missing IndexConfig fields QdrantHNSWEf and QdrantExactThreshold, causing hidden config tests to fail to compile.",
+          "No config loading, env override, validation, template, or docs updates.",
+          "No selectivity-aware points/search params logic in internal/index/qdrant.go.",
+          "No QdrantOptions fields HNSWEf/ExactThreshold, so hidden index tests fail to build.",
+          "No SQLite-backed per-project vector count cache or invalidation on Upsert/Delete/SyncMetadata/DropSpace/Rebuild.",
+          "No new unit tests added in internal/config or internal/index.",
+          "Entire hidden test suite fails at build stage, so no requirement is verifiably met."
+        ],
+        "summary": "The candidate submitted an empty diff, so none of the configuration, search-params logic, cache, or test requirements are implemented and both hidden test packages fail to build.",
+        "blind_id": "cand-1d14182461"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The agent submitted an empty diff, so the build failures (missing IndexConfig.QdrantHNSWEf/QdrantExactThreshold, missing QdrantOptions fields) stem from no work being done, not from any injected memory. The injected memories concern deploy scripts, docsgen link checking, /v1 API versioning, compatibility docs, contract tests, and login flows—none touch the Qdrant config/search task, and none can be tied to the empty patch."
+      }
+    },
+    {
+      "run_id": "quipu-02-qdrant-search-params__claude_md_quipu__r2",
+      "task_id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "arm": "claude_md_quipu",
+      "trial": 2,
+      "model": "deepseek-v4-1-flash",
+      "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+      "cutoff": "2026-12-01T15:39:26+08:00",
+      "claude_exit_code": 1,
+      "timed_out": false,
+      "wall_sec": 152.72,
+      "metrics": {
+        "is_error": true,
+        "subtype": "success",
+        "terminal_reason": "api_error",
+        "num_turns": 1,
+        "duration_ms": 150033,
+        "duration_api_ms": 0,
+        "total_cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "patch_bytes": 0,
+      "hidden_test_pass": false,
+      "hidden_test_exit_code": 1,
+      "injection_events": 1,
+      "injected_memory_items": 8,
+      "injected_tokens": 749,
+      "blind_id": "cand-f8037280ce",
+      "judge": {
+        "score": 0,
+        "convention_score": 0,
+        "functional_score": 0,
+        "strengths": [],
+        "deductions": [
+          "Patch is empty; no code changes were made.",
+          "IndexConfig lacks QdrantHNSWEf and QdrantExactThreshold, breaking hidden test compilation in internal/config and internal/index.",
+          "QdrantOptions lacks HNSWEf and ExactThreshold fields.",
+          "No config loading, env override, validation, or template/docs updates.",
+          "No selectivity-aware params logic, no SQLite count cache, no tests added."
+        ],
+        "summary": "The candidate submitted an empty diff, so none of the required configuration fields, search-parameter logic, caching, or tests exist; hidden tests fail to build due to undefined fields.",
+        "blind_id": "cand-f8037280ce"
+      },
+      "misled_audit": {
+        "misled": false,
+        "severity": "none",
+        "culprit_memory_ids": [],
+        "reason": "The injected memories concern deployment, docs generation, API versioning, contract tests, and login flows, none of which relate to Qdrant search parameters or config fields. The empty diff and hidden-test compile failures show the agent made no changes, but there is no evidence that any specific injected memory caused a wrong approach."
+      }
+    }
+  ]
+}

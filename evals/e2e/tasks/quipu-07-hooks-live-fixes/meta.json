@@ -1,0 +1,28 @@
+{
+  "id": "quipu-07-hooks-live-fixes",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "c49154a0e85d5f203fcecdccffd07164758ea7a8",
+  "target_commit": "9cb18d357e4f951e35877d8171534d4030fa57d1",
+  "cutoff": "2026-11-29T12:27:22-08:00",
+  "committer_date": "2026-11-29T12:27:22-08:00",
+  "pilot": false,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 11,
+  "hidden_test_files": [
+    "internal/harness/harness_test.go",
+    "internal/hook/client_test.go",
+    "internal/install/install_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/harness ./internal/hook ./internal/install ./internal/config",
+  "conventions_tested": [
+    "claude-code-hook-pitfalls",
+    "codex-transcript-format",
+    "hook-diagnostics"
+  ]
+}

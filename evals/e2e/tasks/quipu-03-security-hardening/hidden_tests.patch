@@ -1,0 +1,134 @@
+diff --git a/internal/api/hooks/hooks_test.go b/internal/api/hooks/hooks_test.go
+index 96f782c..49b8c6f 100644
+--- a/internal/api/hooks/hooks_test.go
++++ b/internal/api/hooks/hooks_test.go
+@@ -269,6 +269,35 @@ func TestHookRejectsUsersAndUnknownEvents(t *testing.T) {
+ 		WantError(http.StatusBadRequest, "invalid_argument")
+ }
+ 
++// A reverse proxy on the same host makes every request arrive from
++// loopback; proxied requests must not make the server read .git from the
++// client-supplied cwd.
++func TestHookProxiedRequestDoesNotReadLocalGit(t *testing.T) {
++	f := setup(t)
++	for _, hdr := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
++		c := f.Bearer(f.key)
++		c.Header = http.Header{hdr: {"203.0.113.7"}}
++		sid := "proxied-" + hdr
++		c.Do("POST", "/v1/hooks/claude-code", map[string]any{"session_id": sid, "cwd": f.repoDir,
++			"hook_event_name": "SessionStart", "source": "startup"}).Want(http.StatusOK)
++		sessions, err := f.App.Store.ListHarnessSessions(f.Ctx, store.SessionFilter{AgentIDs: []string{f.agentID}})
++		f.Must(err)
++		found := false
++		for _, s := range sessions {
++			if s.ExternalID != sid {
++				continue
++			}
++			found = true
++			if s.Repo != "" || s.Branch != "" {
++				t.Errorf("%s: proxied request read the server's .git: repo=%q branch=%q", hdr, s.Repo, s.Branch)
++			}
++		}
++		if !found {
++			t.Fatalf("%s: session %s not recorded", hdr, sid)
++		}
++	}
++}
++
+ func TestExtractionPolicies(t *testing.T) {
+ 	t.Run("invalid JSON fails visibly", func(t *testing.T) {
+ 		f := setup(t)
+diff --git a/internal/provider/http_internal_test.go b/internal/provider/http_internal_test.go
+index 8295195..f7cf810 100644
+--- a/internal/provider/http_internal_test.go
++++ b/internal/provider/http_internal_test.go
+@@ -1,6 +1,38 @@
+ package provider
+ 
+-import "testing"
++import (
++	"net/http"
++	"testing"
++)
++
++func TestSameHostRedirect(t *testing.T) {
++	mk := func(raw string) *http.Request {
++		r, err := http.NewRequest(http.MethodPost, raw, nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return r
++	}
++	via := []*http.Request{mk("https://gw.example/v1beta/models/m:generateContent")}
++	for _, c := range []struct {
++		to string
++		ok bool
++	}{
++		{"https://gw.example/other/path", true},
++		{"https://GW.example/v1beta/x", true},
++		{"https://evil.example/collect", false},
++		{"http://gw.example/v1beta/x", false},
++		{"https://gw.example:8443/x", false},
++	} {
++		err := sameHostRedirect(mk(c.to), via)
++		if (err == nil) != c.ok {
++			t.Errorf("redirect to %s: err = %v, want ok=%v", c.to, err, c.ok)
++		}
++	}
++	if newHTTPClient().CheckRedirect == nil {
++		t.Error("provider HTTP client must restrict redirects")
++	}
++}
+ 
+ func TestJoinURL(t *testing.T) {
+ 	for _, c := range []struct{ base, path, want string }{
+diff --git a/internal/service/api_services_test.go b/internal/service/api_services_test.go
+index c8d0cc9..8a6f168 100644
+--- a/internal/service/api_services_test.go
++++ b/internal/service/api_services_test.go
+@@ -4,10 +4,45 @@ import (
+ 	"errors"
+ 	"strings"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/evilgaoshu/quipu/internal/domain"
+ )
+ 
++// Password hashing waits for a free slot, so unauthenticated request bursts
++// cannot run unbounded 19 MiB argon2 computations at once.
++func TestPasswordHashingIsBounded(t *testing.T) {
++	if cap(hashSlots) < 2 || cap(hashSlots) > 8 {
++		t.Fatalf("hash slots = %d", cap(hashSlots))
++	}
++	held := cap(hashSlots)
++	for range held {
++		hashSlots <- struct{}{}
++	}
++	t.Cleanup(func() {
++		for ; held > 0; held-- {
++			<-hashSlots
++		}
++	})
++	done := make(chan struct{})
++	go func() {
++		_, _ = HashPassword("correct horse battery")
++		close(done)
++	}()
++	select {
++	case <-done:
++		t.Fatal("hash ran although every slot was taken")
++	case <-time.After(100 * time.Millisecond):
++	}
++	<-hashSlots
++	held--
++	select {
++	case <-done:
++	case <-time.After(10 * time.Second):
++		t.Fatal("hash did not run after a slot was freed")
++	}
++}
++
+ func TestPasswordHashing(t *testing.T) {
+ 	h, err := HashPassword("correct horse battery")
+ 	if err != nil {

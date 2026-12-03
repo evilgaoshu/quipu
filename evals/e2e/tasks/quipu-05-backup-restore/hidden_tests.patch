@@ -1,0 +1,1213 @@
+diff --git a/internal/backup/backup_test.go b/internal/backup/backup_test.go
+new file mode 100644
+index 0000000..15c268d
+--- /dev/null
++++ b/internal/backup/backup_test.go
+@@ -0,0 +1,719 @@
++package backup
++
++import (
++	"archive/tar"
++	"bytes"
++	"compress/gzip"
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"io"
++	"log/slog"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/evilgaoshu/quipu/internal/config"
++	"github.com/evilgaoshu/quipu/internal/domain"
++	"github.com/evilgaoshu/quipu/internal/provider"
++	"github.com/evilgaoshu/quipu/internal/store"
++)
++
++func setupTestEnv(t *testing.T) (*config.Config, *store.Store, *domain.User, *domain.Project) {
++	t.Helper()
++	ctx := context.Background()
++	home := t.TempDir()
++	cfg, err := config.Load(config.Options{Home: home, Getenv: func(string) string { return "" }})
++	if err != nil {
++		t.Fatal(err)
++	}
++	st, err := store.Open(ctx, cfg.DBPath(), store.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = st.Close() })
++
++	u := &domain.User{ID: "u1", Username: "alice", DisplayName: "Alice", IsAdmin: true}
++	if err := st.CreateUser(ctx, u, ""); err != nil {
++		t.Fatal(err)
++	}
++	p := &domain.Project{ID: "p1", Name: "alpha", Kind: domain.ProjectPersonal, OwnerUserID: u.ID}
++	if err := st.CreateProject(ctx, p); err != nil {
++		t.Fatal(err)
++	}
++	now := time.Now().UTC()
++	m := &domain.Memory{
++		ID: "m1", ProjectID: p.ID, Kind: domain.KindFact, Mode: domain.ModeAuto,
++		Status: domain.StatusActive, Trust: domain.TrustHuman,
++		Content: "initial memory content", ContentHash: "hash1",
++		CreatedBy: domain.Actor{Type: domain.ActorUser, ID: u.ID},
++		Version:   1, CreatedAt: now, UpdatedAt: now,
++	}
++	if err := st.InsertMemory(ctx, m); err != nil {
++		t.Fatal(err)
++	}
++	return cfg, st, u, p
++}
++
++func TestOnlineBackupConcurrentWritesAndPermissions(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, u, p := setupTestEnv(t)
++
++	// Concurrently write memories while running online backups via separate CLI-style opens.
++	stop := make(chan struct{})
++	var written atomic.Int64
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			id := fmt.Sprintf("mc-%d", i)
++			now := time.Now().UTC()
++			m := &domain.Memory{
++				ID: id, ProjectID: p.ID, Kind: domain.KindNote, Mode: domain.ModeAuto,
++				Status: domain.StatusActive, Trust: domain.TrustHuman,
++				Content: fmt.Sprintf("concurrent write %d", i), ContentHash: fmt.Sprintf("h-%d", i),
++				CreatedBy: domain.Actor{Type: domain.ActorUser, ID: u.ID},
++				Version:   1, CreatedAt: now, UpdatedAt: now,
++			}
++			if err := st.InsertMemory(ctx, m); err != nil {
++				return
++			}
++			written.Add(1)
++		}
++	}()
++
++	// Wait for at least a few concurrent writes before taking snapshots.
++	deadline := time.Now().Add(2 * time.Second)
++	for written.Load() < 5 && time.Now().Before(deadline) {
++		time.Sleep(5 * time.Millisecond)
++	}
++
++	outPath := filepath.Join(t.TempDir(), "snap.db")
++	res, err := Backup(ctx, cfg, BackupOptions{
++		Out:          outPath,
++		RecordStatus: true,
++	})
++	close(stop)
++	wg.Wait()
++	if err != nil {
++		t.Fatalf("online backup failed: %v", err)
++	}
++	if res.Path != outPath || res.Format != FormatSQLite || res.Compressed || res.IncludesSecretKey {
++		t.Fatalf("unexpected backup result: %+v", res)
++	}
++	if res.SizeBytes == 0 || res.SchemaVersion == "" {
++		t.Fatalf("expected non-zero size and schema version: %+v", res)
++	}
++
++	fi, err := os.Stat(outPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if perm := fi.Mode().Perm(); perm != 0o600 {
++		t.Errorf("backup file mode = %o, want 0600", perm)
++	}
++
++	// Verify the backup is a consistent, readable Quipu database.
++	bk, err := store.Open(ctx, outPath, store.Options{SkipMigrate: true})
++	if err != nil {
++		t.Fatalf("open backup db: %v", err)
++	}
++	defer bk.Close()
++	var integrity string
++	if err := bk.QueryRow(ctx, `PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
++		t.Fatalf("backup integrity = %q, err = %v", integrity, err)
++	}
++	var count int
++	if err := bk.QueryRow(ctx, `SELECT count(*) FROM memories`).Scan(&count); err != nil || count < 1 {
++		t.Fatalf("backup memories count = %d, err = %v", count, err)
++	}
++
++	// Status file was recorded with mode 0600.
++	stInfo, err := os.Stat(StatusPath(cfg.Home))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if perm := stInfo.Mode().Perm(); perm != 0o600 {
++		t.Errorf("status file mode = %o, want 0600", perm)
++	}
++	status, err := ReadStatus(cfg.Home)
++	if err != nil || status == nil || !status.LastOK || status.LastSuccessPath != outPath {
++		t.Errorf("unexpected status: %+v, err=%v", status, err)
++	}
++}
++
++func TestBackupGzipAndSecretKeyBundle(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, _, _ := setupTestEnv(t)
++
++	// Without secret.key on disk, --include-secret-key must fail with ErrSecretKeyMissing.
++	_, err := Backup(ctx, cfg, BackupOptions{
++		Store:            st,
++		Out:              filepath.Join(t.TempDir(), "missing-key.tar"),
++		IncludeSecretKey: true,
++	})
++	if !errors.Is(err, ErrSecretKeyMissing) {
++		t.Fatalf("expected ErrSecretKeyMissing, got %v", err)
++	}
++
++	// Create secret.key (as provider.LoadSecretBox does on first secret save).
++	box, err := provider.LoadSecretBox(cfg.Home, func(string) string { return "" }, true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sealed, err := box.Seal([]byte("super-secret-token"), []byte("llm"))
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	// Default backup (gzipped, no secret key) must NOT include secret.key.
++	gzDir := t.TempDir()
++	gzRes, err := Backup(ctx, cfg, BackupOptions{
++		Store:    st,
++		Out:      gzDir,
++		Compress: true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if gzRes.Format != FormatGzip || gzRes.IncludesSecretKey || !strings.HasSuffix(gzRes.Path, ".db.gz") {
++		t.Fatalf("unexpected gzip result: %+v", gzRes)
++	}
++	if fi, err := os.Stat(gzRes.Path); err != nil || fi.Mode().Perm() != 0o600 {
++		t.Fatalf("gzip backup mode = %v, err = %v", fi.Mode().Perm(), err)
++	}
++
++	// Opt-in secret.key bundle (tar.gz) includes quipu.db + secret.key + manifest.json with 0600 permissions.
++	bundleDir := t.TempDir()
++	bundleRes, err := Backup(ctx, cfg, BackupOptions{
++		Store:            st,
++		Out:              bundleDir,
++		Compress:         true,
++		IncludeSecretKey: true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if bundleRes.Format != FormatBundleGzip || !bundleRes.IncludesSecretKey || !strings.HasSuffix(bundleRes.Path, ".tar.gz") {
++		t.Fatalf("unexpected bundle result: %+v", bundleRes)
++	}
++	if fi, err := os.Stat(bundleRes.Path); err != nil || fi.Mode().Perm() != 0o600 {
++		t.Fatalf("bundle mode = %v, err = %v", fi.Mode().Perm(), err)
++	}
++
++	// Inspect tar.gz entries directly.
++	f, err := os.Open(bundleRes.Path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	gr, err := gzip.NewReader(f)
++	if err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	tr := tar.NewReader(gr)
++	entries := map[string]bool{}
++	for {
++		hdr, err := tr.Next()
++		if errors.Is(err, io.EOF) {
++			break
++		}
++		if err != nil {
++			t.Fatal(err)
++		}
++		entries[hdr.Name] = true
++		if hdr.Mode != 0o600 {
++			t.Errorf("tar entry %s mode = %o, want 0600", hdr.Name, hdr.Mode)
++		}
++	}
++	gr.Close()
++	f.Close()
++	for _, want := range []string{bundleDBName, bundleKeyName, bundleManifest} {
++		if !entries[want] {
++			t.Errorf("missing tar entry %s (got %v)", want, entries)
++		}
++	}
++
++	// Restore bundle into a brand-new home and verify secret.key decrypts the sealed value!
++	newHome := t.TempDir()
++	newCfg, err := config.Load(config.Options{Home: newHome, Getenv: func(string) string { return "" }})
++	if err != nil {
++		t.Fatal(err)
++	}
++	restRes, err := Restore(ctx, newCfg, RestoreOptions{Source: bundleRes.Path})
++	if err != nil {
++		t.Fatalf("restore bundle failed: %v", err)
++	}
++	if restRes.Format != FormatBundleGzip || !restRes.SecretKeyRestored {
++		t.Fatalf("unexpected restore result: %+v", restRes)
++	}
++	keyInfo, err := os.Stat(filepath.Join(newHome, provider.SecretKeyFile))
++	if err != nil || keyInfo.Mode().Perm() != 0o600 {
++		t.Fatalf("restored secret.key mode = %v, err = %v", keyInfo.Mode().Perm(), err)
++	}
++	restoredBox, err := provider.LoadSecretBox(newHome, func(string) string { return "" }, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	pt, err := restoredBox.Open(sealed, []byte("llm"))
++	if err != nil || string(pt) != "super-secret-token" {
++		t.Fatalf("decrypt with restored key: %q, err=%v", string(pt), err)
++	}
++}
++
++func TestRestoreRefusesDatabaseInUse(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, _, _ := setupTestEnv(t)
++
++	// Take a valid backup while st is open.
++	bkPath := filepath.Join(t.TempDir(), "good.db")
++	if _, err := Backup(ctx, cfg, BackupOptions{Store: st, Out: bkPath}); err != nil {
++		t.Fatal(err)
++	}
++
++	// Case 1: CheckServer probe reports running server.
++	_, err := Restore(ctx, cfg, RestoreOptions{
++		Source: bkPath,
++		CheckServer: func(context.Context) (bool, string) {
++			return true, "http://127.0.0.1:7737"
++		},
++	})
++	if !errors.Is(err, ErrDatabaseInUse) {
++		t.Fatalf("expected ErrDatabaseInUse from CheckServer, got %v", err)
++	}
++
++	// Case 2: Live open connection (st is still open, even idle in WAL mode).
++	_, err = Restore(ctx, cfg, RestoreOptions{Source: bkPath})
++	if !errors.Is(err, ErrDatabaseInUse) {
++		t.Fatalf("expected ErrDatabaseInUse with open idle store, got %v", err)
++	}
++
++	// Case 3: Active write transaction on st.
++	tx, err := st.DB().BeginTx(ctx, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = Restore(ctx, cfg, RestoreOptions{Source: bkPath})
++	_ = tx.Rollback()
++	if !errors.Is(err, ErrDatabaseInUse) {
++		t.Fatalf("expected ErrDatabaseInUse with active tx, got %v", err)
++	}
++}
++
++func TestRestoreRejectsInvalidAndNewerSchema(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, _, _ := setupTestEnv(t)
++	if err := st.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	tmp := t.TempDir()
++
++	// 1. Plain non-SQLite text file.
++	textFile := filepath.Join(tmp, "not-a-db.txt")
++	if err := os.WriteFile(textFile, []byte("hello world, definitely not sqlite"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := Restore(ctx, cfg, RestoreOptions{Source: textFile}); !errors.Is(err, ErrNotQuipuDB) {
++		t.Fatalf("text file: want ErrNotQuipuDB, got %v", err)
++	}
++
++	// 2. Valid SQLite database that is NOT a Quipu database.
++	otherDB := filepath.Join(tmp, "other.db")
++	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(otherDB))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := db.Exec(`CREATE TABLE widgets(id INT)`); err != nil {
++		t.Fatal(err)
++	}
++	db.Close()
++	if _, err := Restore(ctx, cfg, RestoreOptions{Source: otherDB}); !errors.Is(err, ErrNotQuipuDB) {
++		t.Fatalf("non-quipu sqlite: want ErrNotQuipuDB, got %v", err)
++	}
++
++	// 3. Valid Quipu database with a migration newer than this binary (e.g. 9999).
++	newerDB := filepath.Join(tmp, "newer.db")
++	if err := copyFilePrivate(cfg.DBPath(), newerDB); err != nil {
++		t.Fatal(err)
++	}
++	ndb, err := sql.Open("sqlite", "file:"+filepath.ToSlash(newerDB))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := ndb.Exec(`INSERT INTO schema_migrations(version, name, checksum, applied_at)
++		VALUES ('9999', 'future_feature', 'deadbeef', '2027-01-01T00:00:00.000Z')`); err != nil {
++		t.Fatal(err)
++	}
++	ndb.Close()
++	if _, err := Restore(ctx, cfg, RestoreOptions{Source: newerDB}); !errors.Is(err, ErrNewerSchema) {
++		t.Fatalf("newer schema: want ErrNewerSchema, got %v", err)
++	}
++
++	// 4. Malicious tar with path traversal.
++	evilTar := filepath.Join(tmp, "evil.tar")
++	var buf bytes.Buffer
++	tw := tar.NewWriter(&buf)
++	_ = tw.WriteHeader(&tar.Header{Name: "../escape.db", Mode: 0o600, Size: 3})
++	_, _ = tw.Write([]byte("bad"))
++	_ = tw.Close()
++	if err := os.WriteFile(evilTar, buf.Bytes(), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := Restore(ctx, cfg, RestoreOptions{Source: evilTar}); !errors.Is(err, ErrNotQuipuDB) {
++		t.Fatalf("evil tar: want ErrNotQuipuDB, got %v", err)
++	}
++}
++
++func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
++	ctx := context.Background()
++	home := t.TempDir()
++	cfg, err := config.Load(config.Options{Home: home, Getenv: func(string) string { return "" }})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cfg.Index.Backend = "qdrant"
++	cfg.Index.QdrantURL = "http://127.0.0.1:6333"
++
++	// Create current live DB with a distinct memory ("current-live-data").
++	live, err := store.Open(ctx, cfg.DBPath(), store.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	u := &domain.User{ID: "u1", Username: "alice", DisplayName: "Alice", IsAdmin: true}
++	if err := live.CreateUser(ctx, u, ""); err != nil {
++		t.Fatal(err)
++	}
++	p := &domain.Project{ID: "p1", Name: "alpha", Kind: domain.ProjectPersonal, OwnerUserID: u.ID}
++	if err := live.CreateProject(ctx, p); err != nil {
++		t.Fatal(err)
++	}
++	now := time.Now().UTC()
++	if err := live.InsertMemory(ctx, &domain.Memory{
++		ID: "m-live", ProjectID: p.ID, Kind: domain.KindFact, Mode: domain.ModeAuto,
++		Status: domain.StatusActive, Trust: domain.TrustHuman,
++		Content: "current-live-data", ContentHash: "hlive",
++		CreatedBy: domain.Actor{Type: domain.ActorUser, ID: u.ID},
++		Version:   1, CreatedAt: now, UpdatedAt: now,
++	}); err != nil {
++		t.Fatal(err)
++	}
++	if err := live.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	// Build an older-schema backup (missing the newest migration, e.g. 0080)
++	// and gzip-compress it so we test both gzip extraction and roll-forward.
++	oldDBPath := filepath.Join(t.TempDir(), "old.db")
++	oldSt, err := store.Open(ctx, oldDBPath, store.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := oldSt.CreateUser(ctx, u, ""); err != nil {
++		t.Fatal(err)
++	}
++	if err := oldSt.CreateProject(ctx, p); err != nil {
++		t.Fatal(err)
++	}
++	if err := oldSt.InsertMemory(ctx, &domain.Memory{
++		ID: "m-backup", ProjectID: p.ID, Kind: domain.KindFact, Mode: domain.ModeAuto,
++		Status: domain.StatusActive, Trust: domain.TrustHuman,
++		Content: "from-older-backup", ContentHash: "hold",
++		CreatedBy: domain.Actor{Type: domain.ActorUser, ID: u.ID},
++		Version:   1, CreatedAt: now, UpdatedAt: now,
++	}); err != nil {
++		t.Fatal(err)
++	}
++	// Simulate an older schema by dropping the tables added in 0080 and deleting its schema_migrations row.
++	for _, stmt := range []string{
++		`DROP TABLE IF EXISTS user_recovery_codes`,
++		`DROP TABLE IF EXISTS user_totp`,
++		`DROP TABLE IF EXISTS instance_settings`,
++		`DELETE FROM schema_migrations WHERE version = '0080'`,
++	} {
++		if _, err := oldSt.Exec(ctx, stmt); err != nil {
++			t.Fatal(err)
++		}
++	}
++	// Also test dropping the added column? SQLite ALTER TABLE ADD COLUMN in 0080 adds users.must_change_password,
++	// so drop it so 0080_user_security.sql applies cleanly on roll-forward.
++	if _, err := oldSt.Exec(ctx, `ALTER TABLE users DROP COLUMN must_change_password`); err != nil {
++		t.Fatal(err)
++	}
++	// Compress oldDBPath to .db.gz.
++	snapRaw := filepath.Join(t.TempDir(), "snap-old.db")
++	if err := oldSt.Backup(ctx, snapRaw); err != nil {
++		t.Fatal(err)
++	}
++	oldSt.Close()
++
++	gzPath := filepath.Join(t.TempDir(), "snap-old.db.gz")
++	if err := gzipFile(snapRaw, gzPath); err != nil {
++		t.Fatal(err)
++	}
++
++	res, err := Restore(ctx, cfg, RestoreOptions{Source: gzPath})
++	if err != nil {
++		t.Fatalf("restore failed: %v", err)
++	}
++	if res.Format != FormatGzip {
++		t.Errorf("format = %q, want %q", res.Format, FormatGzip)
++	}
++	if !res.QdrantBackend {
++		t.Errorf("expected QdrantBackend = true")
++	}
++	if res.PreRestoreBackup == "" {
++		t.Fatal("expected pre-restore safety backup")
++	}
++	if fi, err := os.Stat(res.PreRestoreBackup); err != nil || fi.Mode().Perm() != 0o600 {
++		t.Fatalf("pre-restore backup mode = %v, err = %v", fi.Mode().Perm(), err)
++	}
++	if len(res.MigrationsApplied) != 1 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") {
++		t.Errorf("expected 0080 roll-forward migration, got %v", res.MigrationsApplied)
++	}
++	if res.SchemaVersionBefore >= res.SchemaVersionAfter {
++		t.Errorf("expected schema version advance: before=%q after=%q", res.SchemaVersionBefore, res.SchemaVersionAfter)
++	}
++
++	// Verify pre-restore backup kept the previous live data.
++	preSt, err := store.Open(ctx, res.PreRestoreBackup, store.Options{SkipMigrate: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	var liveContent string
++	if err := preSt.QueryRow(ctx, `SELECT content FROM memories WHERE id = 'm-live'`).Scan(&liveContent); err != nil || liveContent != "current-live-data" {
++		t.Errorf("pre-restore backup missing live memory: %q %v", liveContent, err)
++	}
++	preSt.Close()
++
++	// Verify restored DB has backup data and supports normal read/write.
++	reopened, err := store.Open(ctx, cfg.DBPath(), store.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer reopened.Close()
++	var restoredContent string
++	if err := reopened.QueryRow(ctx, `SELECT content FROM memories WHERE id = 'm-backup'`).Scan(&restoredContent); err != nil || restoredContent != "from-older-backup" {
++		t.Errorf("restored db content = %q, err = %v", restoredContent, err)
++	}
++	if err := reopened.InsertMemory(ctx, &domain.Memory{
++		ID: "m-after-restore", ProjectID: p.ID, Kind: domain.KindNote, Mode: domain.ModeAuto,
++		Status: domain.StatusActive, Trust: domain.TrustHuman,
++		Content: "written after restore", ContentHash: "hafter",
++		CreatedBy: domain.Actor{Type: domain.ActorUser, ID: u.ID},
++		Version:   1, CreatedAt: now, UpdatedAt: now,
++	}); err != nil {
++		t.Fatalf("write after restore failed: %v", err)
++	}
++}
++
++func TestScheduledRunnerRetentionAuditAndFailureStatus(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, _, _ := setupTestEnv(t)
++	cfg.Backup.Schedule = "daily"
++	cfg.Backup.Keep = 2
++	cfg.Backup.Compress = true
++
++	// Put a manual backup in the same directory; retention must NOT delete it.
++	if err := os.MkdirAll(cfg.BackupDir(), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	manualPath := filepath.Join(cfg.BackupDir(), "quipu-20260101T000000Z.db")
++	if err := os.WriteFile(manualPath, []byte("manual"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++
++	curTime := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
++	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
++	runner, err := NewRunner(st, cfg, logger, WithClock(func() time.Time { return curTime }))
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	// Run 4 scheduled snapshots at distinct timestamps; keep = 2.
++	var lastRes *SnapshotResult
++	for i := 0; i < 4; i++ {
++		curTime = curTime.Add(24 * time.Hour)
++		res, err := runner.RunOnce(ctx)
++		if err != nil {
++			t.Fatalf("run %d failed: %v", i, err)
++		}
++		lastRes = res
++		if fi, err := os.Stat(res.Path); err != nil || fi.Mode().Perm() != 0o600 {
++			t.Fatalf("snapshot %d mode = %v, err = %v", i, fi.Mode().Perm(), err)
++		}
++	}
++
++	listed, err := ListScheduled(cfg.BackupDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(listed) != 2 {
++		t.Fatalf("retained scheduled snapshots = %d (%v), want 2", len(listed), listed)
++	}
++	if listed[0] != lastRes.Path {
++		t.Errorf("newest snapshot = %q, want %q", listed[0], lastRes.Path)
++	}
++	if _, err := os.Stat(manualPath); err != nil {
++		t.Errorf("manual backup was deleted by scheduled retention: %v", err)
++	}
++
++	status, err := ReadStatus(cfg.Home)
++	if err != nil || status == nil || !status.LastOK || status.RetainedCount != 2 || status.LastSource != "scheduled" {
++		t.Fatalf("unexpected status after success: %+v, err=%v", status, err)
++	}
++
++	// Verify audit entries were recorded for successes.
++	audits, err := st.ListAudit(ctx, store.AuditFilter{Actions: []string{auditSucceeded}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(audits) != 4 {
++		t.Errorf("expected 4 success audit entries, got %d", len(audits))
++	}
++
++	// Simulate failure: point Backup.Dir to a regular file path so MkdirAll fails.
++	blocker := filepath.Join(t.TempDir(), "not-a-dir")
++	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	cfg.Backup.Dir = blocker
++	curTime = curTime.Add(24 * time.Hour)
++	if _, err := runner.RunOnce(ctx); err == nil {
++		t.Fatal("expected scheduled backup failure when backup dir is a file")
++	}
++
++	// Status should now show LastOK=false, LastError populated, AND still preserve LastSuccessAt/LastSuccessPath!
++	failStatus, err := ReadStatus(cfg.Home)
++	if err != nil || failStatus == nil {
++		t.Fatalf("read status after failure: %+v, err=%v", failStatus, err)
++	}
++	if failStatus.LastOK || failStatus.LastError == "" || failStatus.LastErrorAt == nil {
++		t.Errorf("expected failure status fields set: %+v", failStatus)
++	}
++	if failStatus.LastSuccessPath != lastRes.Path || failStatus.LastSuccessAt == nil {
++		t.Errorf("expected previous success preserved: %+v", failStatus)
++	}
++
++	// Failure audit entry was written.
++	failAudits, err := st.ListAudit(ctx, store.AuditFilter{Actions: []string{auditFailed}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(failAudits) != 1 {
++		t.Errorf("expected 1 failure audit entry, got %d", len(failAudits))
++	}
++
++	// Also verify background Run() loop executes with WithInterval and exits on context cancel.
++	cfg.Backup.Dir = t.TempDir()
++	runCtx, cancel := context.WithCancel(ctx)
++	bgRunner, err := NewRunner(st, cfg, logger, WithInterval(15*time.Millisecond))
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan error, 1)
++	go func() { done <- bgRunner.Run(runCtx) }()
++
++	deadline := time.Now().Add(2 * time.Second)
++	for time.Now().Before(deadline) {
++		snaps, _ := ListScheduled(cfg.BackupDir())
++		if len(snaps) >= 1 {
++			break
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	cancel()
++	if err := <-done; !errors.Is(err, context.Canceled) {
++		t.Errorf("Run() exit err = %v, want context.Canceled", err)
++	}
++	snaps, err := ListScheduled(cfg.BackupDir())
++	if err != nil || len(snaps) < 1 {
++		t.Fatalf("expected background runner to create >= 1 snapshot, got %v (err=%v)", snaps, err)
++	}
++}
++
++func TestBackupOverwriteDefaultDirAndUncompressedBundleReplaceKey(t *testing.T) {
++	ctx := context.Background()
++	cfg, st, _, _ := setupTestEnv(t)
++
++	// Default Out == "" writes into cfg.BackupDir() with mode 0600.
++	defRes, err := Backup(ctx, cfg, BackupOptions{Store: st})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if filepath.Dir(defRes.Path) != cfg.BackupDir() || !strings.HasSuffix(defRes.Path, ".db") {
++		t.Errorf("default backup path = %q, want under %q", defRes.Path, cfg.BackupDir())
++	}
++
++	// Explicit path refuses overwrite unless Overwrite is true.
++	explicit := filepath.Join(t.TempDir(), "explicit.db")
++	if _, err := Backup(ctx, cfg, BackupOptions{Store: st, Out: explicit}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := Backup(ctx, cfg, BackupOptions{Store: st, Out: explicit}); !errors.Is(err, ErrDestinationExists) {
++		t.Fatalf("expected ErrDestinationExists, got %v", err)
++	}
++	if _, err := Backup(ctx, cfg, BackupOptions{Store: st, Out: explicit, Overwrite: true}); err != nil {
++		t.Fatalf("overwrite=true failed: %v", err)
++	}
++
++	// Uncompressed tar bundle (.tar) backup & restore over an existing secret.key backs up the old key.
++	if _, err := provider.LoadSecretBox(cfg.Home, func(string) string { return "" }, true); err != nil {
++		t.Fatal(err)
++	}
++	origKey, err := os.ReadFile(filepath.Join(cfg.Home, provider.SecretKeyFile))
++	if err != nil {
++		t.Fatal(err)
++	}
++	tarPath := filepath.Join(t.TempDir(), "bundle.tar")
++	tarRes, err := Backup(ctx, cfg, BackupOptions{Store: st, Out: tarPath, IncludeSecretKey: true, Compress: false})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if tarRes.Format != FormatBundle || tarRes.Compressed || !tarRes.IncludesSecretKey {
++		t.Fatalf("unexpected tar bundle result: %+v", tarRes)
++	}
++	if err := st.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	// Replace secret.key on disk with a different valid key, then restore the tar bundle.
++	if err := os.Remove(filepath.Join(cfg.Home, provider.SecretKeyFile)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := provider.LoadSecretBox(cfg.Home, func(string) string { return "" }, true); err != nil {
++		t.Fatal(err)
++	}
++	otherKey, err := os.ReadFile(filepath.Join(cfg.Home, provider.SecretKeyFile))
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	restRes, err := Restore(ctx, cfg, RestoreOptions{Source: tarPath, NoPreBackup: true})
++	if err != nil {
++		t.Fatalf("restore tar bundle failed: %v", err)
++	}
++	if restRes.Format != FormatBundle || restRes.PreRestoreBackup != "" || !restRes.SecretKeyRestored || restRes.SecretKeyBackup == "" {
++		t.Fatalf("unexpected restore result: %+v", restRes)
++	}
++	if gotKey, err := os.ReadFile(filepath.Join(cfg.Home, provider.SecretKeyFile)); err != nil || !bytes.Equal(gotKey, origKey) {
++		t.Errorf("restored secret.key mismatch")
++	}
++	if bakKey, err := os.ReadFile(restRes.SecretKeyBackup); err != nil || !bytes.Equal(bakKey, otherKey) {
++		t.Errorf("backed up secret.key mismatch")
++	}
++	if fi, err := os.Stat(restRes.SecretKeyBackup); err != nil || fi.Mode().Perm() != 0o600 {
++		t.Errorf("secret.key backup mode = %v, err=%v", fi.Mode().Perm(), err)
++	}
++}
+diff --git a/internal/cli/backup_restore_test.go b/internal/cli/backup_restore_test.go
+new file mode 100644
+index 0000000..a623854
+--- /dev/null
++++ b/internal/cli/backup_restore_test.go
+@@ -0,0 +1,375 @@
++package cli
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/evilgaoshu/quipu/internal/app"
++	"github.com/evilgaoshu/quipu/internal/backup"
++	"github.com/evilgaoshu/quipu/internal/config"
++	"github.com/evilgaoshu/quipu/internal/provider"
++	"github.com/evilgaoshu/quipu/internal/store"
++)
++
++func TestBackupRestoreCLI(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++	t.Setenv(provider.SecretKeyEnv, "")
++
++	code, out, errOut := run(t, "--home", home, "init", "--username", "tester")
++	if code != 0 {
++		t.Fatalf("init: %d %s %s", code, out, errOut)
++	}
++	code, out, errOut = run(t, "--home", home, "agent", "create", "before-backup")
++	if code != 0 {
++		t.Fatalf("agent create: %d %s %s", code, out, errOut)
++	}
++
++	// 1. Default backup (writes to <home>/backups, reminds about secret.key).
++	code, out, errOut = run(t, "--home", home, "backup")
++	if code != 0 {
++		t.Fatalf("backup default: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "secret.key is NOT included") {
++		t.Errorf("default backup output missing secret.key reminder:\n%s", out)
++	}
++	entries, err := os.ReadDir(filepath.Join(home, "backups"))
++	if err != nil || len(entries) != 1 {
++		t.Fatalf("backups dir: entries=%d err=%v", len(entries), err)
++	}
++	defaultBackup := filepath.Join(home, "backups", entries[0].Name())
++	if st, err := os.Stat(defaultBackup); err != nil || st.Mode().Perm() != 0o600 {
++		t.Errorf("default backup perms: %v %v", st, err)
++	}
++
++	// 2. Explicit --out + --gzip + --json, and overwrite protection.
++	gzPath := filepath.Join(t.TempDir(), "snap.db.gz")
++	code, out, errOut = run(t, "--home", home, "backup", "--out", gzPath, "--gzip", "--json")
++	if code != 0 {
++		t.Fatalf("backup --gzip --json: %d %s %s", code, out, errOut)
++	}
++	var bres backup.BackupResult
++	if err := json.Unmarshal([]byte(out), &bres); err != nil {
++		t.Fatalf("unmarshal backup json: %v\n%s", err, out)
++	}
++	if bres.Path != gzPath || bres.Format != backup.FormatGzip || !bres.Compressed || bres.IncludesSecretKey {
++		t.Errorf("unexpected backup result: %+v", bres)
++	}
++	if st, err := os.Stat(gzPath); err != nil || st.Mode().Perm() != 0o600 {
++		t.Errorf("gz backup perms: %v %v", st, err)
++	}
++	// Refuses overwrite by default.
++	code, _, errOut = run(t, "--home", home, "backup", "--out", gzPath, "--gzip")
++	if code == 0 || !strings.Contains(errOut, "already exists") {
++		t.Errorf("expected overwrite refusal, got %d %s", code, errOut)
++	}
++	// Succeeds with --overwrite.
++	code, _, errOut = run(t, "--home", home, "backup", "--out", gzPath, "--gzip", "--overwrite")
++	if code != 0 {
++		t.Fatalf("backup --overwrite: %d %s", code, errOut)
++	}
++
++	// 3. Opt-in --include-secret-key creates bundle with explicit security warning.
++	if _, err := provider.LoadSecretBox(home, func(string) string { return "" }, true); err != nil {
++		t.Fatalf("create secret.key: %v", err)
++	}
++	origKey, err := os.ReadFile(filepath.Join(home, provider.SecretKeyFile))
++	if err != nil {
++		t.Fatalf("read secret.key: %v", err)
++	}
++	bundlePath := filepath.Join(t.TempDir(), "bundle.tar.gz")
++	code, out, errOut = run(t, "--home", home, "backup", "--out", bundlePath, "--gzip", "--include-secret-key")
++	if code != 0 {
++		t.Fatalf("backup --include-secret-key: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "WARNING:") || !strings.Contains(out, "secret.key") {
++		t.Errorf("bundle backup missing security warning:\n%s", out)
++	}
++	if st, err := os.Stat(bundlePath); err != nil || st.Mode().Perm() != 0o600 {
++		t.Errorf("bundle perms: %v %v", st, err)
++	}
++
++	// Mutate DB and secret.key after backup.
++	code, _, errOut = run(t, "--home", home, "agent", "create", "after-backup")
++	if code != 0 {
++		t.Fatalf("agent create after-backup: %d %s", code, errOut)
++	}
++
++	// 4. Restore from plain .db backup: creates pre-restore safety backup & reverts DB.
++	code, out, errOut = run(t, "--home", home, "restore", defaultBackup)
++	if code != 0 {
++		t.Fatalf("restore default: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "pre-restore backup:") || !strings.Contains(out, "restored:") {
++		t.Errorf("restore output missing expected lines:\n%s", out)
++	}
++	code, out, errOut = run(t, "--home", home, "agent", "list")
++	if code != 0 {
++		t.Fatalf("agent list after restore: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "before-backup") || strings.Contains(out, "after-backup") {
++		t.Errorf("restored DB state wrong:\n%s", out)
++	}
++	// Verify post-restore writes work normally.
++	code, _, errOut = run(t, "--home", home, "agent", "create", "post-restore-write")
++	if code != 0 {
++		t.Fatalf("post-restore write failed: %d %s", code, errOut)
++	}
++
++	// 5. Restore from .db.gz with --no-backup --json.
++	code, out, errOut = run(t, "--home", home, "restore", gzPath, "--no-backup", "--json")
++	if code != 0 {
++		t.Fatalf("restore gz --json: %d %s %s", code, out, errOut)
++	}
++	var rres backup.RestoreResult
++	if err := json.Unmarshal([]byte(out), &rres); err != nil {
++		t.Fatalf("unmarshal restore json: %v\n%s", err, out)
++	}
++	if rres.Format != backup.FormatGzip || rres.PreRestoreBackup != "" || rres.SecretKeyRestored {
++		t.Errorf("unexpected restore result: %+v", rres)
++	}
++
++	// 6. Restore from secret-key bundle restores secret.key and backs up previous key.
++	if err := os.WriteFile(filepath.Join(home, provider.SecretKeyFile), []byte(strings.Repeat("0", 64)+"\n"), 0o600); err != nil {
++		t.Fatalf("overwrite secret.key: %v", err)
++	}
++	code, out, errOut = run(t, "--home", home, "restore", bundlePath)
++	if code != 0 {
++		t.Fatalf("restore bundle: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "secret key: restored") || !strings.Contains(out, "pre-restore secret key backup:") {
++		t.Errorf("bundle restore output missing key messages:\n%s", out)
++	}
++	gotKey, err := os.ReadFile(filepath.Join(home, provider.SecretKeyFile))
++	if err != nil || !bytes.Equal(gotKey, origKey) {
++		t.Errorf("restored secret.key mismatch: err=%v", err)
++	}
++}
++
++func TestRestoreRefusesRunningServerAndOpenDB(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++
++	if code, _, errOut := run(t, "--home", home, "init", "--username", "tester"); code != 0 {
++		t.Fatalf("init: %d %s", code, errOut)
++	}
++	snap := filepath.Join(t.TempDir(), "snap.db")
++	if code, _, errOut := run(t, "--home", home, "backup", "--out", snap); code != 0 {
++		t.Fatalf("backup: %d %s", code, errOut)
++	}
++
++	// Running server probe returns 200 on /healthz -> must refuse.
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/healthz" {
++			w.WriteHeader(http.StatusOK)
++			return
++		}
++		w.WriteHeader(http.StatusNotFound)
++	}))
++	defer srv.Close()
++	t.Setenv("QUIPU_SERVER_URL", srv.URL)
++
++	code, _, errOut := run(t, "--home", home, "restore", snap)
++	if code == 0 || !strings.Contains(errOut, "database is in use") || !strings.Contains(errOut, "quipu serve") {
++		t.Errorf("expected running-server refusal, got %d %s", code, errOut)
++	}
++
++	// Server stopped, but another open store connection holds the DB -> must refuse.
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++	st, err := store.Open(context.Background(), filepath.Join(home, "quipu.db"), store.Options{})
++	if err != nil {
++		t.Fatalf("open live store: %v", err)
++	}
++	defer st.Close()
++
++	code, _, errOut = run(t, "--home", home, "restore", snap)
++	if code == 0 || !strings.Contains(errOut, "database is in use") {
++		t.Errorf("expected open-DB refusal, got %d %s", code, errOut)
++	}
++}
++
++func TestRestoreRefusesInvalidAndNewerSchema(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++
++	if code, _, errOut := run(t, "--home", home, "init", "--username", "tester"); code != 0 {
++		t.Fatalf("init: %d %s", code, errOut)
++	}
++
++	// Non-Quipu file.
++	badFile := filepath.Join(t.TempDir(), "not-a-db.txt")
++	if err := os.WriteFile(badFile, []byte("hello world"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	code, _, errOut := run(t, "--home", home, "restore", badFile)
++	if code == 0 || !strings.Contains(errOut, "not a valid Quipu database") {
++		t.Errorf("expected non-Quipu refusal, got %d %s", code, errOut)
++	}
++
++	// Newer schema backup.
++	futureSnap := filepath.Join(t.TempDir(), "future.db")
++	if code, _, errOut := run(t, "--home", home, "backup", "--out", futureSnap); code != 0 {
++		t.Fatalf("backup: %d %s", code, errOut)
++	}
++	st, err := store.Open(context.Background(), futureSnap, store.Options{SkipMigrate: true})
++	if err != nil {
++		t.Fatalf("open snap: %v", err)
++	}
++	if _, err := st.Exec(context.Background(),
++		`INSERT INTO schema_migrations(version, name, checksum, applied_at) VALUES (9999, '9999_future.sql', 'deadbeef', '2099-01-01T00:00:00Z')`); err != nil {
++		st.Close()
++		t.Fatalf("insert future migration: %v", err)
++	}
++	st.Close()
++
++	code, _, errOut = run(t, "--home", home, "restore", futureSnap)
++	if code == 0 || !strings.Contains(errOut, "newer") {
++		t.Errorf("expected newer-schema refusal, got %d %s", code, errOut)
++	}
++}
++
++func TestRestoreQdrantNotice(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++
++	if code, _, errOut := run(t, "--home", home, "init", "--username", "tester"); code != 0 {
++		t.Fatalf("init: %d %s", code, errOut)
++	}
++	snap := filepath.Join(t.TempDir(), "snap.db")
++	if code, _, errOut := run(t, "--home", home, "backup", "--out", snap); code != 0 {
++		t.Fatalf("backup: %d %s", code, errOut)
++	}
++
++	// Enable qdrant backend via env vars.
++	t.Setenv("QUIPU_INDEX_BACKEND", "qdrant")
++	t.Setenv("QUIPU_QDRANT_URL", "http://127.0.0.1:6333")
++
++	code, out, errOut := run(t, "--home", home, "restore", snap)
++	if code != 0 {
++		t.Fatalf("restore qdrant: %d %s %s", code, out, errOut)
++	}
++	if !strings.Contains(out, "qdrant:") || !strings.Contains(out, "quipu reindex") {
++		t.Errorf("restore output missing qdrant notice:\n%s", out)
++	}
++
++	code, out, errOut = run(t, "--home", home, "restore", snap, "--no-backup", "--json")
++	if code != 0 {
++		t.Fatalf("restore qdrant json: %d %s %s", code, out, errOut)
++	}
++	var rres backup.RestoreResult
++	if err := json.Unmarshal([]byte(out), &rres); err != nil {
++		t.Fatalf("unmarshal: %v", err)
++	}
++	if !rres.QdrantBackend {
++		t.Errorf("expected qdrant_backend=true, got %+v", rres)
++	}
++}
++
++func TestDoctorBackupStatus(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++
++	if code, _, errOut := run(t, "--home", home, "init", "--username", "tester"); code != 0 {
++		t.Fatalf("init: %d %s", code, errOut)
++	}
++
++	// Before any backup (scheduled disabled).
++	code, out, _ := run(t, "--home", home, "doctor")
++	if code != 0 || !strings.Contains(out, "[info] backup") || !strings.Contains(out, "scheduled backups disabled") {
++		t.Errorf("doctor before backup: %d\n%s", code, out)
++	}
++
++	// After a successful manual backup.
++	if code, _, errOut := run(t, "--home", home, "backup"); code != 0 {
++		t.Fatalf("backup: %d %s", code, errOut)
++	}
++	code, out, _ = run(t, "--home", home, "doctor")
++	if code != 0 || !strings.Contains(out, "[ok  ] backup") || !strings.Contains(out, "last manual backup succeeded") {
++		t.Errorf("doctor after backup: %d\n%s", code, out)
++	}
++
++	// Simulate a failed scheduled backup while preserving last success.
++	badDir := filepath.Join(home, "not-a-dir")
++	if err := os.WriteFile(badDir, []byte("blocker"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	cfg, err := config.Load(config.Options{Home: home})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cfg.Backup.Schedule = "daily"
++	cfg.Backup.Dir = badDir
++	st, err := store.Open(context.Background(), cfg.DBPath(), store.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	runner, err := backup.NewRunner(st, cfg, nil)
++	if err != nil {
++		st.Close()
++		t.Fatal(err)
++	}
++	_, _ = runner.RunOnce(context.Background())
++	st.Close()
++
++	t.Setenv("QUIPU_BACKUP_SCHEDULE", "daily")
++	code, out, _ = run(t, "--home", home, "doctor")
++	if code != 0 || !strings.Contains(out, "[warn] backup") || !strings.Contains(out, "last scheduled backup failed") ||
++		!strings.Contains(out, "last successful backup at") {
++		t.Errorf("doctor after failed scheduled backup: %d\n%s", code, out)
++	}
++}
++
++func TestAppWiresScheduledBackup(t *testing.T) {
++	home := filepath.Join(t.TempDir(), "qh")
++	t.Setenv("QUIPU_SERVER_URL", "http://127.0.0.1:1")
++
++	if code, _, errOut := run(t, "--home", home, "init", "--username", "tester"); code != 0 {
++		t.Fatalf("init: %d %s", code, errOut)
++	}
++
++	// Disabled by default -> BackupRunner is nil.
++	cfg, err := config.Load(config.Options{Home: home})
++	if err != nil {
++		t.Fatal(err)
++	}
++	a, err := app.New(context.Background(), cfg, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if a.BackupRunner != nil {
++		a.Close()
++		t.Fatalf("expected nil BackupRunner when schedule disabled")
++	}
++	a.Close()
++
++	// Enabled -> BackupRunner wired and background task starts/stops cleanly.
++	cfg.Backup.Schedule = "daily"
++	a, err = app.New(context.Background(), cfg, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer a.Close()
++	if a.BackupRunner == nil {
++		t.Fatal("expected non-nil BackupRunner when schedule enabled")
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	wait := a.StartBackground(ctx)
++	res, err := a.BackupRunner.RunOnce(ctx)
++	if err != nil {
++		cancel()
++		wait()
++		t.Fatalf("RunOnce: %v", err)
++	}
++	if res.Retained != 1 {
++		t.Errorf("retained = %d, want 1", res.Retained)
++	}
++	cancel()
++	wait()
++}
+diff --git a/internal/config/config_test.go b/internal/config/config_test.go
+index 4f1df47..87f4f19 100644
+--- a/internal/config/config_test.go
++++ b/internal/config/config_test.go
+@@ -206,3 +206,102 @@ func TestTemplateParsesAndIsPrivate(t *testing.T) {
+ 		t.Errorf("warnings: %v", cfg.Warnings)
+ 	}
+ }
++
++func TestBackupConfig(t *testing.T) {
++	home := t.TempDir()
++	cfg, err := Load(Options{Home: home, Getenv: envMap(nil)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if cfg.Backup.Enabled() {
++		t.Errorf("backup should be disabled by default, got schedule=%q", cfg.Backup.Schedule)
++	}
++	if cfg.BackupDir() != filepath.Join(home, "backups") {
++		t.Errorf("backup dir = %q", cfg.BackupDir())
++	}
++	if cfg.Backup.Keep != 7 || !cfg.Backup.Compress {
++		t.Errorf("backup defaults = %+v", cfg.Backup)
++	}
++
++	tomlData := `
++[backup]
++schedule = "DAILY"
++dir = "snaps"
++keep = 14
++compress = false
++`
++	if err := os.WriteFile(filepath.Join(home, FileName), []byte(tomlData), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	cfg, err = Load(Options{Home: home, Getenv: envMap(nil)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "daily" || cfg.BackupDir() != filepath.Join(home, "snaps") || cfg.Backup.Keep != 14 || cfg.Backup.Compress {
++		t.Errorf("backup from file = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
++	}
++
++	// Env overrides TOML.
++	cfg, err = Load(Options{Home: home, Getenv: envMap(map[string]string{
++		"QUIPU_BACKUP_SCHEDULE": "04:30",
++		"QUIPU_BACKUP_DIR":      "/var/backups/quipu",
++		"QUIPU_BACKUP_KEEP":     "3",
++		"QUIPU_BACKUP_COMPRESS": "true",
++	})})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !cfg.Backup.Enabled() || cfg.Backup.Schedule != "04:30" || cfg.BackupDir() != "/var/backups/quipu" || cfg.Backup.Keep != 3 || !cfg.Backup.Compress {
++		t.Errorf("backup from env = %+v, dir=%q", cfg.Backup, cfg.BackupDir())
++	}
++
++	// Disabled schedules.
++	for _, s := range []string{"off", "NONE", ""} {
++		cfg, err = Load(Options{Home: t.TempDir(), Getenv: envMap(map[string]string{"QUIPU_BACKUP_SCHEDULE": s})})
++		if err != nil {
++			t.Fatalf("schedule %q: %v", s, err)
++		}
++		if cfg.Backup.Enabled() {
++			t.Errorf("schedule %q should be disabled", s)
++		}
++	}
++
++	// Invalid backup configs.
++	for name, env := range map[string]map[string]string{
++		"bad schedule":  {"QUIPU_BACKUP_SCHEDULE": "weekly"},
++		"bad clock":     {"QUIPU_BACKUP_SCHEDULE": "25:00"},
++		"short dur":     {"QUIPU_BACKUP_SCHEDULE": "30s"},
++		"negative keep": {"QUIPU_BACKUP_KEEP": "-1"},
++	} {
++		t.Run(name, func(t *testing.T) {
++			if _, err := Load(Options{Home: t.TempDir(), Getenv: envMap(env)}); err == nil {
++				t.Fatal("expected error")
++			}
++		})
++	}
++}
++
++func TestNextBackupTime(t *testing.T) {
++	base := time.Date(2026, 12, 1, 2, 15, 0, 0, time.UTC)
++
++	next, err := NextBackupTime("daily", base)
++	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
++		t.Errorf("daily before 03:00 = %v, %v", next, err)
++	}
++	next, err = NextBackupTime("daily", time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC))
++	if err != nil || !next.Equal(time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)) {
++		t.Errorf("daily at 03:00 = %v, %v", next, err)
++	}
++	next, err = NextBackupTime("hourly", base)
++	if err != nil || !next.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) {
++		t.Errorf("hourly = %v, %v", next, err)
++	}
++	next, err = NextBackupTime("01:45", base)
++	if err != nil || !next.Equal(time.Date(2026, 12, 2, 1, 45, 0, 0, time.UTC)) {
++		t.Errorf("clock past = %v, %v", next, err)
++	}
++	next, err = NextBackupTime("6h", base)
++	if err != nil || !next.Equal(base.Add(6*time.Hour)) {
++		t.Errorf("duration = %v, %v", next, err)
++	}
++}

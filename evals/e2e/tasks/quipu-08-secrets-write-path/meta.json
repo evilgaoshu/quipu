@@ -1,0 +1,26 @@
+{
+  "id": "quipu-08-secrets-write-path",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "8681ac5929b439a672882cb49aae86eb3a93edae",
+  "target_commit": "ba151831b9ab52d73fc6bae167526ab483364da0",
+  "cutoff": "2026-11-29T12:02:18-08:00",
+  "committer_date": "2026-11-29T12:02:30-08:00",
+  "pilot": false,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 11,
+  "hidden_test_files": [
+    "internal/secrets/secrets_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/secrets ./internal/service ./internal/api/memories ./internal/mcpserver",
+  "conventions_tested": [
+    "service-layer-central-enforcement",
+    "secret-redaction-markers",
+    "rest-mcp-view-consistency"
+  ]
+}
