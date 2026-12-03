@@ -15,8 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/evilgaoshu/quipu/internal/harness"
 	"github.com/evilgaoshu/quipu/internal/hook"
@@ -67,8 +70,9 @@ func NewRunner(h harness.Name, bin string) (Runner, error) {
 }
 
 // ClaudeRunner invokes `claude -p` in an isolated temporary directory with
-// hooks and MCP servers disabled while preserving user authentication and
-// environment settings from ~/.claude/settings.json.
+// hooks, MCP servers, built-in tools, and user settings/CLAUDE.md disabled,
+// while forwarding only allowlisted proxy/auth/model environment variables
+// from the user's Claude settings.json (respecting CLAUDE_CONFIG_DIR).
 type ClaudeRunner struct {
 	Bin string
 }
@@ -76,9 +80,11 @@ type ClaudeRunner struct {
 // Harness returns harness.ClaudeCode.
 func (r *ClaudeRunner) Harness() harness.Name { return harness.ClaudeCode }
 
-// Run executes `claude -p --model <model> --output-format json` with
-// QUIPU_HOOK_DISABLE=1, --settings disabling all hooks, and
-// --strict-mcp-config with empty --mcp-config.
+// Run executes `claude -p --model <model> --output-format json --tools ""` with
+// QUIPU_HOOK_DISABLE=1, --setting-sources project, --settings disabling all
+// hooks, --strict-mcp-config with empty --mcp-config, and allowlisted env vars
+// inherited from the user's Claude settings.json without overriding existing
+// process environment variables.
 func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	tmpDir, err := os.MkdirTemp("", "quipu-claude-extract-*")
 	if err != nil {
@@ -103,7 +109,9 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 		"-p",
 		"--model", model,
 		"--output-format", "json",
+		"--tools", "",
 		"--system-prompt", req.SystemPrompt,
+		"--setting-sources", "project",
 		"--settings", settingsPath,
 		"--strict-mcp-config",
 		"--mcp-config", mcpPath,
@@ -116,7 +124,8 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (*RunResult, err
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = tmpDir
 	cmd.Stdin = strings.NewReader(req.UserPrompt)
-	cmd.Env = withEnv(os.Environ(), hook.EnvHookDisable, "1")
+	env := mergeClaudeSettingsEnv(os.Environ(), claudeSettingsPath())
+	cmd.Env = withEnv(env, hook.EnvHookDisable, "1")
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -233,8 +242,9 @@ func (r *CodexRunner) Run(ctx context.Context, req RunRequest) (*RunResult, erro
 	if err := os.MkdirAll(codexHome, 0o700); err != nil {
 		return nil, fmt.Errorf("create codex home: %w", err)
 	}
-	copyCodexAuth(codexHome)
-	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("# isolated extraction config\n"), 0o600); err != nil {
+	srcHome := codexSourceHome()
+	copyCodexAuth(srcHome, codexHome)
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), buildCodexConfig(srcHome), 0o600); err != nil {
 		return nil, fmt.Errorf("write codex config: %w", err)
 	}
 
@@ -277,13 +287,17 @@ func (r *CodexRunner) Run(ctx context.Context, req RunRequest) (*RunResult, erro
 	return parseCodexOutput(stdout.Bytes(), model, elapsedMS)
 }
 
-func copyCodexAuth(dstHome string) {
-	srcHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	if srcHome == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			srcHome = filepath.Join(home, ".codex")
-		}
+func codexSourceHome() string {
+	if src := strings.TrimSpace(os.Getenv("CODEX_HOME")); src != "" {
+		return src
 	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".codex")
+	}
+	return ""
+}
+
+func copyCodexAuth(srcHome, dstHome string) {
 	if srcHome == "" {
 		return
 	}
@@ -292,6 +306,188 @@ func copyCodexAuth(dstHome string) {
 		return
 	}
 	_ = os.WriteFile(filepath.Join(dstHome, "auth.json"), b, 0o600)
+}
+
+// codexIsolatedConfig is the minimal config.toml written to the temporary
+// CODEX_HOME. It always pins model_reasoning_effort to "low" and selectively
+// copies only model/provider routing settings from the user's config.toml so
+// custom gateways work without inheriting hooks, MCP servers, or notify rules.
+type codexIsolatedConfig struct {
+	Model                string         `toml:"model,omitempty"`
+	ModelReasoningEffort string         `toml:"model_reasoning_effort"`
+	ModelProvider        string         `toml:"model_provider,omitempty"`
+	OpenAIBaseURL        string         `toml:"openai_base_url,omitempty"`
+	ChatGPTBaseURL       string         `toml:"chatgpt_base_url,omitempty"`
+	ModelProviders       map[string]any `toml:"model_providers,omitempty"`
+}
+
+func buildCodexConfig(srcHome string) []byte {
+	cfg := codexIsolatedConfig{
+		ModelReasoningEffort: "low",
+	}
+	if srcHome != "" {
+		if data, err := os.ReadFile(filepath.Join(srcHome, "config.toml")); err == nil {
+			var raw map[string]any
+			if err := toml.Unmarshal(data, &raw); err == nil {
+				if v, ok := raw["model"].(string); ok && strings.TrimSpace(v) != "" {
+					cfg.Model = v
+				}
+				if v, ok := raw["model_provider"].(string); ok && strings.TrimSpace(v) != "" {
+					cfg.ModelProvider = v
+				}
+				if v, ok := raw["openai_base_url"].(string); ok && strings.TrimSpace(v) != "" {
+					cfg.OpenAIBaseURL = v
+				}
+				if v, ok := raw["chatgpt_base_url"].(string); ok && strings.TrimSpace(v) != "" {
+					cfg.ChatGPTBaseURL = v
+				}
+				if mp, ok := raw["model_providers"].(map[string]any); ok && len(mp) > 0 {
+					cfg.ModelProviders = mp
+				}
+			}
+		}
+	}
+	var buf bytes.Buffer
+	buf.WriteString("# isolated extraction config\n")
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+		return []byte("# isolated extraction config\nmodel_reasoning_effort = \"low\"\n")
+	}
+	return buf.Bytes()
+}
+
+// allowedClaudeEnvKeys lists the exact environment variable names allowed to be
+// forwarded from the user's Claude settings.json "env" map into `claude -p`.
+// Covers Anthropic endpoint/auth/model-mapping, Bedrock, Vertex, Foundry,
+// HTTP proxy/mTLS, and API timeout settings. Never logs or returns values.
+var allowedClaudeEnvKeys = map[string]bool{
+	// Anthropic endpoint, auth, and model alias mapping.
+	"ANTHROPIC_API_KEY":                     true,
+	"ANTHROPIC_AUTH_TOKEN":                  true,
+	"ANTHROPIC_BASE_URL":                    true,
+	"ANTHROPIC_CUSTOM_HEADERS":              true,
+	"ANTHROPIC_MODEL":                       true,
+	"ANTHROPIC_SMALL_FAST_MODEL":            true,
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL":         true,
+	"ANTHROPIC_DEFAULT_SONNET_MODEL":        true,
+	"ANTHROPIC_DEFAULT_OPUS_MODEL":          true,
+	"ANTHROPIC_BEDROCK_BASE_URL":            true,
+	"ANTHROPIC_VERTEX_BASE_URL":             true,
+	"ANTHROPIC_VERTEX_PROJECT_ID":           true,
+	"ANTHROPIC_FOUNDRY_API_KEY":             true,
+	"ANTHROPIC_FOUNDRY_BASE_URL":            true,
+	"ANTHROPIC_FOUNDRY_RESOURCE":            true,
+	"ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION": true,
+
+	// Amazon Bedrock.
+	"CLAUDE_CODE_USE_BEDROCK":       true,
+	"CLAUDE_CODE_SKIP_BEDROCK_AUTH": true,
+	"AWS_REGION":                    true,
+	"AWS_DEFAULT_REGION":            true,
+	"AWS_PROFILE":                   true,
+	"AWS_ACCESS_KEY_ID":             true,
+	"AWS_SECRET_ACCESS_KEY":         true,
+	"AWS_SESSION_TOKEN":             true,
+	"AWS_BEARER_TOKEN_BEDROCK":      true,
+	"AWS_CONFIG_FILE":               true,
+	"AWS_SHARED_CREDENTIALS_FILE":   true,
+	"AWS_WEB_IDENTITY_TOKEN_FILE":   true,
+	"AWS_ROLE_ARN":                  true,
+
+	// Google Vertex AI (per-model VERTEX_REGION_CLAUDE_* keys are matched by prefix).
+	"CLAUDE_CODE_USE_VERTEX":         true,
+	"CLAUDE_CODE_SKIP_VERTEX_AUTH":   true,
+	"CLOUD_ML_REGION":                true,
+	"GOOGLE_APPLICATION_CREDENTIALS": true,
+	"GOOGLE_CLOUD_PROJECT":           true,
+	"GOOGLE_CLOUD_LOCATION":          true,
+	"GOOGLE_CLOUD_QUOTA_PROJECT":     true,
+
+	// Microsoft Foundry and mTLS client certificates.
+	"CLAUDE_CODE_USE_FOUNDRY":           true,
+	"CLAUDE_CODE_SKIP_FOUNDRY_AUTH":     true,
+	"CLAUDE_CODE_CLIENT_CERT":           true,
+	"CLAUDE_CODE_CLIENT_KEY":            true,
+	"CLAUDE_CODE_CLIENT_KEY_PASSPHRASE": true,
+
+	// Network proxies.
+	"HTTP_PROXY":  true,
+	"http_proxy":  true,
+	"HTTPS_PROXY": true,
+	"https_proxy": true,
+	"NO_PROXY":    true,
+	"no_proxy":    true,
+	"ALL_PROXY":   true,
+	"all_proxy":   true,
+
+	// Request timeout.
+	"API_TIMEOUT_MS": true,
+}
+
+func isAllowedClaudeEnvKey(k string) bool {
+	if allowedClaudeEnvKeys[k] {
+		return true
+	}
+	return strings.HasPrefix(k, "VERTEX_REGION_CLAUDE_")
+}
+
+func claudeSettingsPath() string {
+	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+		return filepath.Join(dir, "settings.json")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".claude", "settings.json")
+	}
+	return ""
+}
+
+// mergeClaudeSettingsEnv reads the user's Claude settings.json and appends
+// allowlisted "env" entries that are not already present in baseEnv. Missing
+// files, malformed JSON, or non-string entries degrade silently without error.
+func mergeClaudeSettingsEnv(baseEnv []string, settingsPath string) []string {
+	if settingsPath == "" {
+		return baseEnv
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return baseEnv
+	}
+	var doc struct {
+		Env map[string]json.RawMessage `json:"env"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Env) == 0 {
+		return baseEnv
+	}
+	keys := make([]string, 0, len(doc.Env))
+	for k := range doc.Env {
+		if isAllowedClaudeEnvKey(k) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+
+	out := make([]string, len(baseEnv), len(baseEnv)+len(keys))
+	copy(out, baseEnv)
+	for _, k := range keys {
+		if hasEnv(out, k) {
+			continue
+		}
+		var v string
+		if err := json.Unmarshal(doc.Env[k], &v); err != nil || v == "" {
+			continue
+		}
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func hasEnv(env []string, key string) bool {
+	prefix := key + "="
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func combineSystemAndUser(system, user string) string {
