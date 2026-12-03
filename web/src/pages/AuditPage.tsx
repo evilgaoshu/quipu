@@ -6,6 +6,7 @@ import { qk, useAgents, useMe, useUsers } from '../api/queries'
 import type { AuditEntry, AuditFilters } from '../api/types'
 import { Badge, Empty, ErrorState, Loading, PageHeader, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelActorType, labelAuditAction, labelAuditMetaKey, labelAuditMetaValue, labelAuditTargetType } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { actorDisplay } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -62,16 +63,18 @@ function Change({ name, before, after }: { name: string; before: unknown; after:
   const { t } = useI18n()
   return (
     <li>
-      <span className="meta-key">{name}</span>{' '}
+      <span className="meta-key" title={name}>
+        {labelAuditMetaKey(t, name)}
+      </span>{' '}
       <span className="diff-inline">
         <del>
           <span className="sr-only">{t('diff.removed')} </span>
-          {show(before)}
+          {labelAuditMetaValue(t, name, before)}
         </del>
         <span aria-hidden="true"> → </span>
         <ins>
           <span className="sr-only">{t('diff.added')} </span>
-          {show(after)}
+          {labelAuditMetaValue(t, name, after)}
         </ins>
       </span>
     </li>
@@ -91,21 +94,25 @@ export function AuditMeta({ meta }: { meta: Record<string, unknown> }) {
     if (isPair(v)) items.push(<Change key={k} name={k} before={v[0]} after={v[1]} />)
     else if (v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).some(isPair)) {
       for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) {
-        if (isPair(v2)) items.push(<Change key={`${k}.${k2}`} name={`${k}.${k2}`} before={v2[0]} after={v2[1]} />)
+        const fullKey = `${k}.${k2}`
+        if (isPair(v2)) items.push(<Change key={fullKey} name={fullKey} before={v2[0]} after={v2[1]} />)
         else
           items.push(
-            <li key={`${k}.${k2}`}>
-              <span className="meta-key">
-                {k}.{k2}
+            <li key={fullKey}>
+              <span className="meta-key" title={fullKey}>
+                {labelAuditMetaKey(t, fullKey)}
               </span>{' '}
-              {show(v2)}
+              {labelAuditMetaValue(t, fullKey, v2)}
             </li>,
           )
       }
     } else
       items.push(
         <li key={k}>
-          <span className="meta-key">{k}</span> <span className="mono">{show(v)}</span>
+          <span className="meta-key" title={k}>
+            {labelAuditMetaKey(t, k)}
+          </span>{' '}
+          <span className="mono">{labelAuditMetaValue(t, k, v)}</span>
         </li>,
       )
   }
@@ -118,7 +125,7 @@ export function AuditMeta({ meta }: { meta: Record<string, unknown> }) {
           <dl className="meta small">
             {request.map(([k, v]) => (
               <div key={k} className="meta-row">
-                <dt>{k}</dt>
+                <dt title={k}>{labelAuditMetaKey(t, k)}</dt>
                 <dd className="mono">{v}</dd>
               </div>
             ))}
@@ -130,12 +137,13 @@ export function AuditMeta({ meta }: { meta: Record<string, unknown> }) {
 }
 
 function Target({ e }: { e: AuditEntry }) {
+  const { t } = useI18n()
   const path =
     e.target_type === 'memory' ? `/memories/${e.target_id}` : e.target_type === 'project' ? `/projects/${e.target_id}` : e.target_type === 'team' ? `/teams/${e.target_id}` : e.target_type === 'agent' ? `/agents/${e.target_id}` : e.target_type === 'session' ? `/injections/${e.target_id}` : null
   const id = e.target_id.length > 14 ? `${e.target_id.slice(0, 12)}…` : e.target_id
   return (
     <span className="small">
-      <span className="muted">{e.target_type}</span>{' '}
+      <span className="muted">{labelAuditTargetType(t, e.target_type)}</span>{' '}
       {e.target_id ? (
         path && e.action !== 'memory.purge' && e.action !== 'team.delete' && e.action !== 'agent.delete' ? (
           <Link to={path} className="mono" title={e.target_id}>
@@ -251,7 +259,7 @@ export function AuditPage() {
             <input id={ids.action} list={ids.list} value={actionDraft} onChange={(e) => setActionDraft(e.target.value)} placeholder="memory." className="mono" spellCheck={false} />
             <datalist id={ids.list}>
               {ACTIONS.map((a) => (
-                <option key={a} value={a} />
+                <option key={a} value={a} label={a.endsWith('.') ? undefined : labelAuditAction(t, a)} />
               ))}
             </datalist>
             <button type="submit" className="btn">
@@ -304,11 +312,11 @@ export function AuditPage() {
                     </td>
                     <td>
                       {actorDisplay(t, e.actor, e.actor_name, agents.data, meId)}
-                      <div className="muted small">{t(`actor.${e.actor.type}`)}</div>
+                      <div className="muted small">{labelActorType(t, e.actor.type)}</div>
                     </td>
                     <td>
-                      <Badge tone={TONE[e.action.split('.')[0] ?? ''] ?? 'muted'}>
-                        <span className="mono">{e.action}</span>
+                      <Badge tone={TONE[e.action.split('.')[0] ?? ''] ?? 'muted'} title={e.action}>
+                        {labelAuditAction(t, e.action)}
                       </Badge>
                     </td>
                     <td>

@@ -9,6 +9,7 @@ import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, CopyButton, Empty, ErrorState, Field, Loading, PageHeader, Section, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelInviteState, labelPerm, labelRole } from '../i18n/labels'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 import { ROLE_TONE } from './TeamsPage'
@@ -87,7 +88,7 @@ function TeamDetail({ team }: { team: Team }) {
       </p>
       <PageHeader title={team.name}>
         <div className="badges">
-          {team.role ? <Badge tone={ROLE_TONE[team.role] ?? 'muted'}>{t('team.youAre', { role: t(`role.${team.role}`) })}</Badge> : <Badge tone="muted">{t('team.notMember')}</Badge>}
+          {team.role ? <Badge tone={ROLE_TONE[team.role] ?? 'muted'}>{t('team.youAre', { role: labelRole(t, team.role) })}</Badge> : <Badge tone="muted">{t('team.notMember')}</Badge>}
           {archived ? <Badge tone="muted">{t('projects.archived')}</Badge> : null}
           <span className="muted small">{team.member_count === 1 ? t('team.memberCountOne') : t('team.memberCount', { n: team.member_count })}</span>
         </div>
@@ -280,7 +281,7 @@ function MembersSection({ team, rights }: { team: Team; rights: Rights }) {
                           ))}
                         </select>
                       ) : (
-                        <Badge tone={ROLE_TONE[m.role] ?? 'muted'}>{t(`role.${m.role}`)}</Badge>
+                        <Badge tone={ROLE_TONE[m.role] ?? 'muted'}>{labelRole(t, m.role)}</Badge>
                       )}
                       {lastOwner ? <p className="help">{t('member.lastOwner')}</p> : null}
                     </td>
@@ -384,7 +385,7 @@ function MembersSection({ team, rights }: { team: Team; rights: Rights }) {
 const EXPIRY_HOURS = [24, 72, 168, 336, 720] as const
 
 function InvitesSection({ team, ownerRights }: { team: Team; ownerRights: boolean }) {
-  const { t } = useI18n()
+  const { t, formatDate } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
   const invites = useQuery({ queryKey: qk.invites(team.id), queryFn: () => api.invites(team.id) })
@@ -452,11 +453,11 @@ function InvitesSection({ team, ownerRights }: { team: Team; ownerRights: boolea
                 <tr key={inv.id} className={inv.state === 'pending' ? undefined : 'is-dim'}>
                   <td className="mono">{inv.prefix}…</td>
                   <td>
-                    <Badge tone={ROLE_TONE[inv.role] ?? 'muted'}>{t(`role.${inv.role}`)}</Badge>
+                    <Badge tone={ROLE_TONE[inv.role] ?? 'muted'}>{labelRole(t, inv.role)}</Badge>
                   </td>
                   <td className="small">{inv.note || <span className="muted">—</span>}</td>
                   <td>
-                    <Badge tone={stateTone[inv.state] ?? 'muted'}>{t(`invites.state.${inv.state}`)}</Badge>
+                    <Badge tone={stateTone[inv.state] ?? 'muted'}>{labelInviteState(t, inv.state)}</Badge>
                   </td>
                   <td className="nowrap">
                     <Time iso={inv.accepted_at ?? inv.revoked_at ?? inv.expires_at} />
@@ -464,7 +465,7 @@ function InvitesSection({ team, ownerRights }: { team: Team; ownerRights: boolea
                   <td className="num">
                     {inv.state === 'pending' ? (
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRevoking(inv)} aria-label={t('invites.revokeLabel', { prefix: inv.prefix })}>
-                        {t('keys.revoke')}
+                        {t('invites.revoke')}
                       </button>
                     ) : null}
                   </td>
@@ -542,7 +543,7 @@ function InvitesSection({ team, ownerRights }: { team: Team; ownerRights: boolea
                 <input id="invite-code" className="mono" readOnly value={created.code} onFocus={(e) => e.currentTarget.select()} spellCheck={false} />
                 <CopyButton text={created.code} label={t('invites.copyCode')} />
               </div>
-              <p className="help">{t('invites.summary', { role: t(`role.${created.role}`), when: new Date(created.expires_at).toLocaleString() })}</p>
+              <p className="help">{t('invites.summary', { role: labelRole(t, created.role), when: formatDate(created.expires_at) })}</p>
             </div>
             <div className="dialog-actions">
               <button type="button" className="btn btn-primary" onClick={() => setCreated(null)}>
@@ -558,7 +559,7 @@ function InvitesSection({ team, ownerRights }: { team: Team; ownerRights: boolea
         onOpenChange={(o) => !o && setRevoking(null)}
         title={t('invites.revokeTitle', { prefix: revoking?.prefix ?? '' })}
         body={t('invites.revokeBody')}
-        confirmLabel={t('keys.revoke')}
+        confirmLabel={t('invites.revoke')}
         danger
         onConfirm={async () => {
           await api.revokeInvite(team.id, revoking!.id)
@@ -599,7 +600,7 @@ function TeamProjects({ team }: { team: Team }) {
                 {p.name}
               </Link>
               {p.archived_at ? <Badge tone="muted">{t('projects.archived')}</Badge> : null}
-              <span className="small muted">{p.perms.map((x) => t(`perm.${x}`)).join(' · ') || '—'}</span>
+              <span className="small muted">{p.perms.map((x) => labelPerm(t, x)).join(' · ') || '—'}</span>
             </li>
           ))}
         </ul>

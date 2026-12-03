@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, ErrorState, Field, Loading, PageHeader, Section } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelIndexSpaceStatus, labelProviderName, labelProviderSource } from '../i18n/labels'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 import { ActiveSessionsCard, PasswordCard, SecuritySettingsCard, TwoFactorCard } from './AccountSecurity'
@@ -143,7 +144,7 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
     <Section
       title={label}
       description={kind === 'llm' ? t('providers.llmHelp') : t('providers.embeddingHelp')}
-      actions={<Badge tone={section.source === 'database' ? 'indigo' : section.source === 'config' ? 'brown' : 'muted'}>{t(`provider.source.${section.source || 'none'}`)}</Badge>}
+      actions={<Badge tone={section.source === 'database' ? 'indigo' : section.source === 'config' ? 'brown' : 'muted'}>{labelProviderSource(t, section.source || 'none')}</Badge>}
     >
       {section.error ? (
         <p className="alert alert-error small" role="alert">
@@ -249,14 +250,13 @@ function ProviderCard({ kind, current }: { kind: ProviderKind; current: Provider
                 <span className="ok">✓ {t('provider.testOk', { ms: test.latency_ms })}</span>
               ) : (
                 <span className="field-error">
-                  ✕ {t('provider.testFail')}
-                  {test.detail ? `: ${test.detail}` : ''}
+                  ✕ {test.detail ? t('provider.testFailDetail', { label: t('provider.testFail'), detail: test.detail }) : t('provider.testFail')}
                 </span>
               )
             ) : null}
             {test && 'error' in test ? (
               <span className="field-error">
-                ✕ {t('provider.testFail')}: {test.error}
+                ✕ {t('provider.testFailDetail', { label: t('provider.testFail'), detail: test.error })}
               </span>
             ) : null}
             {dirty && !runTest.isPending && !test ? <span className="muted small">{t('provider.saveFirst')}</span> : null}
@@ -338,7 +338,7 @@ function IndexCard({ demoMode }: { demoMode: boolean }) {
                 <dd>
                   {configured ? (
                     <span className="mono">
-                      {s.provider} · {s.model} · {s.dim}d
+                      {labelProviderName(t, s.provider)} · {s.model} · {t('index.dim', { n: s.dim })}
                     </span>
                   ) : (
                     <span className="muted">{t('index.none')}</span>
@@ -385,7 +385,7 @@ function IndexCard({ demoMode }: { demoMode: boolean }) {
                   <ul className="bindings">
                     {s.spaces.map((sp) => (
                       <li key={sp.id}>
-                        <Badge tone={sp.status === 'active' ? 'green' : sp.status === 'building' ? 'ochre' : 'muted'}>{t(`index.space.${sp.status}`)}</Badge>
+                        <Badge tone={sp.status === 'active' ? 'green' : sp.status === 'building' ? 'ochre' : 'muted'}>{labelIndexSpaceStatus(t, sp.status)}</Badge>
                         <span className="mono">
                           {sp.model.provider}/{sp.model.model}@{sp.model.dim}
                         </span>

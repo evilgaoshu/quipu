@@ -111,7 +111,7 @@ describe('injection log', () => {
     expect(within(runs).getByText('8.4 s')).toBeInTheDocument()
     for (const outcome of ['Pending review', 'Edit proposed', 'Duplicate', 'Skipped']) expect(within(runs).getByText(outcome)).toBeInTheDocument()
     expect(within(runs).getByText(/possible duplicate of m:/)).toBeInTheDocument()
-    expect(within(runs).getByText('Redacted: openai_key')).toBeInTheDocument()
+    expect(within(runs).getByText('Redacted: OpenAI key')).toBeInTheDocument()
     expect(s.id).toBeTruthy()
   })
 
@@ -132,7 +132,7 @@ describe('injection log', () => {
   it('renders the reasons in Chinese', async () => {
     renderApp(`/injections/${testDB.sessions[0]!.id}`, { lang: 'zh' })
     expect(await screen.findByRole('heading', { level: 1, name: 'claude-code@laptop 的会话' })).toBeInTheDocument()
-    expect(screen.getAllByText('常驻：每次会话开始、scope 匹配时都会注入。')).toHaveLength(2)
+    expect(screen.getAllByText('常驻：每次会话开始、作用范围匹配时都会注入。')).toHaveLength(2)
     expect(screen.getByText('与提问语义相近：余弦相似度 0.83（83%），高于注入阈值。')).toBeInTheDocument()
   })
 

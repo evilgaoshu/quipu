@@ -197,19 +197,19 @@ describe('audit log', () => {
     })
     const { user } = renderApp('/audit')
     const table = await screen.findByRole('table', { name: 'Audit log' })
-    const archive = within(table).getByText('memory.archive').closest('tr')!
+    const archive = within(table).getByText('Archive memory').closest('tr')!
     expect(within(archive).getByText('You')).toBeInTheDocument()
-    expect(archive.querySelector('del')).toHaveTextContent('active')
-    expect(archive.querySelector('ins')).toHaveTextContent('archived')
-    // Settings diffs are flattened: settings.extraction on → review.
-    const settings = within(table).getByText('project.settings').closest('tr')!
-    expect(within(settings).getByText('settings.extraction')).toBeInTheDocument()
+    expect(archive.querySelector('del')).toHaveTextContent('Active')
+    expect(archive.querySelector('ins')).toHaveTextContent('Archived')
+    // Settings diffs are flattened: Extraction On → Review.
+    const settings = within(table).getByText('Update project settings').closest('tr')!
+    expect(within(settings).getByText('Extraction')).toBeInTheDocument()
     expect(within(table).getAllByText('codex@build-box').length).toBeGreaterThan(0)
 
     await user.type(screen.getByLabelText('Action'), 'team.')
     await user.click(screen.getByRole('button', { name: 'Apply' }))
-    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Audit log' })).queryByText('memory.archive')).toBeNull())
-    expect(within(screen.getByRole('table', { name: 'Audit log' })).getAllByText(/^team\./).length).toBe(3)
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Audit log' })).queryByText('Archive memory')).toBeNull())
+    expect(within(screen.getByRole('table', { name: 'Audit log' })).getAllByTitle(/^team\./).length).toBe(3)
 
     await user.selectOptions(screen.getByLabelText('Actor'), 'codex@build-box')
     expect(await screen.findByText('No entries match these filters.')).toBeInTheDocument()

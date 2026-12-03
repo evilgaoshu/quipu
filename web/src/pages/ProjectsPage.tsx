@@ -8,6 +8,7 @@ import { Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelPerm, labelProjectKind } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -174,7 +175,7 @@ export function ProjectsPage() {
                     </Link>
                   </td>
                   <td>
-                    {t(`projectKind.${p.kind}`)}
+                    {labelProjectKind(t, p.kind)}
                     {p.team_id ? (
                       <>
                         {' · '}
@@ -183,7 +184,7 @@ export function ProjectsPage() {
                     ) : null}
                   </td>
                   <td className="muted">{p.description}</td>
-                  <td className="small">{p.perms.map((x) => t(`perm.${x}`)).join(' · ') || '—'}</td>
+                  <td className="small">{p.perms.map((x) => labelPerm(t, x)).join(' · ') || '—'}</td>
                   <td>{p.archived_at ? <Badge tone="muted">{t('projects.archived')}</Badge> : <Badge tone="green">{t('projects.active')}</Badge>}</td>
                   <td className="nowrap">
                     <Time iso={p.updated_at} />

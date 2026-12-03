@@ -7,6 +7,7 @@ import { Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelRole } from '../i18n/labels'
 import { fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
@@ -129,7 +130,7 @@ export function TeamsPage() {
                       {team.name}
                     </Link>
                   </td>
-                  <td>{team.role ? <Badge tone={ROLE_TONE[team.role] ?? 'muted'}>{t(`role.${team.role}`)}</Badge> : <span className="muted small">{t('team.notMember')}</span>}</td>
+                  <td>{team.role ? <Badge tone={ROLE_TONE[team.role] ?? 'muted'}>{labelRole(t, team.role)}</Badge> : <span className="muted small">{t('team.notMember')}</span>}</td>
                   <td className="num">{team.member_count}</td>
                   <td className="muted">{team.description}</td>
                   <td>{team.archived_at ? <Badge tone="muted">{t('projects.archived')}</Badge> : <Badge tone="green">{t('projects.active')}</Badge>}</td>

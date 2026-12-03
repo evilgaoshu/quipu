@@ -9,6 +9,7 @@ import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, CopyButton, Empty, ErrorState, Field, Loading, PageHeader, Section, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelPerm } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { errorMessage } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -435,7 +436,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
                         if (!eff || !granted || eff.length >= granted.size) return null
                         return (
                           <span className="th-help warn">
-                            {t('grants.effective', { perms: eff.map((p) => t(`perm.${p}`)).join(', ') || t('grants.none') })}
+                            {t('grants.effective', { perms: eff.map((p) => labelPerm(t, p)).join(', ') || t('grants.none') })}
                           </span>
                         )
                       })()}

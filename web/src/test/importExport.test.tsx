@@ -39,7 +39,7 @@ describe('import', () => {
     expect(stat('Duplicates')).toBe('2')
     expect(stat('Redacted')).toBe('1')
     expect(within(section).getByText(/1 record contained a secret/)).toBeInTheDocument()
-    expect(within(section).getByText('Redacted: aws_access_key')).toBeInTheDocument()
+    expect(within(section).getByText('Redacted: AWS access key')).toBeInTheDocument()
     // Nothing saved yet.
     expect(testDB.memories.length).toBe(before)
 

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { MemoryKind, MemoryMode, MemoryStatus, Trust } from '../api/types'
 import { useI18n } from '../i18n'
+import { labelKind, labelMode, labelModeHelp, labelStatus, labelTrust, labelTrustTitle } from '../i18n/labels'
 import { errorMessage } from '../lib/util'
 
 // ---- badges ---------------------------------------------------------------
@@ -23,15 +24,15 @@ export function Badge({ tone = 'muted', solid, title, children }: { tone?: strin
 
 export function KindBadge({ kind }: { kind: MemoryKind }) {
   const { t } = useI18n()
-  return <Badge tone={KIND_TONE[kind] ?? 'muted'}>{t(`kind.${kind}`)}</Badge>
+  return <Badge tone={KIND_TONE[kind] ?? 'muted'}>{labelKind(t, kind)}</Badge>
 }
 
 export function ModeBadge({ mode }: { mode: MemoryMode }) {
   const { t } = useI18n()
   return (
-    <span className={`mode mode-${mode}`} title={t(`mode.${mode}.help`)}>
+    <span className={`mode mode-${mode}`} title={labelModeHelp(t, mode)}>
       <span className="mode-glyph" aria-hidden="true" />
-      {t(`mode.${mode}`)}
+      {labelMode(t, mode)}
     </span>
   )
 }
@@ -39,9 +40,9 @@ export function ModeBadge({ mode }: { mode: MemoryMode }) {
 export function TrustBadge({ trust }: { trust: Trust }) {
   const { t } = useI18n()
   return (
-    <Badge tone={trust === 'human' ? 'green' : 'ochre'} title={t(`trust.${trust}.title`)}>
+    <Badge tone={trust === 'human' ? 'green' : 'ochre'} title={labelTrustTitle(t, trust)}>
       <span aria-hidden="true">{trust === 'human' ? '✓ ' : '◇ '}</span>
-      {t(`trust.${trust}`)}
+      {labelTrust(t, trust)}
     </Badge>
   )
 }
@@ -49,7 +50,7 @@ export function TrustBadge({ trust }: { trust: Trust }) {
 export function StatusBadge({ status }: { status: MemoryStatus }) {
   const { t } = useI18n()
   const tone = status === 'active' ? 'green' : status === 'pending' ? 'ochre' : status === 'deleted' ? 'red' : 'muted'
-  return <Badge tone={tone}>{t(`status.${status}`)}</Badge>
+  return <Badge tone={tone}>{labelStatus(t, status)}</Badge>
 }
 
 // ---- layout bits ----------------------------------------------------------

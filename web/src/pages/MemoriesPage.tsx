@@ -20,6 +20,7 @@ import {
 } from '../api/types'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
+import { labelSearchMode } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { shortCommit, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -133,7 +134,7 @@ function MemoryTable({
   caption: string
   hits?: Map<string, SearchHit>
 }) {
-  const { t } = useI18n()
+  const { t, formatNumber } = useI18n()
   const agents = useAgents()
   const me = useMe()
   return (
@@ -198,7 +199,7 @@ function MemoryTable({
                 <td className="nowrap">
                   <Time iso={m.updated_at} />
                 </td>
-                <td className="num">{m.use_count}</td>
+                <td className="num">{formatNumber(m.use_count)}</td>
               </tr>
             )
           })}
@@ -209,11 +210,14 @@ function MemoryTable({
 }
 
 function SearchModeNote({ mode, notice }: { mode: SearchMode; notice?: string | undefined }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <div className="search-mode" role="status">
-      <span className="muted">{t('search.mode')}:</span>{' '}
-      <span className={`badge ${mode === 'hybrid' ? 'badge-indigo' : 'badge-muted'}`}>{t(`search.mode.${mode}`)}</span>
+      <span className="muted">
+        {t('search.mode')}
+        {lang === 'zh' ? '：' : ':'}
+      </span>{' '}
+      <span className={`badge ${mode === 'hybrid' ? 'badge-indigo' : 'badge-muted'}`}>{labelSearchMode(t, mode)}</span>
       {notice ? (
         <span className="warn small"> {t('search.notice', { notice })}</span>
       ) : mode === 'keyword' ? (

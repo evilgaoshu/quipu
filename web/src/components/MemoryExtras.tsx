@@ -8,6 +8,7 @@ import { injections, memories, search } from '../api/endpoints'
 import { qk, useAgents } from '../api/queries'
 import type { Memory, MemoryRelation, RelatedMemory, RelationType } from '../api/types'
 import { useI18n, type MessageKey } from '../i18n'
+import { labelHitVia } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { actorDisplay, errorMessage, summary } from '../lib/util'
 import { useToast } from './Toast'
@@ -274,7 +275,7 @@ export function InjectionHistory({ memory }: { memory: Memory }) {
                     <td className="small">
                       {hit ? (
                         <>
-                          <Badge tone="green">{t(`hit.via.${hit.via}`)}</Badge> <Time iso={hit.at} />
+                          <Badge tone="green">{labelHitVia(t, hit.via)}</Badge> <Time iso={hit.at} />
                         </>
                       ) : (
                         <span className="muted">{t('injHist.notUsed')}</span>
