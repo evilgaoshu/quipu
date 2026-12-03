@@ -1,0 +1,27 @@
+{
+  "id": "quipu-04-reviews-dropped-summary",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "49164cd604b8474f4abded738432aaf2f5bd4b9e",
+  "target_commit": "6189038e2ffbeb2258ce0c541d354640fae91382",
+  "cutoff": "2026-11-30T18:22:57-08:00",
+  "committer_date": "2026-11-30T18:22:57-08:00",
+  "pilot": false,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 18,
+  "hidden_test_files": [
+    "internal/api/hooks/v03_test.go",
+    "internal/service/v03_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/api/hooks ./internal/service ./internal/contract",
+  "conventions_tested": [
+    "migration-range-allocation",
+    "openapi-contract-sync",
+    "store-service-api-layering"
+  ]
+}

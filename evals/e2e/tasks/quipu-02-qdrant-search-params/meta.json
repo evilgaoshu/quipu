@@ -1,0 +1,28 @@
+{
+  "id": "quipu-02-qdrant-search-params",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "e964aad41933ad34daf22f36537e0f306b4290ff",
+  "target_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+  "cutoff": "2026-12-01T15:39:26+08:00",
+  "committer_date": "2026-12-01T16:09:31+08:00",
+  "pilot": true,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 10,
+  "hidden_test_files": [
+    "internal/config/config_test.go",
+    "internal/index/qdrant_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/config ./internal/index",
+  "conventions_tested": [
+    "qdrant-first-class",
+    "config-toml-env-template",
+    "no-cgo-pure-go",
+    "sqlite-bookkeeping-invalidation"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "quipu-01-healthcheck-listen",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "c3c44131376193f0e17255be6a45c2ba6b5ee2f4",
+  "target_commit": "aa5bcef16c0baae2a5df824e831aeba4f7c67d86",
+  "cutoff": "2026-12-01T15:23:41+08:00",
+  "committer_date": "2026-12-01T16:09:31+08:00",
+  "pilot": true,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 10,
+  "hidden_test_files": [
+    "internal/cli/healthcheck_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/cli -run TestHealthcheckCommand && go test -count=1 ./internal/config ./internal/contract",
+  "conventions_tested": [
+    "cli-contract-golden",
+    "config-env-naming",
+    "container-healthcheck",
+    "remote-build-de"
+  ]
+}

@@ -1,0 +1,167 @@
+diff --git a/internal/cli/healthcheck_test.go b/internal/cli/healthcheck_test.go
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/internal/cli/healthcheck_test.go
+@@ -0,0 +1,161 @@
++package cli
++
++import (
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func newHealthzTestServer(t *testing.T, status int) (*httptest.Server, *int) {
++	t.Helper()
++	hits := 0
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/healthz" {
++			http.NotFound(w, r)
++			return
++		}
++		hits++
++		w.WriteHeader(status)
++	}))
++	t.Cleanup(srv.Close)
++	return srv, &hits
++}
++
++func TestHealthcheckCommandLocalListenDefault(t *testing.T) {
++	srv, hits := newHealthzTestServer(t, http.StatusOK)
++	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	// Ensure unreachable public/client URLs are ignored by default.
++	t.Setenv("QUIPU_PUBLIC_URL", "https://example.invalid")
++	t.Setenv("QUIPU_SERVER_URL", "https://example.invalid")
++
++	t.Run("config server.listen", func(t *testing.T) {
++		home := t.TempDir()
++		t.Setenv("QUIPU_LISTEN", "")
++		cfg := "[server]\nlisten = \"127.0.0.1:" + port + "\"\npublic_url = \"https://example.invalid\"\n"
++		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		before := *hits
++		code, out, errOut := run(t, "--home", home, "healthcheck")
++		if code != 0 || strings.TrimSpace(out) != "ok" || errOut != "" {
++			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
++		}
++		if *hits != before+1 {
++			t.Fatalf("hits = %d, want %d", *hits, before+1)
++		}
++	})
++
++	for _, listen := range []string{":" + port, "0.0.0.0:" + port, "127.0.0.1:" + port} {
++		t.Run("QUIPU_LISTEN="+listen, func(t *testing.T) {
++			home := t.TempDir()
++			t.Setenv("QUIPU_LISTEN", listen)
++			before := *hits
++			code, out, errOut := run(t, "--home", home, "healthcheck")
++			if code != 0 || strings.TrimSpace(out) != "ok" || errOut != "" {
++				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
++			}
++			if *hits != before+1 {
++				t.Fatalf("hits = %d, want %d", *hits, before+1)
++			}
++		})
++	}
++}
++
++func TestHealthcheckCommandIPv6Listen(t *testing.T) {
++	ln, err := net.Listen("tcp6", "[::1]:0")
++	if err != nil {
++		t.Skipf("IPv6 loopback unavailable: %v", err)
++	}
++	hits := 0
++	srv := &httptest.Server{
++		Listener: ln,
++		Config: &http.Server{
++			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if r.URL.Path == "/healthz" {
++					hits++
++					w.WriteHeader(http.StatusOK)
++					return
++				}
++				http.NotFound(w, r)
++			}),
++		},
++	}
++	srv.Start()
++	defer srv.Close()
++
++	_, port, err := net.SplitHostPort(ln.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("QUIPU_PUBLIC_URL", "https://example.invalid")
++
++	for _, listen := range []string{"[::]:" + port, "[::1]:" + port} {
++		t.Run("QUIPU_LISTEN="+listen, func(t *testing.T) {
++			home := t.TempDir()
++			t.Setenv("QUIPU_LISTEN", listen)
++			before := hits
++			code, out, errOut := run(t, "--home", home, "healthcheck")
++			if code != 0 || strings.TrimSpace(out) != "ok" || errOut != "" {
++				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
++			}
++			if hits != before+1 {
++				t.Fatalf("hits = %d, want %d", hits, before+1)
++			}
++		})
++	}
++}
++
++func TestHealthcheckCommandFlagsAndErrors(t *testing.T) {
++	pubSrv, pubHits := newHealthzTestServer(t, http.StatusOK)
++	unhealthySrv, _ := newHealthzTestServer(t, http.StatusServiceUnavailable)
++
++	home := t.TempDir()
++	// Point local listen to a closed port so default healthcheck fails while --public succeeds.
++	t.Setenv("QUIPU_LISTEN", "127.0.0.1:1")
++	t.Setenv("QUIPU_PUBLIC_URL", pubSrv.URL+"/")
++
++	code, _, errOut := run(t, "--home", home, "healthcheck", "--timeout", "500ms")
++	if code != 1 || !strings.Contains(errOut, "unhealthy:") {
++		t.Fatalf("default against closed local port: code=%d err=%q", code, errOut)
++	}
++	if *pubHits != 0 {
++		t.Fatalf("default healthcheck unexpectedly probed public URL (%d hits)", *pubHits)
++	}
++
++	code, out, errOut := run(t, "--home", home, "healthcheck", "--public")
++	if code != 0 || strings.TrimSpace(out) != "ok" || errOut != "" {
++		t.Fatalf("--public: code=%d out=%q err=%q", code, out, errOut)
++	}
++	if *pubHits != 1 {
++		t.Fatalf("--public hits = %d, want 1", *pubHits)
++	}
++
++	code, out, errOut = run(t, "--home", home, "healthcheck", "--url", pubSrv.URL)
++	if code != 0 || strings.TrimSpace(out) != "ok" || errOut != "" {
++		t.Fatalf("--url: code=%d out=%q err=%q", code, out, errOut)
++	}
++
++	code, _, errOut = run(t, "--home", home, "healthcheck", "--url", pubSrv.URL, "--public")
++	if code != 1 || !strings.Contains(errOut, "cannot use --url and --public together") {
++		t.Fatalf("--url + --public: code=%d err=%q", code, errOut)
++	}
++
++	code, _, errOut = run(t, "--home", home, "healthcheck", "--url", unhealthySrv.URL)
++	if code != 1 || !strings.Contains(errOut, "unhealthy: HTTP 503") {
++		t.Fatalf("unhealthy status: code=%d err=%q", code, errOut)
++	}
++
++	t.Setenv("QUIPU_PUBLIC_URL", "")
++	code, _, errOut = run(t, "--home", home, "healthcheck", "--public")
++	if code != 1 || !strings.Contains(errOut, "server.public_url") {
++		t.Fatalf("--public unset: code=%d err=%q", code, errOut)
++	}
++}

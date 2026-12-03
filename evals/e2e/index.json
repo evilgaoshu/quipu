@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "issue": 44,
+  "stage": 2,
+  "summary": {
+    "total_tasks": 18,
+    "public_tasks": 8,
+    "private_tasks": 10,
+    "by_repo": {
+      "quipu": 8,
+      "xfusionai": 4,
+      "zhiye-page": 4,
+      "new-api": 2
+    },
+    "pilot_tasks": [
+      "quipu-01-healthcheck-listen",
+      "quipu-02-qdrant-search-params"
+    ]
+  },
+  "private_store_note": "Private repository task definitions (prompt, rubric, hidden tests, commit metadata) are stored out-of-repo under QUIPU_EVAL_PRIVATE/e2e/tasks/ (mode 0700) and are never committed to this public repository.",
+  "tasks": [
+    {
+      "id": "quipu-01-healthcheck-listen",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": true,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-12-01",
+      "file_count": 10,
+      "task_dir": "tasks/quipu-01-healthcheck-listen"
+    },
+    {
+      "id": "quipu-02-qdrant-search-params",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": true,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-12-01",
+      "file_count": 10,
+      "task_dir": "tasks/quipu-02-qdrant-search-params"
+    },
+    {
+      "id": "quipu-03-security-hardening",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-30",
+      "file_count": 9,
+      "task_dir": "tasks/quipu-03-security-hardening"
+    },
+    {
+      "id": "quipu-04-reviews-dropped-summary",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-30",
+      "file_count": 18,
+      "task_dir": "tasks/quipu-04-reviews-dropped-summary"
+    },
+    {
+      "id": "quipu-05-backup-restore",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-12-01",
+      "file_count": 20,
+      "task_dir": "tasks/quipu-05-backup-restore"
+    },
+    {
+      "id": "quipu-06-sync-rules",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-12-02",
+      "file_count": 23,
+      "task_dir": "tasks/quipu-06-sync-rules"
+    },
+    {
+      "id": "quipu-07-hooks-live-fixes",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-29",
+      "file_count": 11,
+      "task_dir": "tasks/quipu-07-hooks-live-fixes"
+    },
+    {
+      "id": "quipu-08-secrets-write-path",
+      "repo": "quipu",
+      "visibility": "public",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-29",
+      "file_count": 11,
+      "task_dir": "tasks/quipu-08-secrets-write-path"
+    },
+    {
+      "id": "xfusionai-01",
+      "repo": "xfusionai",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-24",
+      "file_count": 10,
+      "private_ref": "e2e/tasks/xfusionai-01"
+    },
+    {
+      "id": "xfusionai-02",
+      "repo": "xfusionai",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-24",
+      "file_count": 6,
+      "private_ref": "e2e/tasks/xfusionai-02"
+    },
+    {
+      "id": "xfusionai-03",
+      "repo": "xfusionai",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-24",
+      "file_count": 3,
+      "private_ref": "e2e/tasks/xfusionai-03"
+    },
+    {
+      "id": "xfusionai-04",
+      "repo": "xfusionai",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-11-24",
+      "file_count": 5,
+      "private_ref": "e2e/tasks/xfusionai-04"
+    },
+    {
+      "id": "zhiye-01",
+      "repo": "zhiye-page",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-10-04",
+      "file_count": 12,
+      "private_ref": "e2e/tasks/zhiye-01"
+    },
+    {
+      "id": "zhiye-02",
+      "repo": "zhiye-page",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-10-04",
+      "file_count": 11,
+      "private_ref": "e2e/tasks/zhiye-02"
+    },
+    {
+      "id": "zhiye-03",
+      "repo": "zhiye-page",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-10-04",
+      "file_count": 13,
+      "private_ref": "e2e/tasks/zhiye-03"
+    },
+    {
+      "id": "zhiye-04",
+      "repo": "zhiye-page",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "claude_md",
+        "quipu",
+        "claude_md_quipu"
+      ],
+      "cutoff_date": "2026-09-20",
+      "file_count": 6,
+      "private_ref": "e2e/tasks/zhiye-04"
+    },
+    {
+      "id": "newapi-01",
+      "repo": "new-api",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "quipu"
+      ],
+      "cutoff_date": "2026-10-19",
+      "file_count": 11,
+      "private_ref": "e2e/tasks/newapi-01"
+    },
+    {
+      "id": "newapi-02",
+      "repo": "new-api",
+      "visibility": "private",
+      "pilot": false,
+      "arms": [
+        "none",
+        "quipu"
+      ],
+      "cutoff_date": "2026-10-19",
+      "file_count": 20,
+      "private_ref": "e2e/tasks/newapi-02"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "quipu-06-sync-rules",
+  "repo": "quipu",
+  "visibility": "public",
+  "base_commit": "affcfffe94c297eb57cbc0cda6be6a3d28d3bc5c",
+  "target_commit": "dbefac9fc3cc79b733821163614c0c64d44c6c4d",
+  "cutoff": "2026-12-02T20:43:15+08:00",
+  "committer_date": "2026-12-02T20:43:15+08:00",
+  "pilot": false,
+  "arms": [
+    "none",
+    "claude_md",
+    "quipu",
+    "claude_md_quipu"
+  ],
+  "file_count": 23,
+  "hidden_test_files": [
+    "internal/api/hooks/rules_dedup_test.go",
+    "internal/cli/sync_test.go",
+    "internal/hook/client_test.go",
+    "internal/rulesync/rulesync_test.go"
+  ],
+  "test_cmd": "go test -count=1 ./internal/rulesync ./internal/hook ./internal/api/hooks ./internal/cli ./internal/contract",
+  "conventions_tested": [
+    "cli-contract-golden",
+    "openapi-contract-sync",
+    "hook-fast-path-no-git-exec",
+    "secret-redaction-on-export"
+  ]
+}
