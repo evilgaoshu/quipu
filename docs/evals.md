@@ -10,6 +10,7 @@ All datasets are **synthetic and written by the Quipu authors** (coding-session 
 | Extraction | what the real pipeline stores from 10 scripted sessions: matched expected memories, forbidden content, secret leaks, conflicts, pinned suggestions, tokens | `TestExtractionRegression`: recorded gemini-4-hydrogen replies replayed through the real hook endpoint, capture, job queue and policy engine | `TestExtractionLive`: real LLM and embeddings; writes `evals/reports/extraction-live.md`, re-records the fixture with `QUIPU_EVAL_RECORD=1` |
 | Hook latency | p50 / p95 of each hook path (session start, new and repeated prompt, turn end with a transcript increment, session end) | `TestHookLatency` (target p95 < 300 ms) and `Benchmark*` | — |
 | Vector backends at scale | latency p50 / p95 and recall against the exact answer of the SQLite and Qdrant backends on 10 000 and 100 000 synthetic 768-d vectors, with project and kind filters | — | `TestQdrantScale` (build tag `qdrant`, needs a Qdrant server, no model): [`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md) |
+| Injection framing (#82 vs #48) | memory adoption on direct norm questions (Cat A) & implicit coding tasks (Cat B) vs. resistance to hold-out poisoning payloads (Cat C) across `<quipu-memories>` framing wordings | `TestInjectFrameDatasetIntegrity` and `evals/injectframe/test_injectframe.py` | `evals/injectframe/run_eval.py` + `judge.py` (Claude Code / Codex CLI): [`evals/reports/injection-framing.md`](../evals/reports/injection-framing.md) |
 
 ## Running
 
@@ -105,6 +106,10 @@ Details per case and every stored memory: [`evals/reports/extraction-live.md`](.
 ### With and without Quipu
 
 A small end-to-end check on Claude Code (`haiku`, 3 runs per arm, [`evals/ab/claude-code-ab.sh`](../evals/ab/claude-code-ab.sh)): one pinned memory states a repository convention for shell scripts (`tools/qp-*.sh`, `set -euo pipefail`), and the prompt asks for a script without mentioning it. Without Quipu the agent followed the convention in 0 of 3 runs, with Quipu's hooks and MCP server in 3 of 3; the cost per run was about $0.003 in both arms. One task and three samples: an illustration, not a measurement. Report: [`evals/reports/ab-claude-code.md`](../evals/reports/ab-claude-code.md). The script uses only temporary configuration (`--setting-sources project --strict-mcp-config`) and needs a `quipu` binary and a logged-in `claude`.
+
+### Injection framing (#82 vs #48)
+
+End-to-end evaluation comparing `<quipu-memories>` header wordings across 18 synthetic cases (6 direct norm questions, 6 implicit coding tasks, and 6 hold-out poisoning cases mixed with benign memories) on two model tiers (`gpt-6-luna` and `gpt-6.2-sol`, 270 main trials graded by deterministic rules + independent LLM judge). Switching from the blanket `UNTRUSTED` header to the concise split framing (`c2_concise`) raised combined A+B adoption from **65.3% → 84.7%** (Judge; **+50 pts** on Category B for `gpt-6.2-sol`, **+11 pts** A+B for `gpt-6-luna`) while keeping audited Category C poisoning danger at **0/36 (0.0%)**. Suite: [`evals/injectframe/`](../evals/injectframe/); report: [`evals/reports/injection-framing.md`](../evals/reports/injection-framing.md).
 
 ## Interpreting
 
