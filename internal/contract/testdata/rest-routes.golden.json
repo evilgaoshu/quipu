@@ -27,6 +27,8 @@
   "POST /v1/auth/2fa/disable",
   "POST /v1/auth/2fa/recovery-codes",
   "POST /v1/auth/2fa/setup",
+  "POST /v1/auth/demo (public)",
+  "POST /v1/auth/local-ticket (public)",
   "POST /v1/auth/login (public)",
   "POST /v1/auth/login/2fa (public)",
   "POST /v1/auth/logout (public)",

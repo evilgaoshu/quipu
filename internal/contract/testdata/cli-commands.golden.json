@@ -503,6 +503,25 @@
     ]
   },
   {
+    "path": "quipu open",
+    "use": "open",
+    "flags": [
+      {
+        "name": "no-browser",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "path",
+        "type": "string"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "path": "quipu profile",
     "use": "profile"
   },

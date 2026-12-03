@@ -444,6 +444,7 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 		`DROP TABLE IF EXISTS user_totp`,
 		`DROP TABLE IF EXISTS instance_settings`,
 		`DROP TABLE IF EXISTS extraction_leases`,
+		`DROP TABLE IF EXISTS local_login_tickets`,
 		`DELETE FROM schema_migrations WHERE version >= '0080'`,
 	} {
 		if _, err := oldSt.Exec(ctx, stmt); err != nil {
@@ -489,8 +490,8 @@ func TestRestorePreBackupRollForwardAndReadWrite(t *testing.T) {
 	if fi, err := os.Stat(res.PreRestoreBackup); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("pre-restore backup mode = %v, err = %v", fi.Mode().Perm(), err)
 	}
-	if len(res.MigrationsApplied) != 4 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") || !strings.HasPrefix(res.MigrationsApplied[1], "0081_") || !strings.HasPrefix(res.MigrationsApplied[2], "0110_") || !strings.HasPrefix(res.MigrationsApplied[3], "0140_") {
-		t.Errorf("expected 0080+0081+0110+0140 roll-forward migrations, got %v", res.MigrationsApplied)
+	if len(res.MigrationsApplied) != 5 || !strings.HasPrefix(res.MigrationsApplied[0], "0080_") || !strings.HasPrefix(res.MigrationsApplied[1], "0081_") || !strings.HasPrefix(res.MigrationsApplied[2], "0110_") || !strings.HasPrefix(res.MigrationsApplied[3], "0140_") || !strings.HasPrefix(res.MigrationsApplied[4], "0160_") {
+		t.Errorf("expected 0080+0081+0110+0140+0160 roll-forward migrations, got %v", res.MigrationsApplied)
 	}
 	if res.SchemaVersionBefore >= res.SchemaVersionAfter {
 		t.Errorf("expected schema version advance: before=%q after=%q", res.SchemaVersionBefore, res.SchemaVersionAfter)
