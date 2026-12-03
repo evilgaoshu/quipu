@@ -1,6 +1,6 @@
 # Quipu
 
-> Local-first, auditable memory server and MCP/hook integration for AI coding agents (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, and generic `mcp`). Single static Go binary with SQLite storage, optional Qdrant vector index, Web UI, REST API, and OAuth/API-key auth.
+> Local-first, auditable memory server and MCP/hook integration for AI coding agents (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, and generic `mcp`). Single static Go binary with SQLite storage, optional Qdrant vector index, zero-key local subscription extraction, Web UI, REST API, and OAuth/API-key/stdio auth.
 
 > Chinese version: https://quipumem.com/llms-zh.txt
 
@@ -8,12 +8,12 @@ This file provides deterministic, non-interactive installation and verification 
 
 ## Safety & Execution Rules for Agents
 
-- **Ask before choosing credentials or remote exposure**: Never invent a permanent admin password silently without telling the user, unless leaving the default one-time temporary password behavior or reading user-supplied `$QUIPU_ADMIN_PASSWORD` / `--password-stdin`. Never enable non-loopback `--listen` without TLS and explicit user consent.
-- **Avoid hanging foreground processes**: `quipu serve` runs in the foreground on `127.0.0.1:7737` and will block an agent shell. Use `quipu service install` (systemd user unit on Linux / launchd agent on macOS) or an explicit background process manager, then verify with `quipu healthcheck`.
-- **Keep secrets out of git and argv**: Pass provider keys only via `QUIPU_INIT_API_KEY` (never CLI flags). Capture the `qp_...` key printed by `quipu install ... --create-agent` and instruct the user where to store `QUIPU_API_KEY`, and never commit `qp_` keys or passwords to version control.
-- **Preview harness edits when unsure**: `quipu install <harness>` supports `--dry-run` and automatically backs up modified files (`*.quipu-backup-<time>`).
+- **Ask before choosing credentials or remote exposure**: Never invent a permanent admin password silently without telling the user, unless skipping the Web password / leaving the default one-time temporary password behavior or reading user-supplied `$QUIPU_ADMIN_PASSWORD` / `--password-stdin`. Never enable non-loopback `--listen` without TLS and explicit user consent.
+- **Avoid hanging foreground processes**: `quipu serve` runs in the foreground on `127.0.0.1:7737` and will block an agent shell. Pass `--service` to `quipu init` (or run `quipu service install` separately) to register and start the background user service (systemd user unit on Linux / launchd agent on macOS), then verify with `quipu healthcheck`.
+- **Keep secrets out of git, harness configs, and argv**: Pass platform provider keys only via `QUIPU_INIT_API_KEY` (never CLI flags). On local setups, `quipu install claude-code` and `quipu install codex` store the auto-created agent key in `~/.quipu/client.toml` (mode `0600`) and use `quipu mcp stdio` + command hooks — no `qp_` key or `QUIPU_API_KEY` env var is written into harness or repo configs. For remote or `--mcp-auth key` setups, never commit `qp_` keys or passwords to version control. Never log or commit one-time ticket URLs printed by `quipu open`.
+- **Preview edits and imports before writing**: `quipu install <harness>` supports `--dry-run` and automatically backs up modified files (`*.quipu-backup-<time>`). `quipu bootstrap --dry-run` previews candidate memories from existing repo docs before writing.
 
-## Non-Interactive Installation Workflow
+## Non-Interactive Installation Workflow (Zero Extra API Keys, No Env Vars)
 
 ### 1. Install the binary (no root required)
 
@@ -25,23 +25,25 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v quipu
 ```
 
-Alternative with Go toolchain (CLI/server without embedded Web UI assets unless built with `make`):
+Alternative with Go toolchain (CLI/server without embedded Web UI assets unless built with `make web build`):
 
 ```sh
 go install github.com/evilgaoshu/quipu/cmd/quipu@latest
 ```
 
-### 2. Initialize data directory non-interactively
+### 2. Initialize & start the background service non-interactively
 
 `quipu init --non-interactive` is idempotent and safe to re-run (keeps existing files, users, projects, and provider settings).
 
-Minimal local setup without external LLM/embedding provider calls (lexical search + full store/inject works immediately):
+Recommended local zero-key setup — enables local subscription extraction (`--extractor auto`, Experimental: reuses the user's local `claude` / `codex` CLI for background extraction when no platform LLM is configured, and uses SQLite FTS5 keyword search without embeddings) and installs + starts the background user service (`--service`, Experimental: Linux `~/.config/systemd/user/quipu.service` or macOS `~/Library/LaunchAgents/com.quipumem.quipu.plist`):
 
 ```sh
-quipu init --non-interactive --provider none
+quipu init --non-interactive --provider none --extractor auto --service
 ```
 
-With user-supplied admin password (from env, never hardcoded) and OpenAI-compatible or Gemini provider:
+If running inside a container without systemd/launchd, omit `--service`, start `quipu serve -q` under your process supervisor, and wait for `quipu healthcheck` to exit `0`. You can also inspect or manage the service separately with `quipu service install --dry-run` / `quipu service install` / `quipu service uninstall`.
+
+Optional — with a user-supplied admin password and OpenAI-compatible or Gemini provider (from env, never hardcoded; when a platform LLM is configured, `extractor = "auto"` automatically uses server-side extraction):
 
 ```sh
 # Read QUIPU_ADMIN_PASSWORD and optional QUIPU_INIT_API_KEY from user environment:
@@ -49,8 +51,9 @@ quipu init --non-interactive \
   --temporary-password=false \
   --provider openai \
   --base-url https://api.openai.com/v1 \
-  --llm-model gpt-4o-mini \
-  --embedding-model text-embedding-3-small
+  --llm-model gpt-4.1-mini \
+  --embedding-model text-embedding-3-small \
+  --service
 ```
 
 Key `quipu init` flags and env vars:
@@ -59,42 +62,46 @@ Key `quipu init` flags and env vars:
 - `--password-stdin` / `QUIPU_ADMIN_PASSWORD` / `QUIPU_ADMIN_PASSWORD_FILE`
 - `--temporary-password=true|false` (env: `QUIPU_ADMIN_PASSWORD_TEMPORARY`, defaults to `true`)
 - `--provider <openai|gemini|none>` (env: `QUIPU_INIT_PROVIDER`)
+- `--extractor <server|auto|client>` (env: `QUIPU_INIT_EXTRACTOR`; `auto` uses local `claude`/`codex` CLI when no LLM provider is set; Experimental)
+- `--service` (env: `QUIPU_INIT_SERVICE`; install & start user background service via systemd/launchd; Experimental)
 - `--base-url` (env: `QUIPU_INIT_BASE_URL`), `--llm-model` (env: `QUIPU_INIT_LLM_MODEL`), `--embedding-model` (env: `QUIPU_INIT_EMBEDDING_MODEL`), `--embedding-dim`, `--skip-provider-test`
 - `QUIPU_INIT_API_KEY`: optional provider API key env var
 
-### 3. Start Quipu as a background service and check health
-
-Install and start the background user service (Linux systemd user unit `~/.config/systemd/user/quipu.service` or macOS launchd `~/Library/LaunchAgents/com.quipumem.quipu.plist`), then verify health:
-
-```sh
-quipu service install
-quipu healthcheck
-```
-
-Use `quipu service install --dry-run` to inspect unit/plist generation before writing. If running inside a container without systemd/launchd, start `quipu serve -q` under your process supervisor and wait for `quipu healthcheck` to exit `0`.
-
-### 4. Connect a coding harness
+### 3. Connect a coding harness (no env vars needed locally)
 
 Supported `<harness>` targets: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, `mcp`.
 
-Preview first, then install and create a dedicated agent key:
+On a local setup (local SQLite DB present), `quipu install <harness>` automatically creates a local agent if no key for that harness is saved yet, writes its key to `~/.quipu/client.toml` (mode `0600`), and for `claude-code` and `codex` configures MCP via `quipu mcp stdio` (Experimental) plus command hooks. Neither `--create-agent` nor `export QUIPU_API_KEY` is required.
+
+Preview first, then install:
 
 ```sh
-quipu install claude-code --create-agent --dry-run
-quipu install claude-code --create-agent
+quipu install claude-code --dry-run
+quipu install claude-code
 ```
 
-Useful `quipu install` flags:
-- `--create-agent`, `--agent-name <name>`, `--api-key <key>`
-- `--scope user|project`, `--project-dir <path>`
-- `--server <url>`: target remote/custom server (run `quipu login <url>` first when connecting to a remote server)
-- `--mcp-auth key|oauth` (supported on `claude-code`, `codex`, `gemini-cli`, `cursor`, `mcp`)
-- `--approve-writes`, `--no-trust-hooks` (for `codex`)
-- `--hook-mode auto|command|http` (for `claude-code`)
-- `--print` (print generic JSON snippet for `quipu install mcp --print`)
-- `--dry-run`: preview without writing files
+Replace `claude-code` with `codex` or `gemini-cli` as appropriate.
 
-Note: After `--create-agent`, export or configure `QUIPU_API_KEY=qp_...` in the user's shell/session if using API key auth instead of `--mcp-auth oauth`.
+Useful `quipu install` flags:
+- `--dry-run`: preview diff without writing files
+- `--scope user|project`, `--project-dir <path>`
+- `--mcp-auth auto|stdio|key|oauth`: defaults to `auto` (`quipu mcp stdio` for local `claude-code`/`codex`, `key` otherwise)
+- `--hook-mode auto|command|http` (for `claude-code`; defaults to `auto`, using command hooks reading `client.toml`)
+- `--server <url>`: target remote/custom server (run `quipu login <url>` first when connecting to a remote server)
+- `--create-agent`, `--agent-name <name>`, `--api-key <key>` (explicit agent creation or key override; required for `quipu install mcp --print` or explicit key rotation)
+- `--approve-writes`, `--no-trust-hooks` (for `codex`)
+- `--print` (print generic Streamable HTTP MCP JSON snippet via `quipu install mcp --print`)
+
+### 4. Optional: bootstrap initial memories from existing project docs
+
+Avoid starting with an empty database by importing existing repo conventions (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.claude/CLAUDE.md`, and Claude Code native project memory files; automatically strips Quipu-managed sync blocks, redacts secrets, and deduplicates):
+
+```sh
+quipu bootstrap --dry-run
+quipu bootstrap
+```
+
+Preview with `--dry-run` and confirm with the user before writing unless they asked you to import existing conventions. Supports `--project`, `--mode`, `--from-sessions`, and `--json`.
 
 ### 5. Verify installation end-to-end
 
@@ -105,10 +112,21 @@ quipu doctor
 quipu healthcheck
 ```
 
-`quipu doctor` checks configuration, data directory, SQLite database, backup status, retrieval, installed hooks, and server connectivity, exiting non-zero on failure.
+`quipu doctor` verifies the background service, server reachability, `~/.quipu/client.toml` API key authentication (confirming hooks and stdio MCP can reach the server), effective extractor mode (`auto` -> `client` or `server`), latest extraction run status, SQLite database, backups, retrieval, and installed hooks, exiting non-zero on failure.
+
+### 6. Open the local Web UI (optional, user-facing)
+
+When the user wants to inspect memories, injection logs, or reviews in the browser, tell them they can run:
+
+```sh
+quipu open
+```
+
+`quipu open` issues a single-use, 60-second-TTL localhost-only ticket (bound strictly to loopback with proxy headers rejected) and opens `http://127.0.0.1:7737/` in the default browser — even if the admin Web password was skipped during `quipu init`. Use `quipu open --no-browser` to print the URL only (e.g. over SSH), or `quipu open --path /injections` to jump to a specific page. Agents should not log or commit printed one-time ticket URLs.
 
 ## Documentation URLs
 
+- [Live Demo](https://demo.quipumem.com): Instant 1-click live console with 3-step guided tour (resets hourly)
 - [Quickstart](https://quipumem.com/docs/quickstart/): Interactive & non-interactive setup walkthrough
 - [Harness Setup](https://quipumem.com/docs/harness-setup/): Claude Code, Codex, Gemini CLI, Antigravity, Cursor, MCP details
 - [Configuration](https://quipumem.com/docs/configuration/): `QUIPU_*` environment variables and config schema

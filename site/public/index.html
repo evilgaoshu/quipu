@@ -70,12 +70,12 @@
           <h1 id="hero-title" data-i18n="hero.title">Memory your coding agents can account for.</h1>
           <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for coding agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it and permissioned per agent; every injection is logged with why it was chosen.</p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://demo.quipumem.com" data-i18n="hero.ctaDemo">Try live demo →</a>
-            <button type="button" class="btn" id="hero-copy-cli" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu serve&#10;quipu install claude-code --create-agent" data-i18n="hero.copyCli">Copy install CLI</button>
+            <a class="btn btn-primary" href="https://demo.quipumem.com" data-i18n="hero.ctaDemo">Enter live demo →</a>
+            <button type="button" class="btn" id="hero-copy-cli" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu install claude-code" data-i18n="hero.copyCli">Copy install CLI</button>
             <a class="btn" href="https://github.com/evilgaoshu/quipu" data-i18n="hero.ctaGithub">View on GitHub</a>
             <a class="btn" href="https://github.com/evilgaoshu/quipu/blob/main/docs/design.md" data-i18n="hero.ctaDesign">Read the design (Chinese)</a>
           </div>
-          <p class="hero-note demo-note" data-i18n="hero.demoNote">Demo login: <code>demo</code> / <code>quipu-demo</code> · seeded sample project, data resets every hour.</p>
+          <p class="hero-note demo-note" data-i18n="hero.demoNote">Instant 1-click access — no sign-up or password needed · seeded sample project with guided tour, resets hourly.</p>
         </div>
 
         <div class="hero-index-col">
@@ -90,18 +90,18 @@
                 <button type="button" class="term-tab is-active" id="term-tab-human" role="tab" aria-selected="true" aria-controls="term-panel-human" data-term-mode="human" data-i18n="term.tabHuman">Human CLI</button>
                 <button type="button" class="term-tab" id="term-tab-agent" role="tab" aria-selected="false" aria-controls="term-panel-agent" data-term-mode="agent" data-i18n="term.tabAgent">Hand to Agent</button>
               </div>
-              <button type="button" class="copy" id="term-copy-btn" data-copy-mode="human" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu serve&#10;quipu install claude-code --create-agent" data-i18n="copy">Copy</button>
+              <button type="button" class="copy" id="term-copy-btn" data-copy-mode="human" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu install claude-code" data-i18n="copy">Copy</button>
             </div>
             <div id="term-panel-human" class="term-panel" role="tabpanel" aria-labelledby="term-tab-human">
 <pre><code><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://quipumem.com/install.sh | sh
-<span class="prompt" aria-hidden="true">$ </span>quipu init &amp;&amp; quipu serve
-<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --create-agent</code></pre>
+<span class="prompt" aria-hidden="true">$ </span>quipu init
+<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code</code></pre>
             </div>
             <div id="term-panel-agent" class="term-panel" role="tabpanel" aria-labelledby="term-tab-agent" hidden>
-<pre class="term-prompt"><code data-i18n="hero.agentPrompt">Read https://quipumem.com/llms.txt and install Quipu locally for me: run install.sh, initialize with `quipu init --non-interactive --provider none`, start the background service (`quipu service install`), preview then connect my harness (`--create-agent --dry-run`), and verify with `quipu doctor`.</code></pre>
+<pre class="term-prompt"><code data-i18n="hero.agentPrompt">Read https://quipumem.com/llms.txt and install Quipu locally for me: run install.sh, initialize with `quipu init --non-interactive --provider none --extractor auto --service`, preview then connect my harness (`quipu install &lt;harness&gt; --dry-run` then `quipu install &lt;harness&gt;`), and verify with `quipu doctor`.</code></pre>
             </div>
           </div>
-          <p class="hero-note" data-i18n="hero.note">Installs a checksum-verified binary to <code>~/.local/bin</code> without root. Giving setup to an agent? Send it <a href="/llms.txt"><code>/llms.txt</code></a> (<a href="/llms-zh.txt">中文</a>) or see the <a href="#agent-install">agent guide</a> &amp; <a href="/docs/deploy/">deploy docs</a>.</p>
+          <p class="hero-note" data-i18n="hero.note"><strong>0 extra API keys · reuses your Claude Code / Codex subscription · local background service.</strong> Installs to <code>~/.local/bin</code> without root. Handing setup to an agent? Send <a href="/llms.txt"><code>/llms.txt</code></a> (<a href="/llms-zh.txt">中文</a>) or see the <a href="#agent-install">agent guide</a> &amp; <a href="/docs/deploy/">deploy docs</a>.</p>
         </div>
       </div>
 
@@ -232,13 +232,13 @@
       </article>
       <article class="feature">
         <span class="feature-mark" aria-hidden="true">05</span>
-        <h3 data-i18n="feat.f5">OpenAI-compatible and Gemini</h3>
-        <p data-i18n="feat.f5d">Bring your own models: any OpenAI-compatible endpoint or the native Gemini API, each with a configurable base URL. Every embedding records its provider, model and dimension.</p>
+        <h3 data-i18n="feat.f5">Zero-key local or bring your own model</h3>
+        <p data-i18n="feat.f5d">Reuse your local Claude Code / Codex subscription for zero-key background extraction, or plug in any OpenAI-compatible endpoint or the native Gemini API (each with a configurable base URL). Every embedding records its provider, model and dimension.</p>
       </article>
       <article class="feature">
         <span class="feature-mark" aria-hidden="true">06</span>
-        <h3 data-i18n="feat.f6">Hooks and MCP</h3>
-        <p data-i18n="feat.f6d">Hooks for Claude Code, Codex CLI and Gemini CLI drive injection and extraction, and Antigravity (preview, not yet tested on a real install) gets session-start injection and capture. Cursor and any other client (VS Code, Zed, Windsurf, ...) use MCP over Streamable HTTP for on-demand search. Hooks fail open — they never block you.</p>
+        <h3 data-i18n="feat.f6">Hooks and MCP, zero env vars</h3>
+        <p data-i18n="feat.f6d">Hooks for Claude Code, Codex CLI and Gemini CLI drive injection and extraction, with local <code>quipu mcp stdio</code> reading <code>~/.quipu/client.toml</code> so no API keys enter harness configs. Antigravity (preview) gets session-start injection and capture; Cursor and other clients use MCP over Streamable HTTP or OAuth. Hooks fail open — they never block you.</p>
       </article>
     </div>
 
@@ -262,7 +262,7 @@
   <div class="wrap">
     <p class="eyebrow" data-i18n="qs.eyebrow">Quickstart</p>
     <h2 id="qs-title" data-i18n="qs.title">From zero to remembered in five minutes.</h2>
-    <p class="section-lede" data-i18n="qs.lede">Run the interactive steps below yourself, or skip straight to the <a href="#agent-install">agent handoff block</a> and let your coding agent install and verify everything from <a href="/llms.txt"><code>/llms.txt</code></a>.</p>
+    <p class="section-lede" data-i18n="qs.lede"><strong>0 extra API keys · reuses your Claude Code / Codex subscription · local background service</strong> — no <code>QUIPU_API_KEY</code> export and no separate <code>quipu serve</code> terminal. Run the steps below yourself, or skip to the <a href="#agent-install">agent handoff block</a> (<a href="/llms.txt"><code>/llms.txt</code></a>).</p>
     <ol class="steps">
       <li>
         <h3 data-i18n="qs.s1">Get the binary</h3>
@@ -272,20 +272,21 @@
         <pre class="code-block"><code>go install github.com/evilgaoshu/quipu/cmd/quipu@latest</code></pre>
       </li>
       <li>
-        <h3 data-i18n="qs.s2">Initialise and start the server</h3>
-        <p data-i18n="qs.s2d"><code>init</code> creates the data directory (<code>~/.quipu/</code>), an admin user and a personal project, and asks for a Web login password and an optional model provider. <code>serve</code> runs the web console, REST API and MCP endpoint in one process, listening on localhost by default, and prints their addresses.</p>
-        <pre class="code-block"><code>quipu init
-quipu serve</code></pre>
+        <h3 data-i18n="qs.s2">Initialise &amp; start background service</h3>
+        <p data-i18n="qs.s2d"><code>init</code> creates <code>~/.quipu/</code>, enables local subscription extraction (<code>extractor = "auto"</code>, Experimental), and starts Quipu as a user background service (<code>systemd</code> on Linux, <code>launchd</code> on macOS). Press Enter through the prompts for zero-key setup — no separate <code>quipu serve</code> needed.</p>
+        <pre class="code-block"><code>quipu init</code></pre>
       </li>
       <li>
         <h3 data-i18n="qs.s3">Connect your harness</h3>
-        <p data-i18n="qs.s3d">Creates an agent with its own API key and installs the hooks and MCP configuration for Claude Code. Codex CLI, Gemini CLI, Antigravity and Cursor work the same way; <code>quipu install mcp --print</code> prints the snippet for other MCP clients. On another machine, <code>quipu login https://your-server</code> signs it in from the browser first.</p>
-        <pre class="code-block"><code>quipu install claude-code --create-agent
-export QUIPU_API_KEY=qp_...   <span class="prompt" data-i18n="qs.s3Comment"># the key it printed</span></code></pre>
+        <p data-i18n="qs.s3d">Auto-creates a local agent, saves its key in <code>~/.quipu/client.toml</code> (mode <code>0600</code>), and installs command hooks + <code>quipu mcp stdio</code> (Experimental) — no <code>--create-agent</code> and no <code>QUIPU_API_KEY</code> export needed. Codex CLI (<code>codex</code>) and Gemini CLI (<code>gemini-cli</code>) work the same way; another machine uses <code>quipu login &lt;url&gt;</code> first.</p>
+        <pre class="code-block"><code>quipu install claude-code</code></pre>
       </li>
       <li>
-        <h3 data-i18n="qs.s4">Optional: add a model</h3>
-        <p data-i18n="qs.s4d">An OpenAI-compatible or Gemini provider enables extraction and semantic search. Set it up in <code>quipu init</code>, in the Web UI settings, or with <code>QUIPU_*</code> environment variables. Without one, Quipu still stores, searches and injects memories.</p>
+        <h3 data-i18n="qs.s4">Bootstrap, inspect &amp; optional models</h3>
+        <p data-i18n="qs.s4d">Seed initial memories from existing <code>CLAUDE.md</code>, <code>AGENTS.md</code> or recent sessions with <code>quipu bootstrap</code>, open the local Web UI in one step with <code>quipu open</code>, and check health anytime with <code>quipu doctor</code>. Need server-side extraction or vector search later? Add an OpenAI-compatible or Gemini provider in Web settings.</p>
+        <pre class="code-block"><code>quipu bootstrap   <span class="prompt" data-i18n="qs.s4BootstrapComment"># import CLAUDE.md / AGENTS.md / sessions</span>
+quipu open        <span class="prompt" data-i18n="qs.s4OpenComment"># open local Web UI (localhost ticket)</span>
+quipu doctor      <span class="prompt" data-i18n="qs.s4DoctorComment"># verify service, hooks &amp; extractor</span></code></pre>
       </li>
     </ol>
     <div class="agent-handoff" id="agent-install" aria-labelledby="qs-agent-title">
@@ -299,7 +300,7 @@ export QUIPU_API_KEY=qp_...   <span class="prompt" data-i18n="qs.s3Comment"># th
       <div class="agent-handoff-grid">
         <div class="agent-handoff-col">
           <p class="agent-col-kicker" data-i18n="qs.agentPromptLabel">01 / Prompt for Claude Code, Codex, Gemini CLI or Cursor</p>
-          <p class="agent-col-desc" data-i18n="qs.agentPromptDesc">Paste this into your coding agent. It points to our machine-readable spec, skips interactive TTY prompts, installs the background user service and verifies the setup with <code>quipu doctor</code>.</p>
+          <p class="agent-col-desc" data-i18n="qs.agentPromptDesc">Paste this into your coding agent. It reads our machine-readable spec, runs non-interactively with zero extra API keys (<code>--extractor auto --service</code>), wires no-env stdio MCP + command hooks, and verifies with <code>quipu doctor</code>.</p>
           <div class="terminal agent-prompt-box" role="group" aria-labelledby="qs-prompt-bar">
             <div class="terminal-bar">
               <span id="qs-prompt-bar" class="terminal-title" data-i18n="qs.promptBar">Agent handoff prompt</span>
@@ -307,32 +308,31 @@ export QUIPU_API_KEY=qp_...   <span class="prompt" data-i18n="qs.s3Comment"># th
             </div>
 <pre class="term-prompt"><code id="qs-agent-prompt-code" data-i18n="qs.agentPromptBody">Read https://quipumem.com/llms.txt and set up Quipu locally for me:
 1. Install via install.sh and prepend ~/.local/bin to PATH if missing.
-2. Run `quipu init --non-interactive --provider none` (ask me first if you need a fixed admin password or model API key).
-3. Start the user service in the background with `quipu service install` (never block on foreground `quipu serve`).
-4. Preview with `--dry-run`, then run `quipu install &lt;harness&gt; --create-agent` for my harness without committing any `qp_` key.
-5. Verify with `quipu doctor` and `quipu healthcheck`, then report status and the local Web UI URL.</code></pre>
+2. Run `quipu init --non-interactive --provider none --extractor auto --service` (ask me first if I want a platform LLM/embedding provider or fixed Web password).
+3. Preview with `quipu install &lt;harness&gt; --dry-run`, then run `quipu install &lt;harness&gt;` for my harness (auto-creates local agent in ~/.quipu/client.toml; never commit any `qp_` key).
+4. Optionally preview existing repo conventions with `quipu bootstrap --dry-run` (ask before importing).
+5. Verify with `quipu doctor` and `quipu healthcheck`, then report status (and tell me I can run `quipu open` to open the local Web UI).</code></pre>
           </div>
         </div>
         <div class="agent-handoff-col">
           <p class="agent-col-kicker" data-i18n="qs.agentRunbookLabel">02 / Non-interactive runbook for agents &amp; CI</p>
-          <p class="agent-col-desc" data-i18n="qs.agentRunbookDesc">Avoid stdin prompts and foreground server hangs. Pass credentials via environment variables and check diagnostics before finishing.</p>
+          <p class="agent-col-desc" data-i18n="qs.agentRunbookDesc">Zero stdin prompts, zero foreground hangs, and zero API-key env vars in harness configs. Check diagnostics before finishing.</p>
           <div class="terminal agent-cli-box" role="group" aria-labelledby="qs-cli-bar">
             <div class="terminal-bar">
               <span id="qs-cli-bar" class="terminal-title" data-i18n="qs.cliBar">Non-interactive shell</span>
-              <button type="button" class="copy" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;export PATH=&quot;$HOME/.local/bin:$PATH&quot;&#10;quipu init --non-interactive --provider none&#10;quipu service install&#10;quipu install claude-code --create-agent --dry-run&#10;quipu install claude-code --create-agent&#10;quipu doctor &amp;&amp; quipu healthcheck" data-i18n="copy">Copy</button>
+              <button type="button" class="copy" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;export PATH=&quot;$HOME/.local/bin:$PATH&quot;&#10;quipu init --non-interactive --provider none --extractor auto --service&#10;quipu install claude-code --dry-run&#10;quipu install claude-code&#10;quipu doctor &amp;&amp; quipu healthcheck" data-i18n="copy">Copy</button>
             </div>
 <pre><code><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://quipumem.com/install.sh | sh
 <span class="prompt" aria-hidden="true">$ </span>export PATH="$HOME/.local/bin:$PATH"
-<span class="prompt" aria-hidden="true">$ </span>quipu init --non-interactive --provider none
-<span class="prompt" aria-hidden="true">$ </span>quipu service install
-<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --create-agent --dry-run
-<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --create-agent
+<span class="prompt" aria-hidden="true">$ </span>quipu init --non-interactive --provider none --extractor auto --service
+<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code --dry-run
+<span class="prompt" aria-hidden="true">$ </span>quipu install claude-code
 <span class="prompt" aria-hidden="true">$ </span>quipu doctor &amp;&amp; quipu healthcheck</code></pre>
           </div>
           <ul class="agent-rules">
             <li data-i18n="qs.rule1"><span class="rule-k">PATH</span><span><code>install.sh</code> does not edit rc files; prepend <code>~/.local/bin</code> explicitly.</span></li>
-            <li data-i18n="qs.rule2"><span class="rule-k">SERVICE</span><span>Use <code>--non-interactive</code> and <code>quipu service install</code> so shells never hang on stdin or <code>serve</code>.</span></li>
-            <li data-i18n="qs.rule3"><span class="rule-k">SECRETS</span><span>Pass passwords or keys via <code>QUIPU_ADMIN_PASSWORD</code> / <code>QUIPU_INIT_API_KEY</code>; keep <code>qp_...</code> out of git.</span></li>
+            <li data-i18n="qs.rule2"><span class="rule-k">ZERO-KEY</span><span><code>--provider none --extractor auto --service</code> installs the background service and reuses your local <code>claude</code> / <code>codex</code> CLI.</span></li>
+            <li data-i18n="qs.rule3"><span class="rule-k">NO ENV</span><span>Local installs use <code>quipu mcp stdio</code> + <code>~/.quipu/client.toml</code> (<code>0600</code>) — no <code>QUIPU_API_KEY</code> in harness configs or git.</span></li>
           </ul>
         </div>
       </div>
@@ -422,7 +422,7 @@ export QUIPU_API_KEY=qp_...   <span class="prompt" data-i18n="qs.s3Comment"># th
     <h2 id="open-title" data-i18n="open.title">Built in the open.</h2>
     <p data-i18n="open.desc">Quipu is Apache-2.0 licensed. Read the design, follow the roadmap, open an issue with your own memory horror stories.</p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="https://demo.quipumem.com" data-i18n="hero.ctaDemo">Try live demo →</a>
+      <a class="btn btn-primary" href="https://demo.quipumem.com" data-i18n="hero.ctaDemo">Enter live demo →</a>
       <a class="btn" href="https://github.com/evilgaoshu/quipu" data-i18n="open.repo">github.com/evilgaoshu/quipu</a>
       <a class="btn" href="https://github.com/evilgaoshu/quipu/issues" data-i18n="open.issues">Issues</a>
       <a class="btn" href="https://github.com/evilgaoshu/quipu/blob/main/docs/roadmap.md" data-i18n="open.roadmap">Roadmap (Chinese)</a>

@@ -181,10 +181,10 @@ main() {
       say ""
       ;;
   esac
-  say "Next steps:"
-  say "  $quipu init                          # data directory, admin user, optional model provider"
-  say "  $quipu serve                         # Web UI, REST API and MCP on http://127.0.0.1:7737"
-  say "  $quipu install claude-code --create-agent"
+  say "Next steps (0 extra API keys, no QUIPU_API_KEY export needed):"
+  say "  $quipu init                          # initialize ~/.quipu, local extraction & background service"
+  say "  $quipu install claude-code           # connect Claude Code (or codex / gemini-cli)"
+  say "  $quipu doctor                        # verify service, hooks, stdio MCP & extractor"
   say ""
   say "Docs: https://github.com/$REPO#quickstart"
 }

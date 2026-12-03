@@ -261,6 +261,7 @@ h1 { font-size: clamp(2rem, 3.6vw, 3.05rem); line-height: 1.1; margin: 0 0 14px;
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn-primary:hover { background: var(--secondary); border-color: var(--secondary); color: var(--on-accent); }
 .hero-note { font-size: .82rem; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
+.hero-note strong, .section-lede strong { color: var(--text); font-weight: 500; }
 .demo-note { margin-top: 12px; }
 
 /* Sparse Upper-Right Specimen Index */
