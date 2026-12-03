@@ -50,6 +50,9 @@ print(json.dumps({
 		t.Fatal(err)
 	}
 	t.Setenv("CAPTURE_OUT", captureFile)
+	// Point CLAUDE_CONFIG_DIR to an isolated dir so host ~/.claude/settings.json
+	// does not leak into this test.
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "empty-claude-cfg"))
 
 	r := &ClaudeRunner{Bin: fakeBin}
 	res, err := r.Run(context.Background(), RunRequest{
@@ -91,13 +94,21 @@ print(json.dumps({
 		t.Fatalf("isolation files: settings=%q mcp=%q", capRec.Settings, capRec.MCP)
 	}
 	joined := strings.Join(capRec.Args, " ")
-	for _, want := range []string{"-p", "--model haiku", "--output-format json", "--strict-mcp-config", "--system-prompt SYSTEM PROMPT"} {
+	for _, want := range []string{"-p", "--model haiku", "--output-format json", "--setting-sources project", "--strict-mcp-config", "--system-prompt SYSTEM PROMPT"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q missing %q", joined, want)
 		}
 	}
-	if strings.Contains(joined, "--setting-sources") {
-		t.Fatalf("args %q should not pass --setting-sources (drops ~/.claude/settings.json auth)", joined)
+	// Verify --tools "" is passed as two separate arguments.
+	foundTools := false
+	for i := 0; i+1 < len(capRec.Args); i++ {
+		if capRec.Args[i] == "--tools" && capRec.Args[i+1] == "" {
+			foundTools = true
+			break
+		}
+	}
+	if !foundTools {
+		t.Fatalf("args %q missing separate --tools \"\" arguments", capRec.Args)
 	}
 }
 

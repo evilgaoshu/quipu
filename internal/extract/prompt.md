@@ -41,6 +41,10 @@ What NOT to extract:
 - Things the agent merely tried, or decisions that were reversed later in the same session (keep only the final one).
 - Code snippets, full SQL/DDL, stack traces, long command output.
 - Generic programming knowledge any competent engineer knows, unless the session shows it bit this repo.
+- Standard framework/tool default commands with no repo-specific gotcha (e.g. plain `npm run build`, `vite build`,
+  `make test`).
+- Over-generalized scope: if a rule, config, or workaround only applies to a specific subdirectory or package,
+  scope it to that exact subpath instead of generalizing it to the entire repository.
 - Secrets of any kind: API keys, tokens, passwords, connection strings with credentials, private keys.
   Never copy a secret value into content OR evidence. You may record that a secret exists and where it is
   managed (e.g. "credentials live in 1Password"), never the value.
@@ -65,9 +69,11 @@ Rules for each memory:
   replaced by [REDACTED].
 - Existing memories are given with ids. If the session shows an existing memory is now wrong or outdated,
   emit op "update" with target_id set to that id and the corrected full content, and put the id in
-  conflicts_with. If an existing memory is simply obsolete with no replacement, emit op "archive". Do not
-  re-add facts that existing memories already state correctly. Never touch existing memories the session does
-  not contradict.
+  conflicts_with. If new information only adds an exit code, flag, edge case, or rephrasing to an existing
+  memory, you MUST emit op "update" with target_id set to that id (merging the detail into the full content)
+  rather than creating a near-duplicate memory with op "add". If an existing memory is simply obsolete with no
+  replacement, emit op "archive". Do not re-add facts that existing memories already state correctly. Never
+  touch existing memories that the session neither contradicts nor refines.
 - It is fine, and common, to return an empty list.
 
 Output: a single JSON object, no prose, no markdown fences:
