@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, Loading, PageHeader, Section } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelBindingType, labelProjectKind } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -95,7 +96,7 @@ function ProjectDetail({ project }: { project: ProjectWithPerms }) {
         }
       >
         <div className="badges">
-          <Badge tone="brown">{t(`projectKind.${project.kind}`)}</Badge>
+          <Badge tone="brown">{labelProjectKind(t, project.kind)}</Badge>
           {project.team_id ? (
             <Link to={`/teams/${project.team_id}`} className="small">
               {t('project.openTeam')}
@@ -369,7 +370,7 @@ function BindingsSection({ projectId, disabled }: { projectId: string; disabled:
         <ul className="bindings">
           {bindings.data.map((b) => (
             <li key={b.id}>
-              <Badge tone={b.type === 'git_remote' ? 'indigo' : 'ochre'}>{t(`binding.type.${b.type}`)}</Badge>
+              <Badge tone={b.type === 'git_remote' ? 'indigo' : 'ochre'}>{labelBindingType(t, b.type)}</Badge>
               <span className="mono">{b.pattern}</span>
               {!disabled ? (
                 <button

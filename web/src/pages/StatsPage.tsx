@@ -22,6 +22,7 @@ import {
 import { BarList, LineChart, Meter, StatTile, useFormatters } from '../components/charts'
 import { Badge, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Section, StatusBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
+import { labelDecayMode, labelExtractionAction, labelProjectKind } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -277,7 +278,7 @@ function OverviewSection({ d }: { d: StatsOverview }) {
                     <th scope="row" className="cell-name">
                       <Link to={`/projects/${p.id}`}>{p.name}</Link>
                       <div className="badges">
-                        <Badge tone="brown">{t(`projectKind.${p.kind}`)}</Badge>
+                        <Badge tone="brown">{labelProjectKind(t, p.kind)}</Badge>
                         {p.archived ? <Badge tone="muted">{t('projects.archived')}</Badge> : null}
                       </div>
                     </th>
@@ -290,7 +291,7 @@ function OverviewSection({ d }: { d: StatsOverview }) {
                     <td className="num">{p.pending_reviews ? <Link to="/reviews">{f.number(p.pending_reviews)}</Link> : '0'}</td>
                     <td className="nowrap">
                       <Link to={`/projects/${p.id}`} aria-label={t('stats.decaySettings', { project: p.name })}>
-                        {t(`decay.${p.decay}`)}
+                        {labelDecayMode(t, p.decay)}
                       </Link>
                       {p.decay !== 'off' ? <div className="muted small">{t('stats.decayDays', { n: p.decay_days })}</div> : null}
                     </td>
@@ -488,7 +489,7 @@ function UsageSection({ d, filtered }: { d: StatsUsage; filtered: boolean }) {
       </dl>
       <div className="stats-split">
         <Section title={t('stats.use.outcomes')} description={t('stats.use.outcomesHelp')}>
-          <BarList caption={t('stats.use.outcomes')} hideCaption rows={OUTCOMES.map((o) => ({ key: o, label: t(`run.action.${o}`), value: d.outcomes[o] ?? 0 }))} emptyText={t('stats.use.noRuns')} />
+          <BarList caption={t('stats.use.outcomes')} hideCaption rows={OUTCOMES.map((o) => ({ key: o, label: labelExtractionAction(t, o), value: d.outcomes[o] ?? 0 }))} emptyText={t('stats.use.noRuns')} />
         </Section>
         <Section title={t('stats.use.byModel')}>
           {d.extraction_by_model.length === 0 ? <p className="muted">{t('stats.use.noRuns')}</p> : <ModelTable rows={d.extraction_by_model} />}

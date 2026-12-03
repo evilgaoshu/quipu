@@ -11,7 +11,8 @@ import { InjectionHistory, RelationsPanel } from '../components/MemoryExtras'
 import { draftFrom, MemoryFields, validateDraft, type MemoryDraft } from '../components/MemoryFields'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, Field, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
-import { useI18n, type MessageKey } from '../i18n'
+import { useI18n } from '../i18n'
+import { labelByPrefix, labelVersionOp } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { actorDisplay, agentName, cleanScope, errorMessage, fieldError, isFieldError, shortCommit, shortId, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -718,7 +719,7 @@ function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }
                   <div className="tl-head">
                     <strong>{t('memory.version', { n: v.version })}</strong>
                     <Badge tone={v.op === 'archive' || v.op === 'delete' ? 'muted' : v.op === 'restore' ? 'indigo' : v.op === 'approve' || v.op === 'confirm' ? 'green' : v.op === 'reject' ? 'red' : 'brown'}>
-                      {t(`op.${v.op}`)}
+                      {labelVersionOp(t, v.op)}
                     </Badge>
                     {v.version === memory.version ? <Badge tone="green">{t('history.current')}</Badge> : null}
                     <span className="muted small">{actorDisplay(t, v.actor, v.actor_name, agents.data, me.data?.principal.user_id)}</span>
@@ -758,8 +759,8 @@ function History({ memory, canRestore }: { memory: Memory; canRestore: boolean }
                     <li key={f}>
                       {t('history.field', {
                         field: t(`filter.${f}`),
-                        from: t(`${f}.${a.snapshot[f]}` as MessageKey),
-                        to: t(`${f}.${b.snapshot[f]}` as MessageKey),
+                        from: labelByPrefix(t, f, a.snapshot[f]),
+                        to: labelByPrefix(t, f, b.snapshot[f]),
                       })}
                     </li>
                   ))}

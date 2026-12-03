@@ -7,15 +7,16 @@ import type { Memory, Review, ReviewStatus } from '../api/types'
 import { DiffView } from '../components/DiffView'
 import { useToast } from '../components/Toast'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Time } from '../components/ui'
-import { useI18n, type MessageKey } from '../i18n'
+import { useI18n } from '../i18n'
+import { labelReviewAction, labelReviewStatus } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { actorDisplay, actorLabel, errorMessage, summary } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
 
-const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', delete: 'red', restore: 'ochre' }
+const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', unarchive: 'ochre', delete: 'red', restore: 'ochre' }
 
 function ReviewCard({ review, projectName }: { review: Review; projectName: string }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
   const agents = useAgents()
@@ -55,7 +56,7 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
     onError: (e) => toast(errorMessage(t, e), 'error'),
   })
   const busy = approve.isPending || reject.isPending
-  const action = t(`review.action.${review.action}` as MessageKey)
+  const action = labelReviewAction(t, review.action)
   const headingId = useId()
   const p = review.proposed ?? {}
   const showsContent = review.action === 'add' || review.action === 'update' || review.action === 'restore'
@@ -95,12 +96,16 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
         <ul className="field-changes">
           {p.kind && current && p.kind !== current.kind ? (
             <li>
-              {t('filter.kind')}: <KindBadge kind={current.kind} /> → <KindBadge kind={p.kind} />
+              {t('filter.kind')}
+              {lang === 'zh' ? '：' : ': '}
+              <KindBadge kind={current.kind} /> → <KindBadge kind={p.kind} />
             </li>
           ) : null}
           {p.mode && current && p.mode !== current.mode ? (
             <li>
-              {t('filter.mode')}: <ModeBadge mode={current.mode} /> → <ModeBadge mode={p.mode} />
+              {t('filter.mode')}
+              {lang === 'zh' ? '：' : ': '}
+              <ModeBadge mode={current.mode} /> → <ModeBadge mode={p.mode} />
             </li>
           ) : null}
         </ul>
@@ -142,7 +147,7 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
       {decided ? (
         <div className={`decision decision-${review.status}`}>
           <Badge tone={review.status === 'approved' ? 'green' : review.status === 'rejected' ? 'red' : 'muted'} solid>
-            {t(`review.status.${review.status}`)}
+            {labelReviewStatus(t, review.status)}
           </Badge>{' '}
           <span className="small">
             {review.decided_by

@@ -204,7 +204,7 @@ describe('memory detail', () => {
     renderApp(`/memories/${m.id}`, { lang: 'zh' })
     const src = await screen.findByRole('region', { name: '来源' })
     expect(within(src).getByRole('link', { name: '查看会话' })).toHaveAttribute('href', `/injections/${testDB.sessions[1]!.id}`)
-    expect(within(src).getByText('Commit')).toBeInTheDocument()
+    expect(within(src).getByText('提交')).toBeInTheDocument()
     expect(within(src).getByText('原文摘录已按会话保留策略过期清理。')).toBeInTheDocument()
   })
 })

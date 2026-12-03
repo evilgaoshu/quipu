@@ -204,13 +204,13 @@ test('injection log, teams, invitations, users, import/export and audit against 
   await page.getByLabel('Action').fill('team.')
   await page.getByRole('button', { name: 'Apply' }).click()
   const audit = page.getByRole('table', { name: 'Audit log' })
-  await expect(audit.getByText('team.create').first()).toBeVisible()
-  await expect(audit.getByText('team.invite.create')).toBeVisible()
-  await expect(audit.getByText('memory.promote')).toBeHidden()
+  await expect(audit.getByText('Create team').first()).toBeVisible()
+  await expect(audit.getByText('Create invitation')).toBeVisible()
+  await expect(audit.getByText('Promote memory')).toBeHidden()
   await shot(page, '08-audit')
   await page.getByLabel('Action').fill('import')
   await page.getByRole('button', { name: 'Apply' }).click()
-  await expect(audit.getByText('import', { exact: true })).toBeVisible()
+  await expect(audit.getByText('Import', { exact: true })).toBeVisible()
 
   // ---- extraction (needs the LLM; reported when the run finished in time) ------------
   if (embedding) {

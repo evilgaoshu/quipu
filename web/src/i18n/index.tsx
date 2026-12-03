@@ -20,6 +20,10 @@ export function detectLang(): Lang {
   return /^zh\b/i.test(nav) ? 'zh' : 'en'
 }
 
+export function hasMessageKey(key: string): key is MessageKey {
+  return Object.prototype.hasOwnProperty.call(en, key)
+}
+
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
   const s = dictionaries[lang][key] ?? en[key] ?? key
   if (!vars) return s

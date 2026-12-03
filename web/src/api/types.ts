@@ -129,6 +129,15 @@ export interface DemoStatus {
   credentials?: DemoCredentials
 }
 
+// ---- health ---------------------------------------------------------------
+
+export interface HealthStatus {
+  status: string
+  version: string
+  api_version: string
+  db: string
+}
+
 // ---- common ---------------------------------------------------------------
 
 export interface Page<T> {

@@ -7,6 +7,7 @@ import type { ExportFormat, ImportFormat, ImportItemStatus, ImportOptions, Impor
 import { useToast } from '../components/Toast'
 import { Badge, ErrorState, PageHeader, Section } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
+import { labelImportFormat, labelImportStatus, labelProjectKind, labelRedactionType } from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { errorMessage, fieldError, isFieldError, saveBlob } from '../lib/util'
 import { useTitle } from '../lib/useTitle'
@@ -114,12 +115,14 @@ function ReportView({ report }: { report: ImportReport }) {
                   <tr key={`${it.line}-${i}`}>
                     <td className="num">{it.line}</td>
                     <td>
-                      <Badge tone={STATUS_TONE[it.status] ?? 'muted'}>{t(`io.status.${it.status}`)}</Badge>
+                      <Badge tone={STATUS_TONE[it.status] ?? 'muted'}>{labelImportStatus(t, it.status)}</Badge>
                     </td>
                     <td className="small">
                       {it.reason ? <span>{it.reason} </span> : null}
                       {it.external_id ? <span className="mono muted">{it.external_id} </span> : null}
-                      {it.redactions?.length ? <Badge tone="red">{t('run.redacted', { types: it.redactions.join(', ') })}</Badge> : null}
+                      {it.redactions?.length ? (
+                        <Badge tone="red">{t('run.redacted', { types: it.redactions.map((r) => labelRedactionType(t, r)).join(', ') })}</Badge>
+                      ) : null}
                       {!report.dry_run && it.memory_id && (it.status === 'created' || it.status === 'updated') ? (
                         <Link to={`/memories/${it.memory_id}`} className="mono">
                           {t('review.openMemory')}
@@ -242,7 +245,7 @@ function ImportSection() {
               <option value="">{t('io.targetFromFile')}</option>
               {writable.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({t(`projectKind.${p.kind}`)})
+                  {p.name} ({labelProjectKind(t, p.kind)})
                 </option>
               ))}
             </select>
@@ -273,7 +276,7 @@ function ImportSection() {
       {preview ? (
         <div className="io-report" aria-live="polite">
           <h3>{t('io.previewTitle', { name: file?.name ?? '' })}</h3>
-          <p className="muted small">{t('io.previewHelp', { format: preview.format })}</p>
+          <p className="muted small">{t('io.previewHelp', { format: labelImportFormat(t, preview.format) })}</p>
           <ReportView report={preview} />
           <div className="form-actions">
             <button type="button" className="btn btn-ghost" onClick={reset}>

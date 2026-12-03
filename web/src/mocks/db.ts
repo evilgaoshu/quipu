@@ -54,6 +54,8 @@ export interface MockDB {
   searchNotice?: string
   /** Demo mode configuration served by GET /v1/demo. */
   demo: DemoStatus
+  /** Server version served by GET /healthz (same normalized form as buildinfo.Version). */
+  version: string
   user: User
   projects: ProjectWithPerms[]
   settings: Record<string, ProjectSettings>
@@ -259,6 +261,7 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     reauthWindowMs: 10 * 60_000,
     failedReauths: 0,
     demo: { enabled: false },
+    version: '1.0.0',
     user: undefined as unknown as User,
     projects: [],
     settings: {},

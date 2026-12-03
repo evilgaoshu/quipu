@@ -5,6 +5,15 @@ import { useMemoriesByIds, useSession } from '../api/queries'
 import type { DroppedCandidate, ExtractionAction, ExtractionRun, Injection, InjectionItem, MemoryKind, MemoryStatus, SessionDetail } from '../api/types'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, Section, Time } from '../components/ui'
 import { useI18n } from '../i18n'
+import {
+  labelExtractionAction,
+  labelExtractionNote,
+  labelExtractionOp,
+  labelExtractionStatus,
+  labelHitVia,
+  labelRedactionType,
+  labelSearchMode,
+} from '../i18n/labels'
 import { useCurrentProject } from '../lib/currentProject'
 import { budgetSegments, explainItem, extraSignals } from '../lib/injection'
 import { shortCommit, summary } from '../lib/util'
@@ -247,7 +256,7 @@ function InjectionEntry({
           <span className="muted small">
             #{n} · <Time iso={inj.created_at} />
           </span>
-          {d.mode ? <Badge tone={d.mode === 'hybrid' ? 'indigo' : 'muted'}>{t(`search.mode.${d.mode}`)}</Badge> : null}
+          {d.mode ? <Badge tone={d.mode === 'hybrid' ? 'indigo' : 'muted'}>{labelSearchMode(t, d.mode)}</Badge> : null}
         </h3>
         {inj.query ? (
           <blockquote className="excerpt inj-query">
@@ -342,7 +351,7 @@ function BudgetBar({ inj }: { inj: Injection }) {
       </p>
       <div className="budget-bar" aria-hidden="true">
         {segments.map((s) => (
-          <span key={s.id} className={`seg seg-${s.mode}`} style={{ width: `${s.pct}%` }} title={`${s.tokens}`} />
+          <span key={s.id} className={`seg seg-${s.mode}`} style={{ width: `${s.pct}%` }} title={t('inj.tokens', { n: formatNumber(s.tokens) })} />
         ))}
       </div>
       <p className="budget-legend small muted" aria-hidden="true">
@@ -406,7 +415,7 @@ function InjectedMemory({
         <Badge tone="muted">{t('inj.tokens', { n: item.tokens })}</Badge>
         {hit ? (
           <Badge tone="green" title={t('hit.help')}>
-            {t(`hit.via.${hit.via}`)}
+            {labelHitVia(t, hit.via)}
           </Badge>
         ) : null}
         {project ? <span className="muted small">{project}</span> : null}
@@ -456,7 +465,7 @@ function RunCard({ run, lookup, projectName }: { run: ExtractionRun; lookup: Mem
     <article className="run" aria-labelledby={headingId}>
       <h3 className="run-head" id={headingId}>
         <Badge tone={run.status === 'ok' ? 'green' : run.status === 'failed' ? 'red' : 'muted'} solid>
-          {t(`run.status.${run.status}`)}
+          {labelExtractionStatus(t, run.status)}
         </Badge>
         <Time iso={run.created_at} />
         <span className="muted small">{t('run.range', { from: run.from_seq, to: run.to_seq })}</span>
@@ -492,8 +501,8 @@ function RunCard({ run, lookup, projectName }: { run: ExtractionRun; lookup: Mem
                 return (
                   <tr key={i}>
                     <td className="nowrap">
-                      <Badge tone={ACTION_TONE[r.action] ?? 'muted'}>{t(`run.action.${r.action}`)}</Badge>
-                      {r.op !== 'add' ? <div className="muted small">{t(`run.op.${r.op}`)}</div> : null}
+                      <Badge tone={ACTION_TONE[r.action] ?? 'muted'}>{labelExtractionAction(t, r.action)}</Badge>
+                      {r.op !== 'add' ? <div className="muted small">{labelExtractionOp(t, r.op)}</div> : null}
                     </td>
                     <td className="cell-content">
                       {r.memory_id && m !== 'missing' ? (
@@ -511,12 +520,14 @@ function RunCard({ run, lookup, projectName }: { run: ExtractionRun; lookup: Mem
                             {t('run.openReview')}
                           </Link>
                         ) : null}
-                        {r.redactions?.length ? <Badge tone="red">{t('run.redacted', { types: r.redactions.join(', ') })}</Badge> : null}
+                        {r.redactions?.length ? (
+                          <Badge tone="red">{t('run.redacted', { types: r.redactions.map((x) => labelRedactionType(t, x)).join(', ') })}</Badge>
+                        ) : null}
                       </div>
                     </td>
                     <td className="small">{projectName(r.project_id) ?? '—'}</td>
                     <td className="small">
-                      {r.note ? <div>{r.note}</div> : null}
+                      {r.note ? <div>{labelExtractionNote(t, r.note)}</div> : null}
                       {r.reason ? <div className="muted">{r.reason}</div> : null}
                     </td>
                   </tr>

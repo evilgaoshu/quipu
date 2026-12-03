@@ -9,6 +9,7 @@ import { Logo, Preferences } from '../components/Layout'
 import { useToast } from '../components/Toast'
 import { Badge, ErrorState, Field, Loading } from '../components/ui'
 import { useI18n } from '../i18n'
+import { labelRole } from '../i18n/labels'
 import { errorMessage, fieldError, isFieldError } from '../lib/util'
 import { ROLE_TONE } from './TeamsPage'
 
@@ -91,7 +92,7 @@ function InviteSummary({ p }: { p: InvitePreview }) {
       </dd>
       <dt>{t('member.role')}</dt>
       <dd>
-        <Badge tone={ROLE_TONE[p.role] ?? 'muted'}>{t(`role.${p.role}`)}</Badge> <span className="muted small">{t(`role.${p.role}.help`)}</span>
+        <Badge tone={ROLE_TONE[p.role] ?? 'muted'}>{labelRole(t, p.role)}</Badge> <span className="muted small">{t(`role.${p.role}.help`)}</span>
       </dd>
       {p.invited_by ? (
         <>
