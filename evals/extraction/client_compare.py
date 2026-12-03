@@ -34,9 +34,45 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Approximate per-million-token pricing (USD) for cost estimates.
 PRICING = {
     "gemini-4-hydrogen": (0.30, 2.50),
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-4-carbon": (1.25, 10.00),
     "haiku": (0.80, 4.00),
     "sonnet": (3.00, 15.00),
+    "codex": (2.00, 8.00),
 }
+
+
+def load_claude_proxy_env():
+    """Inherit ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN from ~/.claude/settings.json when not in os.environ."""
+    env = os.environ.copy()
+    env["QUIPU_HOOK_DISABLE"] = "1"
+    if not env.get("ANTHROPIC_AUTH_TOKEN") and not env.get("ANTHROPIC_API_KEY"):
+        cfg_path = os.path.expanduser("~/.claude/settings.json")
+        if os.path.exists(cfg_path):
+            try:
+                cfg = json.load(open(cfg_path, encoding="utf-8"))
+                for k in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+                    if cfg.get("env", {}).get(k) and not env.get(k):
+                        env[k] = str(cfg["env"][k])
+            except Exception:
+                pass
+    return env
+
+
+def parse_claude_envelope(stdout):
+    """Parse the final JSON envelope line from `claude -p --output-format json` stdout."""
+    text = stdout.strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+        raise
 
 
 def estimate_cost(model_key, in_tok, out_tok):
@@ -44,7 +80,7 @@ def estimate_cost(model_key, in_tok, out_tok):
     return (in_tok * pin + out_tok * pout) / 1_000_000.0
 
 
-def run_claude_headless(model, system, user, timeout=180):
+def run_claude_headless(model, system, user, timeout=180, disable_tools=False):
     with tempfile.TemporaryDirectory(prefix="quipu-eval-claude-") as tmp:
         settings_path = os.path.join(tmp, "settings.json")
         mcp_path = os.path.join(tmp, "mcp.json")
@@ -53,8 +89,7 @@ def run_claude_headless(model, system, user, timeout=180):
         with open(mcp_path, "w", encoding="utf-8") as f:
             f.write('{"mcpServers":{}}')
 
-        env = os.environ.copy()
-        env["QUIPU_HOOK_DISABLE"] = "1"
+        env = load_claude_proxy_env()
         cmd = [
             "claude", "-p",
             "--model", model,
@@ -65,12 +100,14 @@ def run_claude_headless(model, system, user, timeout=180):
             "--strict-mcp-config",
             "--mcp-config", mcp_path,
         ]
+        if disable_tools:
+            cmd.extend(["--tools", ""])
         t0 = time.time()
         proc = subprocess.run(cmd, input=user, text=True, capture_output=True, cwd=tmp, env=env, timeout=timeout)
         dt = time.time() - t0
         if proc.returncode != 0:
             raise RuntimeError(f"claude exit {proc.returncode}: {(proc.stderr or proc.stdout)[:400]}")
-        env_obj = json.loads(proc.stdout.strip())
+        env_obj = parse_claude_envelope(proc.stdout)
         if env_obj.get("is_error"):
             raise RuntimeError(env_obj.get("result") or "claude is_error=true")
         u = env_obj.get("usage") or {}
@@ -82,12 +119,62 @@ def run_claude_headless(model, system, user, timeout=180):
         return env_obj.get("result") or "", usage, dt
 
 
+def run_codex_headless(model, system, user, timeout=240):
+    import shutil
+    with tempfile.TemporaryDirectory(prefix="quipu-eval-codex-") as tmp:
+        chome = os.path.join(tmp, "codex-home")
+        os.makedirs(chome, mode=0o700)
+        src_auth = os.path.expanduser("~/.codex/auth.json")
+        if os.path.exists(src_auth):
+            shutil.copy2(src_auth, os.path.join(chome, "auth.json"))
+        with open(os.path.join(chome, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('# isolated eval config\nmodel_reasoning_effort = "low"\n')
+        env = os.environ.copy()
+        env["CODEX_HOME"] = chome
+        env["QUIPU_HOOK_DISABLE"] = "1"
+        cmd = ["codex", "exec", "--ephemeral", "--sandbox", "read-only", "--json", "--skip-git-repo-check"]
+        if model:
+            cmd.extend(["--model", model])
+        cmd.append("-")
+        prompt = f"SYSTEM INSTRUCTIONS:\n{system}\n\nUSER INPUT:\n{user}"
+        t0 = time.time()
+        proc = subprocess.run(cmd, input=prompt, text=True, capture_output=True, cwd=tmp, env=env, timeout=timeout)
+        dt = time.time() - t0
+        if proc.returncode != 0:
+            raise RuntimeError(f"codex exit {proc.returncode}: {(proc.stderr or proc.stdout)[:400]}")
+        text_parts = []
+        usage = {"input": 0, "output": 0, "cached_input": 0}
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "item.completed":
+                item = ev.get("item") or {}
+                if item.get("type") == "agent_message" and item.get("text"):
+                    text_parts.append(item["text"])
+            elif ev.get("type") == "turn.completed":
+                u = ev.get("usage") or {}
+                usage["input"] += u.get("input_tokens") or 0
+                usage["cached_input"] += u.get("cached_input_tokens") or 0
+                usage["output"] += u.get("output_tokens") or 0
+        return "\n".join(text_parts), usage, dt
+
+
 def load_real_sessions(root_dir, limit=5, max_chars=24000):
     """Load up to `limit` non-trivial real Claude Code JSONL transcripts (private, never written to repo)."""
-    pattern = os.path.join(os.path.expanduser(root_dir), "*", "*.jsonl")
-    paths = sorted(glob.glob(pattern), key=lambda p: os.path.getsize(p), reverse=True)
+    root = os.path.expanduser(root_dir)
+    paths = []
+    for dirpath, _, filenames in os.walk(root):
+        for fn in filenames:
+            if fn.endswith(".jsonl"):
+                paths.append(os.path.join(dirpath, fn))
+    paths.sort(key=lambda p: os.path.getsize(p), reverse=True)
     cases = []
-    for idx, p in enumerate(paths):
+    for p in paths:
         if len(cases) >= limit:
             break
         entries = []
@@ -193,6 +280,7 @@ def run_plan_b_experiment(model):
             f.write('{"mcpServers":{}}')
 
         prompt = "Remember: in this repo always run `make lint` before opening a PR. Acknowledge in one short sentence."
+        env = load_claude_proxy_env()
         for label, hooks_cfg in [("baseline", {"hooks": {}}), ("plan-b-stop-block", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"python3 {stop_hook}", "timeout": 5}]}]}})]:
             if os.path.exists(flag):
                 os.remove(flag)
@@ -204,11 +292,11 @@ def run_plan_b_experiment(model):
                 ["claude", "-p", prompt, "--model", model, "--output-format", "json",
                  "--setting-sources", "project", "--settings", settings_path,
                  "--strict-mcp-config", "--mcp-config", mcp_path],
-                capture_output=True, text=True, cwd=tmp, timeout=180,
+                capture_output=True, text=True, cwd=tmp, env=env, timeout=180,
             )
             dt = time.time() - t0
-            obj = json.loads(proc.stdout.strip())
-            print(f"PLAN-B {label}: turns={obj.get('num_turns')} duration={dt:.2f}s "
+            obj = parse_claude_envelope(proc.stdout)
+            print(f"PLAN-B {label}: is_error={obj.get('is_error')} turns={obj.get('num_turns')} duration={dt:.2f}s "
                   f"cost=${obj.get('total_cost_usd', 0):.4f} usage={obj.get('usage')}")
 
 
@@ -216,6 +304,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default="haiku,sonnet", help="comma-separated claude -p models")
     ap.add_argument("--include-server", action="store_true", help="also run server LLM (gemini-4-hydrogen via dev.env)")
+    ap.add_argument("--include-codex", action="store_true", help="also run local codex exec runner")
+    ap.add_argument("--codex-model", default="", help="optional model for codex exec")
+    ap.add_argument("--disable-tools", action="store_true", help="pass --tools \"\" to claude -p")
+    ap.add_argument("--skip-synthetic", action="store_true", help="skip evals/extraction/cases/*.json")
     ap.add_argument("--server-model", default=os.environ.get("QUIPU_TEST_LLM_MODEL", "gemini-4-hydrogen"))
     ap.add_argument("--real-sessions", default="", help="optional ~/.claude/projects dir (outputs stay outside repo)")
     ap.add_argument("--real-limit", type=int, default=5)
@@ -230,7 +322,7 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     system, template = load_prompt("prompt.md")
-    cases = [json.load(open(p, encoding="utf-8")) for p in sorted(glob.glob(os.path.join(HERE, "cases", "*.json")))]
+    cases = [] if args.skip_synthetic else [json.load(open(p, encoding="utf-8")) for p in sorted(glob.glob(os.path.join(HERE, "cases", "*.json")))]
     if args.real_sessions:
         real = load_real_sessions(args.real_sessions, limit=args.real_limit)
         print(f"Loaded {len(real)} private real session(s) from {args.real_sessions}")
@@ -248,10 +340,19 @@ def main():
     for m in [x.strip() for x in args.models.split(",") if x.strip()]:
         recs = run_suite(
             f"claude-{m}",
-            lambda s, u, model=m: run_claude_headless(model, s, u),
+            lambda s, u, model=m: run_claude_headless(model, s, u, disable_tools=args.disable_tools),
             cases, system, template, os.path.join(args.out_dir, f"client-eval-claude-{m}.jsonl"),
         )
         summarize(f"claude-{m}", m, recs)
+
+    if args.include_codex:
+        tag = f"codex-{args.codex_model or 'default'}"
+        recs = run_suite(
+            tag,
+            lambda s, u: run_codex_headless(args.codex_model, s, u),
+            cases, system, template, os.path.join(args.out_dir, f"client-eval-{tag}.jsonl"),
+        )
+        summarize(tag, "codex", recs)
 
 
 if __name__ == "__main__":

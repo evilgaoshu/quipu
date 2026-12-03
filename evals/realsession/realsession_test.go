@@ -282,3 +282,12 @@ func TestReplayEndToEndAndResume(t *testing.T) {
 		t.Fatalf("head-only mode unexpectedly kept trailing SQLITE_BUSY in prompt")
 	}
 }
+
+func TestProjectFromPathWindows(t *testing.T) {
+	if got := projectFromPath(`C:\Users\dev\Documents\github\teich`); got != "teich" {
+		t.Fatalf("projectFromPath(windows) = %q, want %q", got, "teich")
+	}
+	if got := projectFromPath(`D:\work\my-repo\sub`); got != "my-repo" {
+		t.Fatalf("projectFromPath(windows work) = %q, want %q", got, "my-repo")
+	}
+}
