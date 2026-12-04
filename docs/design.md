@@ -382,9 +382,9 @@ SessionEnd ──（结束会话）───────────────
 | 记忆投毒检测 | 提炼 prompt v2 明确约束忽略会话里的提示注入/越权指令；脱敏后再由 `internal/poison` 规则扫描，命中时按 Project 的 `poison_defense`（默认 `review`）强制进审核队列并记录在 `extraction_runs.results[].poison_flags` 与审计日志中（见 10.4） |
 | 目标 Project | `target=personal` → `personal_project_id`，`project` → `project_id`；该 Project `extraction=off`、已归档或没有写权限时跳过。仓库知识自动加 `scope.repos=[当前仓库]`，即使落在全局 Project 里也只注入到这个仓库 |
 | 完全重复 | 同一 Project 内内容哈希相同的 active/pending 记忆 → `duplicate`，不写 |
-| 近重复 | 向量余弦 ≥ `[capture] dedupe_threshold`（0.92）→ `duplicate`；没有 embedding 时用 FTS 候选的词 Jaccard ≥ 0.8 |
+| 近重复 | 向量余弦 ≥ `[capture] dedupe_threshold`（0.92；无 embedding 时用 FTS 候选的词 Jaccard ≥ 0.8）且内容哈希不同时，比较新旧文本的实质记号（数字与单位、版本号、反引号内的代码/命令/路径/标识符、`--flag`/短选项、中英文否定极性、显式路径/URL 及常见开发工具名）：任一项不同则不丢弃，改为针对该记忆生成 `update` 审核提议（理由注明 `material change vs m:<id> (similarity x.xx)`）；实质记号完全相同才判为 `duplicate` |
 | 疑似矛盾 | 与已有记忆相似度 ≥ `conflict_threshold`（0.85；无 embedding 时 Jaccard ≥ 0.5）而 LLM 没标 `conflicts_with`，或 LLM 标了 `conflicts_with` → 新记忆强制进审核队列，理由里写明 `possible conflict with m:…` |
-| `op=update` / `archive` | 生成对已有记忆的修改提议进审核队列（`MemoryService.Propose`），**从不直接改**，不论 trust |
+| `op=update` / `archive` | 生成对已有记忆的修改提议进审核队列（`MemoryService.Propose`），**从不直接改**，不论 trust。`op=update` 漏填 `target_id` 时先做一次最近邻检索：相似度 ≥ `conflict_threshold`（无 embedding 时 Jaccard ≥ 0.5）则推断为对该记忆的 `update` 提议（理由注明 `target inferred from nearest m:<id>`），否则降级按 `add` 处理；`op=archive` 漏填 `target_id` 时仍跳过不处理 |
 | `mode=pinned` | 一律存为 `auto`，理由里标 `suggested pinned`，由人在审核页决定 |
 | Project 策略 | `extraction=review` 全部进审核；`on` 时以 agent 身份写入（`trust=agent`），仍遵守 `agent_write_review`；对 `trust=human` 记忆的修改一律进审核 |
 | 来源 | `source` 填 agent、会话、harness、repo、branch、cwd、`excerpt`（脱敏后的 evidence） |

@@ -55,13 +55,35 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	if pr.TargetID != nil {
 		targetID = strings.TrimPrefix(strings.TrimSpace(*pr.TargetID), "m:")
 	}
+	var (
+		resolvedDest   string
+		resolvedTarget *target
+		nearestDone    bool
+		nearestMem     *domain.Memory
+		nearestScore   float64
+		nearestMode    string
+	)
 	switch op {
 	case "update", "archive":
 		if targetID == "" {
 			if op == "archive" || content == "" {
 				return skip(out, "no target_id")
 			}
-			op, out.Op = "add", "add" // an update without a target is a new memory
+			resolvedDest, resolvedTarget = resolveTarget(targets, pr.Target)
+			if resolvedTarget != nil {
+				nearestMem, nearestScore, nearestMode = x.nearest(ctx, resolvedTarget.project.ID, content)
+				nearestDone = true
+				if nearestMem != nil {
+					_, conflictAt := x.thresholds(nearestMode)
+					if nearestScore >= conflictAt {
+						note := fmt.Sprintf("target inferred from nearest m:%s", nearestMem.ID)
+						out.Reason = appendNote(out.Reason, note)
+						out.Note = note
+						return x.propose(ctx, p, sess, targets, out, "update", nearestMem.ID, content)
+					}
+				}
+			}
+			op, out.Op = "add", "add" // no close neighbour: fall back to a new memory
 			break
 		}
 		return x.propose(ctx, p, sess, targets, out, op, targetID, content)
@@ -91,17 +113,9 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	}
 	out.Kind, out.Mode = string(kind), string(mode)
 
-	dest := "project"
-	if strings.EqualFold(strings.TrimSpace(pr.Target), "personal") {
-		dest = "personal"
-	}
-	t := targets[dest]
-	if t == nil {
-		if dest == "personal" {
-			t = targets["project"]
-		} else {
-			t = targets["personal"]
-		}
+	dest, t := resolvedDest, resolvedTarget
+	if dest == "" {
+		dest, t = resolveTarget(targets, pr.Target)
 	}
 	if t == nil {
 		return skip(out, "no writable project with extraction enabled for target "+dest)
@@ -109,7 +123,8 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	out.ProjectID = t.project.ID
 
 	// Exact duplicate.
-	if ms, err := x.st.FindMemoryByHash(ctx, t.project.ID, domain.ContentHash(content)); err == nil {
+	contentHash := domain.ContentHash(content)
+	if ms, err := x.st.FindMemoryByHash(ctx, t.project.ID, contentHash); err == nil {
 		for _, m := range ms {
 			if m.Status == domain.StatusActive || m.Status == domain.StatusPending {
 				out.Action, out.MemoryID, out.Note = ActDuplicate, m.ID, "identical memory exists"
@@ -124,13 +139,20 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	// conflicts with are superseded once a person approves it; a memory
 	// that is only similar is linked as related.
 	var supersedes, related []string
-	if nb, score, smode := x.nearest(ctx, t.project.ID, content); nb != nil {
-		dupAt, conflictAt := x.cfg.DedupeThreshold, x.cfg.ConflictThreshold
-		if smode == search.ModeKeyword {
-			dupAt, conflictAt = keywordDuplicate, keywordConflict
-		}
+	if !nearestDone {
+		nearestMem, nearestScore, nearestMode = x.nearest(ctx, t.project.ID, content)
+	}
+	if nb, score, smode := nearestMem, nearestScore, nearestMode; nb != nil {
+		dupAt, conflictAt := x.thresholds(smode)
 		switch {
 		case score >= dupAt:
+			if contentHash != nb.ContentHash && hasMaterialChange(nb.Content, content) {
+				out.Op = "update"
+				note := fmt.Sprintf("material change vs m:%s (similarity %.2f)", nb.ID, score)
+				out.Reason = appendNote(out.Reason, note)
+				out.Note = note
+				return x.propose(ctx, p, sess, targets, out, "update", nb.ID, content)
+			}
 			out.Action, out.MemoryID = ActDuplicate, nb.ID
 			out.Note = fmt.Sprintf("near-duplicate of m:%s (similarity %.2f)", nb.ID, score)
 			return out
@@ -243,7 +265,12 @@ func (x *Extractor) propose(ctx context.Context, p *domain.Principal, sess *stor
 	out.ReviewID = res.Review.ID
 	if len(res.PoisonFlags) > 0 {
 		out.PoisonFlags = res.PoisonFlags
-		out.Note = "suspected poisoning (" + strings.Join(res.PoisonFlags, ", ") + ")"
+		pnote := "suspected poisoning (" + strings.Join(res.PoisonFlags, ", ") + ")"
+		if out.Note != "" {
+			out.Note += "; " + pnote
+		} else {
+			out.Note = pnote
+		}
 	}
 	if op == "archive" {
 		out.Action = ActArchiveProposed
@@ -251,6 +278,36 @@ func (x *Extractor) propose(ctx context.Context, p *domain.Principal, sess *stor
 		out.Action = ActUpdateProposed
 	}
 	return out
+}
+
+func (x *Extractor) thresholds(smode string) (dupAt, conflictAt float64) {
+	if smode == search.ModeKeyword {
+		return keywordDuplicate, keywordConflict
+	}
+	return x.cfg.DedupeThreshold, x.cfg.ConflictThreshold
+}
+
+func resolveTarget(targets map[string]*target, raw string) (string, *target) {
+	dest := "project"
+	if strings.EqualFold(strings.TrimSpace(raw), "personal") {
+		dest = "personal"
+	}
+	t := targets[dest]
+	if t == nil {
+		if dest == "personal" {
+			t = targets["project"]
+		} else {
+			t = targets["personal"]
+		}
+	}
+	return dest, t
+}
+
+func appendNote(reason, note string) string {
+	if note == "" {
+		return reason
+	}
+	return strings.TrimSpace(reason + " [" + note + "]")
 }
 
 // nearest returns the most similar active memory in the project, its

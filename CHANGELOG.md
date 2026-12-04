@@ -23,6 +23,10 @@ Thanks to everyone who contributed to this release: @alice (bug reports, docs), 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Extraction deduplication safety & missing-target update inference** (#87): near-duplicate extracted memories (similarity ≥ `dedupe_threshold` with a different content hash) now compare material tokens (numbers/units, versions, backtick code/commands/paths, CLI flags, EN/ZH negation polarity, explicit paths/URLs, and developer tool names) and route material changes to human review as `update` proposals instead of silently dropping them as duplicates; `op="update"` proposals missing `target_id` now infer the nearest memory at or above `conflict_threshold` as an `update` proposal before falling back to `add`, across both server-side and client-side extraction.
+
 ## [1.0.1] - 2026-12-04
 
 Patch and onboarding release following 1.0.0: zero-key local setup, client-side
