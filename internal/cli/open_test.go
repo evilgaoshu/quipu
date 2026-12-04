@@ -180,6 +180,45 @@ func TestOpenCommandErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects non-loopback server.listen", func(t *testing.T) {
+		t.Setenv("QUIPU_LISTEN", "0.0.0.0:7737")
+		out.Reset()
+		errOut.Reset()
+		code := Execute(context.Background(), []string{"--home", home, "open", "--no-browser"}, &out, &errOut)
+		if code == 0 {
+			t.Fatalf("expected non-zero exit for non-loopback listen, got stdout=%q", out.String())
+		}
+		if !strings.Contains(errOut.String(), "loopback") {
+			t.Errorf("expected loopback error, got %q", errOut.String())
+		}
+	})
+
+	t.Run("rejects remote server.public_url (reverse proxy mode)", func(t *testing.T) {
+		t.Setenv("QUIPU_PUBLIC_URL", "https://quipu.example.com")
+		out.Reset()
+		errOut.Reset()
+		code := Execute(context.Background(), []string{"--home", home, "open", "--no-browser"}, &out, &errOut)
+		if code == 0 {
+			t.Fatalf("expected non-zero exit for remote public_url, got stdout=%q", out.String())
+		}
+		if !strings.Contains(errOut.String(), "public_url") {
+			t.Errorf("expected public_url error, got %q", errOut.String())
+		}
+	})
+
+	t.Run("rejects loopback in server.trusted_proxies", func(t *testing.T) {
+		t.Setenv("QUIPU_TRUSTED_PROXIES", "127.0.0.1,::1")
+		out.Reset()
+		errOut.Reset()
+		code := Execute(context.Background(), []string{"--home", home, "open", "--no-browser"}, &out, &errOut)
+		if code == 0 {
+			t.Fatalf("expected non-zero exit for loopback trusted proxy, got stdout=%q", out.String())
+		}
+		if !strings.Contains(errOut.String(), "trusted_proxies") {
+			t.Errorf("expected trusted_proxies error, got %q", errOut.String())
+		}
+	})
+
 	t.Run("rejects unsafe --path", func(t *testing.T) {
 		out.Reset()
 		errOut.Reset()

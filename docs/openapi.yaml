@@ -168,14 +168,17 @@ paths:
       operationId: loginLocalTicket
       summary: Sign in with a one-time loopback ticket from `quipu open`
       description: |
-        Public, strictly restricted to direct loopback connections
-        (`127.0.0.1` or `::1`) with no proxy forwarding headers
-        (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`, etc.; otherwise
-        403 `forbidden`). Same Content-Type (`application/json`) and
-        same-origin rules as `POST /v1/auth/login`. Atomically verifies and
-        consumes a short-lived (<= 60s), single-use ticket issued by
-        `quipu open`, sets the `quipu_session` cookie, and records an
-        `auth.local_ticket_login` audit entry.
+        Public, strictly restricted to loopback-only local instances
+        (`server.listen` on loopback, no remote `server.public_url`, TCP peer
+        not in `server.trusted_proxies`) reached directly over loopback
+        (`127.0.0.1` or `::1`) with a loopback `Host` header and no proxy
+        forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`,
+        etc.; otherwise 403 `forbidden`). Same Content-Type (`application/json`)
+        and strict loopback same-origin rules (`server.public_url` is never
+        accepted as an origin). Atomically verifies and consumes a short-lived
+        (<= 60s), single-use ticket issued by `quipu open`, sets the
+        `quipu_session` cookie, and records an `auth.local_ticket_login` audit
+        entry (failed and rejected attempts record `auth.local_ticket_failed`).
       security: []
       requestBody:
         required: true

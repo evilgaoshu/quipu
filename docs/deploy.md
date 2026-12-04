@@ -281,8 +281,8 @@ authorization server for MCP clients. Before opening it up:
   makes Quipu fetch the client's `https://` metadata URL; it never connects
   to private, loopback or link-local addresses. `oauth.enabled = false`
   turns OAuth off entirely (API keys only).
-- **Strong passwords and few admins**; sign-in attempts are rate limited per
-  IP and per user name, on the Web UI and on the OAuth sign-in page.
+- **Admin password and two-factor authentication (2FA).** Always set a strong admin password (`QUIPU_ADMIN_PASSWORD` / `QUIPU_ADMIN_PASSWORD_FILE` in containers, or `quipu user passwd` when promoting a local loopback install — local installs skip setting a password by default, and remote Web login is disabled until a password is set). Enable **two-factor authentication (TOTP)** in Web Settings for every administrator account, and consider enforcing 2FA server-wide (`PUT /v1/settings/security` or Settings → Security) for team instances. Keep the number of admins small; sign-in attempts are rate limited per IP and per user name on both the Web UI and the OAuth sign-in page.
+- **Loopback quick sign-in disabled behind proxies.** `POST /v1/auth/local-ticket` (`quipu open`) is automatically disabled whenever `server.public_url` is non-loopback, `server.listen` is non-loopback, or the TCP peer is in `server.trusted_proxies` (and also rejects non-loopback `Host` headers and proxy forwarding headers). The bundled `deploy/nginx.conf` and `deploy/Caddyfile` additionally block `/v1/auth/local-ticket` at the proxy as defense in depth.
 - **Review authorizations**: `GET /v1/agents/{id}/oauth-grants` lists each
   client authorized for an agent, with its last use; revoke what you do not
   recognise. The audit log records registrations (`oauth.client_register`),
@@ -296,7 +296,7 @@ The OAuth settings (`[oauth]` in `config.toml`) are listed in the
 
 ## First steps after deploying
 
-1. Log in at `QUIPU_PUBLIC_URL` as the admin.
+1. Log in at `QUIPU_PUBLIC_URL` as the admin, change the initial password if prompted, and enable two-factor authentication (Settings → Security; recommended for all public/team servers).
 2. Create users (Web UI or `quipu user add`), or create a team and send
    invitation links: `POST /v1/teams/{id}/invites` returns a one-time code
    and a link `<public url>/invite/<code>`; new people register with it,

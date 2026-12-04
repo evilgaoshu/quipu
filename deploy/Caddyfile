@@ -24,6 +24,10 @@ memory.example.com {
 		}
 	}
 
+	# Defense in depth: never expose the loopback-only `quipu open` ticket
+	# endpoint through a public reverse proxy.
+	respond /v1/auth/local-ticket 403
+
 	handle {
 		reverse_proxy 127.0.0.1:7737
 	}

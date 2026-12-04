@@ -23,6 +23,21 @@ Thanks to everyone who contributed to this release: @alice (bug reports, docs), 
 
 ## [Unreleased]
 
+### Changed
+
+- **Passwordless local solo `quipu init` & `quipu open` flow** (#42):
+  - When `server.listen` binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), interactive `quipu init` no longer prompts for an admin Web password and points users to `quipu open` for local Web console access (and reminds them to run `quipu user passwd` and enable 2FA before exposing the server remotely or adding users). Non-loopback `server.listen`, `--password-stdin`, `QUIPU_ADMIN_PASSWORD(_FILE)`, and `--temporary-password` keep their existing behavior.
+  - `quipu serve` logs a startup warning (and banner notice) when starting on a non-loopback address or with a remote `server.public_url` while an admin account has no Web login password.
+  - The Web login page shows a localized hint ("Using locally? Run `quipu open` to sign in without a password." / "本机使用可运行 `quipu open` 免密登录。") when opened on a loopback host.
+  - Updated Quickstart, `docs/harness-setup.md`, and `docs/deploy.md` to guide solo local users through the passwordless `quipu open` flow while keeping password + 2FA requirements prominent for team and public deployments.
+
+### Security
+
+- **Hardened `POST /v1/auth/local-ticket` against reverse-proxy loopback spoofing** (#42):
+  - `POST /v1/auth/local-ticket` and `quipu open` no longer rely on `X-Forwarded-For` to distinguish local requests from reverse-proxied traffic arriving with `RemoteAddr` `127.0.0.1`. Local ticket redemption is now disabled whenever `server.listen` is non-loopback, `server.public_url` is set to a non-loopback URL, or the TCP peer matches `server.trusted_proxies`, and additionally requires a loopback `Host` header and strict loopback `Origin` (never accepting `server.public_url`) alongside existing proxy-header checks.
+  - Added defense-in-depth `403` rules for `/v1/auth/local-ticket` in `deploy/nginx.conf` and `deploy/Caddyfile`.
+  - Audited rejected/failed local-ticket attempts (`auth.local_ticket_failed`, without logging ticket values) and empty-password login attempts (`auth.login_failed`) so all authentication events in passwordless state are recorded in the audit log.
+
 ### Fixed
 
 - **Extraction deduplication safety & missing-target update inference** (#87): near-duplicate extracted memories (similarity ≥ `dedupe_threshold` with a different content hash) now compare material tokens (numbers/units, versions, backtick code/commands/paths, CLI flags, EN/ZH negation polarity, explicit paths/URLs, and developer tool names) and route material changes to human review as `update` proposals instead of silently dropping them as duplicates; `op="update"` proposals missing `target_id` now infer the nearest memory at or above `conflict_threshold` as an `update` proposal before falling back to `add`, across both server-side and client-side extraction.

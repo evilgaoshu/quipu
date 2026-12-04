@@ -565,3 +565,83 @@ func TestSetCaptureExtractor(t *testing.T) {
 		t.Fatal("expected error for bogus mode")
 	}
 }
+
+func TestLoopbackAndProxyHelpers(t *testing.T) {
+	listenCases := []struct {
+		in   string
+		want bool
+	}{
+		{"127.0.0.1:7737", true},
+		{"127.0.0.2:8080", true},
+		{"[::1]:7737", true},
+		{"localhost:7737", true},
+		{"LOCALHOST:7737", true},
+		{"[::ffff:127.0.0.1]:7737", true},
+		{"0.0.0.0:7737", false},
+		{"[::]:7737", false},
+		{":7737", false},
+		{"192.168.1.10:7737", false},
+		{"quipu.example.com:7737", false},
+		{"127.0.0.1", false},
+		{"", false},
+	}
+	for _, tc := range listenCases {
+		if got := IsLoopbackListen(tc.in); got != tc.want {
+			t.Errorf("IsLoopbackListen(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+
+	hostCases := []struct {
+		in   string
+		want bool
+	}{
+		{"127.0.0.1:7737", true},
+		{"127.0.0.1", true},
+		{"localhost:7737", true},
+		{"localhost", true},
+		{"[::1]:7737", true},
+		{"[::1]", true},
+		{"::1", true},
+		{"quipu.example.com", false},
+		{"quipu.example.com:443", false},
+		{"quipu", false},
+		{"127.0.0.1.evil.com:7737", false},
+		{"0.0.0.0:7737", false},
+		{"localhost:abc", false},
+		{"", false},
+	}
+	for _, tc := range hostCases {
+		if got := IsLoopbackHostHeader(tc.in); got != tc.want {
+			t.Errorf("IsLoopbackHostHeader(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+
+	publicCases := []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"http://127.0.0.1:7737", false},
+		{"http://localhost:7737", false},
+		{"http://[::1]:7737", false},
+		{"https://quipu.example.com", true},
+		{"http://192.168.1.5:7737", true},
+		{"://bad", true},
+	}
+	for _, tc := range publicCases {
+		if got := IsRemotePublicURL(tc.in); got != tc.want {
+			t.Errorf("IsRemotePublicURL(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+
+	s := ServerConfig{TrustedProxies: []string{"127.0.0.1", "10.0.0.0/8"}}
+	if !s.TrustedProxyContains("127.0.0.1") || !s.TrustedProxyContains("10.1.2.3") || s.TrustedProxyContains("192.168.1.1") {
+		t.Errorf("TrustedProxyContains unexpected for %+v", s.TrustedProxies)
+	}
+	if !s.TrustedProxyMatchesLoopback() {
+		t.Error("expected TrustedProxyMatchesLoopback true")
+	}
+	if (ServerConfig{TrustedProxies: []string{"10.0.0.0/8"}}).TrustedProxyMatchesLoopback() {
+		t.Error("expected TrustedProxyMatchesLoopback false for 10.0.0.0/8")
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -118,8 +117,17 @@ func runOpen(ctx context.Context, g *globalFlags, out io.Writer, f openFlags) er
 }
 
 // resolveLocalOpenURL returns the local loopback server URL or an error if the
-// configured target is not loopback.
+// configured target is not a loopback-only local instance.
 func resolveLocalOpenURL(cfg *config.Config) (string, error) {
+	if !cfg.Server.ListenIsLoopback() {
+		return "", fmt.Errorf("`quipu open` only supports a local loopback-only server (127.0.0.1, localhost, or ::1); server.listen is %s", cfg.Server.Listen)
+	}
+	if config.IsRemotePublicURL(cfg.Server.PublicURL) {
+		return "", fmt.Errorf("`quipu open` is disabled when server.public_url is configured for remote access (%s); sign in with your Web password instead", cfg.Server.PublicURL)
+	}
+	if cfg.Server.TrustedProxyMatchesLoopback() {
+		return "", fmt.Errorf("`quipu open` is disabled when loopback is listed in server.trusted_proxies (reverse proxy mode); sign in with your Web password instead")
+	}
 	raw := strings.TrimSpace(cfg.Client.ServerURL)
 	if raw == "" {
 		raw = cfg.LocalURL()
@@ -132,22 +140,10 @@ func resolveLocalOpenURL(cfg *config.Config) (string, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("unsupported server URL scheme %q in %s", u.Scheme, raw)
 	}
-	if !isLoopbackHostname(u.Hostname()) {
+	if !config.IsLoopbackHost(u.Hostname()) {
 		return "", fmt.Errorf("`quipu open` only supports a local loopback server (127.0.0.1, localhost, or ::1); configured server is %s", raw)
 	}
 	return u.Scheme + "://" + u.Host, nil
-}
-
-func isLoopbackHostname(host string) bool {
-	host = strings.TrimSpace(host)
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil || addr.Zone() != "" {
-		return false
-	}
-	return addr.Unmap().IsLoopback()
 }
 
 func validateOpenPath(raw string) (string, error) {

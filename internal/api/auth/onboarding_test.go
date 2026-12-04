@@ -353,4 +353,154 @@ func TestLocalTicketLogin(t *testing.T) {
 			t.Fatalf("direct IPv6 loopback status = %d, want 200; body = %s", rec.Code, rec.Body.String())
 		}
 	})
+
+	t.Run("blocks reverse-proxy requests from 127.0.0.1 even without X-Forwarded-For", func(t *testing.T) {
+		sendHost := func(h http.Handler, host, remoteAddr string, headers map[string]string, ticket string) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(map[string]string{"ticket": ticket})
+			req := httptest.NewRequest("POST", "http://127.0.0.1:7737/v1/auth/local-ticket", bytes.NewReader(body))
+			req.Host = host
+			req.RemoteAddr = remoteAddr
+			req.Header.Set("Content-Type", "application/json")
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+
+		t.Run("nginx Host header with no X-Forwarded-For", func(t *testing.T) {
+			e := apitest.New(t)
+			h := server.Handler(e.App)
+			raw, _, err := e.App.Sessions.IssueLocalLoginTicket(e.Ctx, e.Alice.UserID)
+			e.Must(err)
+
+			for _, host := range []string{"quipu.example.com", "quipu.example.com:443", "quipu", "0.0.0.0:7737", ""} {
+				rec := sendHost(h, host, "127.0.0.1:54321", nil, raw)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("host=%q: status = %d, want 403; body = %s", host, rec.Code, rec.Body.String())
+				}
+			}
+			// Ticket still unconsumed; direct loopback Host succeeds.
+			rec := sendHost(h, "localhost:7737", "127.0.0.1:54321", nil, raw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("localhost host status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+			}
+		})
+
+		t.Run("remote server.public_url disables local-ticket even with loopback Host and no proxy headers", func(t *testing.T) {
+			e := apitest.New(t)
+			e.App.Config.Server.PublicURL = "https://quipu.example.com"
+			h := server.Handler(e.App)
+			raw, _, err := e.App.Sessions.IssueLocalLoginTicket(e.Ctx, e.Alice.UserID)
+			e.Must(err)
+
+			rec := sendHost(h, "127.0.0.1:7737", "127.0.0.1:54321", nil, raw)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rec.Code, rec.Body.String())
+			}
+			// Even with Origin matching public_url, still refused.
+			rec2 := sendHost(h, "127.0.0.1:7737", "127.0.0.1:54321", map[string]string{"Origin": "https://quipu.example.com"}, raw)
+			if rec2.Code != http.StatusForbidden {
+				t.Fatalf("origin=public_url status = %d, want 403; body = %s", rec2.Code, rec2.Body.String())
+			}
+		})
+
+		t.Run("trusted_proxies covering 127.0.0.1 blocks local-ticket without any X-Forwarded-For", func(t *testing.T) {
+			e := apitest.New(t)
+			e.App.Config.Server.TrustedProxies = []string{"127.0.0.1", "::1"}
+			h := server.Handler(e.App)
+			raw, _, err := e.App.Sessions.IssueLocalLoginTicket(e.Ctx, e.Alice.UserID)
+			e.Must(err)
+
+			rec := sendHost(h, "127.0.0.1:7737", "127.0.0.1:54321", nil, raw)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rec.Code, rec.Body.String())
+			}
+			recV6 := sendHost(h, "[::1]:7737", "[::1]:54321", nil, raw)
+			if recV6.Code != http.StatusForbidden {
+				t.Fatalf("ipv6 trusted proxy status = %d, want 403; body = %s", recV6.Code, recV6.Body.String())
+			}
+		})
+
+		t.Run("non-loopback server.listen disables local-ticket", func(t *testing.T) {
+			e := apitest.New(t)
+			e.App.Config.Server.Listen = "0.0.0.0:7737"
+			h := server.Handler(e.App)
+			raw, _, err := e.App.Sessions.IssueLocalLoginTicket(e.Ctx, e.Alice.UserID)
+			e.Must(err)
+
+			rec := sendHost(h, "127.0.0.1:7737", "127.0.0.1:54321", nil, raw)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rec.Code, rec.Body.String())
+			}
+		})
+	})
+
+	t.Run("audits all auth events in passwordless state without leaking raw tickets", func(t *testing.T) {
+		e := apitest.New(t)
+		h := server.Handler(e.App)
+		localAdmin, err := e.App.Users.Create(e.Ctx, domain.SystemPrincipal(), service.CreateUserInput{
+			Username: "nopwadmin",
+			IsAdmin:  true,
+		})
+		e.Must(err)
+
+		// 1. Non-loopback password login (both non-empty and empty password) must fail and be audited.
+		for _, pw := range []string{"some-password", ""} {
+			body, _ := json.Marshal(map[string]string{"username": "nopwadmin", "password": pw})
+			req := httptest.NewRequest("POST", "http://quipu.example.com/v1/auth/login", bytes.NewReader(body))
+			req.RemoteAddr = "203.0.113.42:54321"
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("password=%q status = %d, want 401", pw, rec.Code)
+			}
+		}
+
+		// 2. Rejected proxy local-ticket attempt is audited.
+		raw, _, err := e.App.Sessions.IssueLocalLoginTicket(e.Ctx, localAdmin.ID)
+		e.Must(err)
+		{
+			body, _ := json.Marshal(map[string]string{"ticket": raw})
+			req := httptest.NewRequest("POST", "http://quipu.example.com/v1/auth/local-ticket", bytes.NewReader(body))
+			req.RemoteAddr = "127.0.0.1:54321"
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("proxied host status = %d, want 403", rec.Code)
+			}
+		}
+
+		// 3. Direct loopback local-ticket login succeeds and is audited; replay fails and is audited; logout is audited.
+		c := e.Anon()
+		var lr auth.LoginResponse
+		c.Do("POST", "/v1/auth/local-ticket", map[string]string{"ticket": raw}).Want(http.StatusOK).JSON(&lr)
+		c.CSRF = lr.CSRFToken
+		e.Anon().Do("POST", "/v1/auth/local-ticket", map[string]string{"ticket": raw}).WantError(http.StatusUnauthorized, api.CodeUnauthenticated)
+		c.Do("POST", "/v1/auth/logout", nil).Want(http.StatusNoContent)
+
+		wantMin := map[string]int{
+			"auth.login_failed":        2,
+			"auth.local_ticket_login":  1,
+			"auth.local_ticket_failed": 2,
+			"auth.logout":              1,
+		}
+		for action, minCount := range wantMin {
+			entries, err := e.App.Store.ListAudit(e.Ctx, store.AuditFilter{Actions: []string{action}})
+			e.Must(err)
+			if len(entries) < minCount {
+				t.Errorf("audit %s count = %d, want >= %d", action, len(entries), minCount)
+			}
+			for _, ent := range entries {
+				for _, v := range ent.Meta {
+					if s, ok := v.(string); ok && strings.Contains(s, raw) {
+						t.Errorf("audit %s leaked raw ticket in meta: %+v", action, ent.Meta)
+					}
+				}
+			}
+		}
+	})
 }

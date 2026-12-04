@@ -157,7 +157,7 @@ Already signed in to `claude` (or `codex`)? Install the binary, run two commands
 # Install the quipu binary (~/.local/bin, no root)
 curl -fsSL https://quipumem.com/install.sh | sh
 
-# 1. Initialise ~/.quipu, enable local subscription extraction, and start the background service
+# 1. Initialise ~/.quipu, enable local subscription extraction, and start the background service (no Web password needed on loopback)
 quipu init
 
 # 2. Connect your harness — auto-creates local agent in ~/.quipu/client.toml (mode 0600)
@@ -167,7 +167,7 @@ quipu install claude-code    # or: codex | gemini-cli | antigravity | cursor
 quipu open
 ```
 
-No `export QUIPU_API_KEY`, no separate `quipu serve` terminal. For non-interactive setup (or handing off to an agent, see [`/llms.txt`](https://quipumem.com/llms.txt)):
+No `export QUIPU_API_KEY`, no Web password setup on loopback, and no separate `quipu serve` terminal. For non-interactive setup (or handing off to an agent, see [`/llms.txt`](https://quipumem.com/llms.txt)):
 
 ```sh
 quipu init --non-interactive --provider none --extractor auto --service
@@ -175,7 +175,7 @@ quipu install claude-code
 quipu doctor
 ```
 
-- **How zero-key local mode works:** `quipu init` installs a user background service (`systemd` / `launchd`, Experimental), sets `extractor = "auto"` so hooks reuse your local `claude` / `codex` subscription in the background (Experimental), and `quipu install claude-code|codex` configures `quipu mcp stdio` + command hooks reading `~/.quipu/client.toml` (no keys in harness or repo configs). Open the local Web UI anytime with `quipu open` (even if you skipped the Web password), seed existing `CLAUDE.md` / `AGENTS.md` with `quipu bootstrap`, and remove cleanly with `quipu uninstall <harness>`.
+- **How zero-key local mode works:** when listening on loopback only (`127.0.0.1`, `::1`, or `localhost`), `quipu init` skips asking for a Web password (open the local Web UI anytime with `quipu open` via a single-use 60-second loopback ticket; before exposing the server remotely or adding users, run `quipu user passwd` and enable 2FA), installs a user background service (`systemd` / `launchd`, Experimental), and sets `extractor = "auto"` so hooks reuse your local `claude` / `codex` subscription in the background (Experimental). `quipu install claude-code|codex` configures `quipu mcp stdio` + command hooks reading `~/.quipu/client.toml` (no keys in harness or repo configs). Seed existing `CLAUDE.md` / `AGENTS.md` with `quipu bootstrap`, and remove cleanly with `quipu uninstall <harness>`.
 - **Optional platform LLM / Embedding:** Configure an OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini during `quipu init`, later via `quipu open`, or non-interactively (once a platform LLM is configured, `extractor = "auto"` switches to server-side extraction automatically):
 
 ```sh

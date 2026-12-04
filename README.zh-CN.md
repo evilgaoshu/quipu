@@ -157,7 +157,7 @@ Quipu 是单个二进制文件、**内置 SQLite**（始终为唯一事实来源
 # 安装 quipu 二进制到 ~/.local/bin（免 root）
 curl -fsSL https://quipumem.com/install.sh | sh
 
-# 1. 初始化 ~/.quipu，开启本地订阅提炼并启动后台服务
+# 1. 初始化 ~/.quipu，开启本地订阅提炼并启动后台服务（本机回环监听无需设 Web 密码）
 quipu init
 
 # 2. 接入 Agent 工具 —— 自动创建本地 Agent 并将 Key 存入 ~/.quipu/client.toml（权限 0600）
@@ -167,7 +167,7 @@ quipu install claude-code    # 或：codex | gemini-cli | antigravity | cursor
 quipu open
 ```
 
-无需 `export QUIPU_API_KEY`，无需另开终端跑 `quipu serve`。非交互式一键初始化（或交给 Agent 执行，见 [`/llms-zh.txt`](https://quipumem.com/llms-zh.txt)）：
+无需 `export QUIPU_API_KEY`，本机模式无需设 Web 密码，也无需另开终端跑 `quipu serve`。非交互式一键初始化（或交给 Agent 执行，见 [`/llms-zh.txt`](https://quipumem.com/llms-zh.txt)）：
 
 ```sh
 quipu init --non-interactive --provider none --extractor auto --service
@@ -175,7 +175,7 @@ quipu install claude-code
 quipu doctor
 ```
 
-- **零 Key 工作原理：** `quipu init` 注册用户级后台服务（`systemd` / `launchd`，实验性）并写入 `extractor = "auto"`（实验性，后台复用本机 `claude`/`codex` 订阅提炼）；`quipu install claude-code|codex` 默认使用 `quipu mcp stdio` 与 command hooks（读 `~/.quipu/client.toml`，配置中不留明文 Key）。随时可用 `quipu open` 免密直达本地 Web 控制台，`quipu bootstrap` 导入既有 `CLAUDE.md`/`AGENTS.md`，`quipu uninstall <harness>` 干净卸载。
+- **零 Key 工作原理：** 仅监听本机回环（`127.0.0.1`、`::1` 或 `localhost`）时，`quipu init` 默认不再提示设 Web 密码（随时通过 `quipu open` 用 60 秒一次性本机回环票据免密打开控制台；日后如需对外监听或多人使用，请先执行 `quipu user passwd` 并开启 2FA），同时注册用户级后台服务（`systemd` / `launchd`，实验性）并写入 `extractor = "auto"`（实验性，后台复用本机 `claude`/`codex` 订阅提炼）；`quipu install claude-code|codex` 默认使用 `quipu mcp stdio` 与 command hooks（读 `~/.quipu/client.toml`，配置中不留明文 Key）。可用 `quipu bootstrap` 导入既有 `CLAUDE.md`/`AGENTS.md`，`quipu uninstall <harness>` 干净卸载。
 - **可选：接入平台级 LLM / Embedding：** 可在 `quipu init`、Web 控制台（`quipu open`）或非交互命令中配置 OpenAI 兼容接口（OpenAI、DeepSeek、OpenRouter、Ollama、vLLM 等）或 Gemini；配置平台 LLM 后 `extractor = "auto"` 会自动切到服务端提炼：
 
 ```sh

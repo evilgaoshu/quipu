@@ -113,7 +113,7 @@
     "qs.s1d": "脚本会从 GitHub Releases 选取适合你的系统和 CPU 的版本，校验 SHA-256 后把 <code>quipu</code> 装到 <code>~/.local/bin</code>。不需要 root，也不改你的 shell 配置。",
     "qs.s1go": "或者用 Go 工具链安装（不含内嵌的 Web 界面）：",
     "qs.s2": "初始化并启动后台服务",
-    "qs.s2d": "<code>init</code> 创建 <code>~/.quipu/</code>、开启本机订阅提炼（<code>extractor = \"auto\"</code>，实验性），并将 Quipu 注册为用户级后台服务（Linux 为 <code>systemd</code>，macOS 为 <code>launchd</code>）。零 Key 上手只需一路回车确认，无需另开终端运行 <code>quipu serve</code>。",
+    "qs.s2d": "<code>init</code> 创建 <code>~/.quipu/</code>、开启本机订阅提炼（<code>extractor = \"auto\"</code>，实验性），并将 Quipu 注册为用户级后台服务（Linux 为 <code>systemd</code>，macOS 为 <code>launchd</code>）。本机回环监听无需设 Web 密码（随时运行 <code>quipu open</code> 免密进入），零 Key 上手一路回车确认即可，无需另开终端运行 <code>quipu serve</code>。",
     "qs.s3": "接入你的 harness",
     "qs.s3d": "自动创建本地 agent 并将 Key 存入 <code>~/.quipu/client.toml</code>（权限 <code>0600</code>），同时写入 command hooks 与 <code>quipu mcp stdio</code>（实验性）—— 无需 <code>--create-agent</code>，也不必导出 <code>QUIPU_API_KEY</code>。Codex CLI（<code>codex</code>）和 Gemini CLI（<code>gemini-cli</code>）用法相同；多机连远端先执行 <code>quipu login &lt;url&gt;</code>。",
     "qs.s4": "导入既有规范、打开控制台与可选模型",

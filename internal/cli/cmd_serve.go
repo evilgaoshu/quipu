@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -70,6 +71,7 @@ To keep it running in the background, see ` + "`quipu service install`" + `.`,
 			if !cfg.Embedding.Enabled() {
 				logger.Info("no embedding provider configured; search uses keyword (FTS5) matching only")
 			}
+			warnPasswordlessNonLoopback(ctx, a, logger)
 			var ready func(string)
 			if !quiet {
 				out := cmd.OutOrStdout()
@@ -120,19 +122,27 @@ func printServeBanner(ctx context.Context, w io.Writer, a *app.App, addr string)
 	if clientExtract {
 		fmt.Fprintf(w, "  Extract client (%s; local harness CLI, Experimental)\n", a.Config.Capture.Extractor)
 	}
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-			fmt.Fprintf(w, "\n  Listening on %s: reachable from other machines. Put it behind TLS.\n", addr)
-		}
+	listenLoopback := config.IsLoopbackListen(addr)
+	if !listenLoopback {
+		fmt.Fprintf(w, "\n  Listening on %s: reachable from other machines. Put it behind TLS.\n", addr)
 	}
 
 	var steps []string
 	db := a.Store.DB()
-	var withPassword, agents int
+	var withPassword, adminsWithoutPassword, agents int
 	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE password_hash IS NOT NULL AND password_hash != '' AND disabled_at IS NULL`).Scan(&withPassword)
+	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE is_admin = 1 AND disabled_at IS NULL AND (password_hash IS NULL OR password_hash = '')`).Scan(&adminsWithoutPassword)
 	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM agents WHERE disabled_at IS NULL`).Scan(&agents)
+	remoteExposed := !listenLoopback || config.IsRemotePublicURL(a.Config.Server.PublicURL)
+	if remoteExposed && adminsWithoutPassword > 0 {
+		fmt.Fprintln(w, "\n  Notice: an admin user has no Web login password; remote Web sign-in is disabled until you run `quipu user passwd` (2FA recommended).")
+	}
 	if withPassword == 0 {
-		steps = append(steps, "Set a Web login password: quipu user passwd")
+		if !remoteExposed {
+			steps = append(steps, "Open the local Web UI with `quipu open` (or set a password with `quipu user passwd`)")
+		} else {
+			steps = append(steps, "Set a Web login password (and enable 2FA): quipu user passwd")
+		}
 	} else {
 		steps = append(steps, "Open the Web UI and sign in: "+base+"/")
 	}
@@ -154,4 +164,20 @@ func printServeBanner(ctx context.Context, w io.Writer, a *app.App, addr string)
 		fmt.Fprintf(w, "  - %s\n", s)
 	}
 	fmt.Fprintln(w, "\nPress Ctrl+C to stop.")
+}
+
+// warnPasswordlessNonLoopback logs a clear startup notice (not an error) when
+// serving on a non-loopback address or with a remote public_url while an
+// active administrator account has no Web login password.
+func warnPasswordlessNonLoopback(ctx context.Context, a *app.App, logger *slog.Logger) {
+	if a.Config.Server.ListenIsLoopback() && !config.IsRemotePublicURL(a.Config.Server.PublicURL) {
+		return
+	}
+	var count int
+	if err := a.Store.DB().QueryRowContext(ctx,
+		`SELECT count(*) FROM users WHERE is_admin = 1 AND disabled_at IS NULL AND (password_hash IS NULL OR password_hash = '')`).Scan(&count); err != nil || count == 0 {
+		return
+	}
+	logger.Warn("admin user has no Web login password while serving outside loopback; remote Web sign-in is disabled until you run `quipu user passwd` (2FA recommended)",
+		"listen", a.Config.Server.Listen, "public_url", a.Config.Server.PublicURL, "admins_without_password", count)
 }
