@@ -1,10 +1,21 @@
-# Quipu（面向 AI 编码 Agent 的非交互式安装指南）
+# Quipu（面向 AI Agent 的非交互式安装指南）
 
-> 面向 AI 编码 Agent（`claude-code`、`codex`、`gemini-cli`、`antigravity`、`cursor` 及通用 `mcp`）的本地优先、可审计记忆服务。单个静态 Go 二进制，内置 SQLite 存储、可选 Qdrant 向量索引、零额外 Key 本地订阅提炼、Web 控制台、REST API 与 OAuth / API Key / stdio 鉴权。
+> 面向 AI Agent（`claude-code`、`codex`、`gemini-cli`、`antigravity`、`cursor` 及通用 `mcp`）的本地优先、可审计记忆服务。单个静态 Go 二进制，内置 SQLite 存储、可选 Qdrant 向量索引、零额外 Key 本地订阅提炼、Web 控制台、REST API 与 OAuth / API Key / stdio 鉴权。
 
 > English version: https://quipumem.com/llms.txt
 
-本文档面向代用户在本地或开发机上部署 Quipu 的编码 Agent，提供零额外 API Key、零环境变量、不阻塞终端的非交互式安装与校验步骤。
+本文档面向代用户部署 Quipu 的 AI Agent，提供精简、非交互、不阻塞终端的安装与校验步骤。
+
+## 推荐配置（必选 vs 可选组件）
+
+Quipu 为单二进制、**内置 SQLite**（唯一事实来源），**不做多机数据库同步**。安装前按需二选一（不确定时先问用户）：
+
+| 推荐配置 | 适用场景 | 必须组件 | 可选组件 |
+|---|---|---|---|
+| **方案 1：个人本地** | 单机使用（默认） | 本机 `quipu` 二进制（内置 SQLite + Web UI）+ `quipu install <harness>` | `--service`（用户级后台服务）、`--extractor auto`（复用本机 `claude`/`codex` 订阅）或平台 LLM、Embedding 模型。*不需要 Docker、Qdrant、TLS 反代、OAuth、Web 密码。* |
+| **方案 2：共享服务** | 个人多端（VPS）**或**团队 | **服务端（1 次）：** Docker Compose（个人多端 / <10 万条 / 无 Embedding 用 `docker-compose.sqlite.yml`；团队配合 Embedding 用 `docker-compose.yml` + Qdrant）+ TLS 反代（Caddy/nginx）+ `QUIPU_PUBLIC_URL` + 管理员密码。<br>**客户端（每台机器）：** **不要运行 `quipu init` / `quipu serve`**。完整 Hooks + MCP 需装 `quipu` CLI + `quipu login <url>` + `quipu install <harness>`；纯 MCP 客户端直连 `<url>/mcp`（无需装 CLI）。 | 平台 LLM（推荐，服务端统一提炼）、Embedding 模型（推荐；仅配了 Embedding 时 Qdrant 才存向量）、MCP OAuth（`--mcp-auth oauth`）、`[backup].schedule = "daily"`。 |
+
+降级规则：无 LLM → 关闭自动提炼（手动/MCP 读写与检索照常）；无 Embedding → SQLite FTS5 关键词检索。
 
 ## Agent 执行与安全护栏
 
@@ -13,7 +24,7 @@
 - **凭据不入 git、不入宿主配置、不上命令行参数**：模型 Provider API Key 只能通过环境变量 `QUIPU_INIT_API_KEY` 传入（严禁作为 CLI 参数）。本地模式下，`quipu install claude-code` 与 `quipu install codex` 会自动创建本地 Agent 并将 Key 存入 `~/.quipu/client.toml`（权限 `0600`），通过 `quipu mcp stdio` 与 command hooks 工作，宿主或仓库配置中不会写入任何 `qp_` Key 或 `QUIPU_API_KEY` 环境变量。远端或 `--mcp-auth key` 场景下，严禁将任何 Key 或密码提交到版本控制；严禁记录或提交 `quipu open` 打印的一次性登录票据 URL。
 - **修改宿主配置与导入记忆前先预览**：`quipu install <harness>` 支持 `--dry-run`，且写入前会自动备份原配置文件（`*.quipu-backup-<time>`）；`quipu bootstrap --dry-run` 可在写入前预览从现有文档发现的候选记忆。
 
-## 非交互式安装流程（零额外 API Key、零环境变量）
+## 方案 1：个人本地安装（零额外 API Key、零环境变量）
 
 ### 1. 安装二进制文件（无需 root 权限）
 
@@ -67,7 +78,7 @@ quipu init --non-interactive \
 - `--base-url`（`QUIPU_INIT_BASE_URL`）、`--llm-model`（`QUIPU_INIT_LLM_MODEL`）、`--embedding-model`（`QUIPU_INIT_EMBEDDING_MODEL`）、`--embedding-dim`、`--skip-provider-test`
 - `QUIPU_INIT_API_KEY`：可选的模型 Provider API Key 环境变量
 
-### 3. 接入编码 Harness（本地无需环境变量）
+### 3. 接入 Agent Harness（本地无需环境变量）
 
 支持的 `<harness>` 目标：`claude-code`、`codex`、`gemini-cli`、`antigravity`、`cursor`、`mcp`。
 
@@ -123,6 +134,16 @@ quipu open
 ```
 
 `quipu open` 会签发一个严格限制本机回环（拒绝代理转发头）、60 秒过期、一次性消费的本地登录票据，并自动在浏览器打开 `http://127.0.0.1:7737/` —— 即使在 `quipu init` 时跳过了管理员密码也可一键进入（不削弱远端密码与 2FA 边界）。支持 `--no-browser` 仅打印 URL（便于 SSH 场景）或 `--path /injections` 跳转指定页面。Agent 切勿记录或提交打印出的一次性票据 URL。
+
+## 方案 2：共享服务（个人多端 / 团队）
+
+1. **服务端（部署一次，前置 Caddy/nginx HTTPS）：**
+   - 个人多端 / <10 万条（或未配 Embedding）：`docker compose -f deploy/docker-compose.sqlite.yml up -d --build`
+   - 团队共享（配合 Embedding）：`docker compose -f deploy/docker-compose.yml up -d --build`（Quipu + Qdrant）
+   - 配置 `QUIPU_PUBLIC_URL`、`QUIPU_ADMIN_PASSWORD`、可选平台 LLM/Embedding 及 `[backup].schedule = "daily"`，详见 [Deployment](https://quipumem.com/docs/deploy/)。
+2. **每台客户端机器**（切勿在客户端运行 `quipu init` 或 `quipu serve`）：
+   - 完整 Hooks + MCP：安装二进制后运行 `quipu login https://quipu.example.com`（无浏览器可加 `--no-browser --port 8765` 或 `--api-key-stdin`）、`quipu install <harness> --dry-run`、`quipu install <harness> --mcp-auth oauth`（或省略 `--mcp-auth`），再用 `quipu doctor` 验证。
+   - 纯 MCP 客户端（Cursor、VS Code、Zed 等）：直接配置 `https://quipu.example.com/mcp`（OAuth 或 API Key），无需本机安装 `quipu`。
 
 ## 相关文档链接
 

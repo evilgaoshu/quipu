@@ -1,12 +1,17 @@
-# Deploying Quipu for a team
+# Deploying a shared server
 
-A team deployment is one Quipu container (or process) with an embedded
-SQLite database behind a TLS reverse proxy, plus Qdrant, the recommended
-vector backend for team servers. This guide covers the container image,
-Docker Compose, Qdrant, Caddy and nginx.
+Use this guide when running **one** central Quipu server behind HTTPS — either for **your own multiple machines (VPS)** or for a **team**. Quipu does not sync SQLite databases between machines; every client machine connects to this server as its own revocable agent.
 
-> Running it just for yourself? `quipu init && quipu serve` on your own
-> machine is enough; nothing here is required.
+> Running on a single personal machine? `quipu init && quipu install <harness>` locally is enough — nothing on this page is required.
+
+## Recommended server setups
+
+| Scenario | Compose file | Required | Recommended optional |
+|---|---|---|---|
+| **Personal multi-machine** *(or <100k memories / no Embedding)* | [`deploy/docker-compose.sqlite.yml`](../deploy/docker-compose.sqlite.yml) | Quipu container (built-in SQLite) + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password | Platform LLM & Embedding, `[backup].schedule = "daily"`. *Skip Qdrant.* |
+| **Team shared server** *(with Embedding)* | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) | Quipu + **Qdrant** + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password/2FA | Platform LLM & Embedding (Qdrant only stores vectors when Embedding is configured), MCP OAuth, `[backup].schedule = "daily"`. |
+
+On client machines, **do not run `quipu init` or `quipu serve`**: install the `quipu` CLI and run `quipu login <url>` + `quipu install <harness>` for full Hooks + MCP, or connect MCP-only clients directly to `<url>/mcp` (see [multiple machines](harness-setup.md#multiple-machines-and-a-remote-server)).
 
 ## What runs where
 
@@ -117,10 +122,10 @@ docker compose exec quipu quipu doctor        # includes the Qdrant checks
 
 ## Qdrant
 
-Qdrant is the recommended vector backend for team and server deployments.
+Qdrant is the recommended vector backend for team and server deployments **when an Embedding provider is configured** (without an embedding provider, Quipu uses SQLite FTS5 keyword search and stores no vectors in Qdrant).
 The built-in index (float32 vectors in SQLite, exact brute-force search in
 process) stays the default of the binary and is fine for a personal
-instance or a small team, up to about 100 000 memories. With Qdrant the
+instance, personal multi-machine VPS, or a small team, up to about 100 000 memories. With Qdrant the
 vectors leave the database file and the Quipu process (no index held in
 memory, no load at start-up), and searches are filtered inside Qdrant. See
 [`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md)

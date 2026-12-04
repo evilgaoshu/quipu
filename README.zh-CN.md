@@ -6,7 +6,7 @@
   <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
 </picture>
 
-<h3>面向编码 Agent 的透明、可审计记忆系统，服务个人与小团队。</h3>
+<h3>面向 AI Agent 的透明、可审计记忆系统，服务个人与小团队。</h3>
 
 <p>
   <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -24,20 +24,20 @@
   <a href="#web-控制台预览">控制台预览</a> ·
   <a href="#核心特性">核心特性</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#编码工具支持">工具支持</a> ·
+  <a href="#agent-工具支持">工具支持</a> ·
   <a href="#安全模型">安全模型</a> ·
   <a href="#竞品对比与评测数据">对比与评测</a>
 </p>
 
 <br>
 
-<img src="site/tools/og.svg" alt="Quipu：让编码 Agent 的记忆经得起查账" width="760">
+<img src="site/tools/og.svg" alt="Quipu：让 AI Agent 的记忆经得起查账" width="760">
 
 </div>
 
 <br>
 
-Quipu 会记住你的编码 Agent 在日常开发中学到的知识（代码约定、架构决策、操作步骤与避坑经验），并通过宿主工具的 Hooks 与 MCP 在恰当的时机交还给它。每条记忆都有完整版本历史，且能追溯到产生它的会话；每个 Agent 持有独立权限，且 Agent 写入的内容信任度低于人工确认的记忆；每次注入都会记录选中原因与 Token 开销。团队场景下还提供角色权限、审核队列与审计日志；团队服务器推荐使用 [Qdrant](docs/deploy.md#qdrant) 作为向量后端。
+Quipu 会记住你的 AI Agent 在日常工作中学到的知识（规范约定、架构决策、操作步骤与避坑经验），并通过宿主工具的 Hooks 与 MCP 在恰当的时机交还给它。每条记忆都有完整版本历史，且能追溯到产生它的会话；每个 Agent 持有独立权限，且 Agent 写入的内容信任度低于人工确认的记忆；每次注入都会记录选中原因与 Token 开销。团队场景下还提供角色权限、审核队列与审计日志；团队服务器推荐使用 [Qdrant](docs/deploy.md#qdrant) 作为向量后端。
 
 > *奇普（quipu）* 是印加人用打结的绳子记事的工具。在 Quipu 中，一个 **Project** 是一根主绳，每条 **记忆** 是一个绳结，每个 **Agent** 都是一位持有明确授权的记录官。
 
@@ -47,7 +47,7 @@ Quipu 会记住你的编码 Agent 在日常开发中学到的知识（代码约�
 
 ## 为什么选择 Quipu？
 
-常规的 Agent 记忆层在真实编码工作流里往往悄无声息地出错。Quipu 围绕其中最伤人的四个痛点设计：
+常规的 Agent 记忆层在真实工作流里往往悄无声息地出错。Quipu 围绕其中最伤人的四个痛点设计：
 
 | 常见痛点 | Quipu 的解法 |
 |---|---|
@@ -136,13 +136,22 @@ Quipu 会记住你的编码 Agent 在日常开发中学到的知识（代码约�
 
 ## 快速开始
 
-如果你已经在使用 Claude Code 或 Codex CLI，**不到 5 分钟、零额外 API Key** 即可跑通完整记忆闭环（无需单独准备 LLM Key、Embedding Key 或手动开终端常驻服务）。
+想先看界面？直接打开[在线演示](https://demo.quipumem.com)（`demo` / `quipu-demo`，每小时重置）。
 
-想先看界面？直接打开[在线演示](https://demo.quipumem.com)，使用用户名 `demo`、密码 `quipu-demo` 登录（含完整预置记忆、版本历史、关系、审核、注入日志与统计数据，每小时重置）。
+### 选择推荐配置（必选 vs 可选组件）
 
-### 个人零 Key 快速接入（无需环境变量）
+Quipu 是单个二进制文件、**内置 SQLite**（始终为唯一事实来源），且**不做多机数据库同步**。按场景二选一即可：
 
-本机已登录 `claude`（或 `codex`）时，安装二进制后执行两条命令即可开始编码：
+| 推荐配置 | 适用场景 | 必须组件 | 可选组件（按需叠加） |
+|---|---|---|---|
+| **方案 1：个人本地** | 单机使用，最快上手，零额外 API Key | 本机 `quipu` 二进制（内置 SQLite + Web UI）+ `quipu install <harness>` | 后台服务（`--service`）、本地订阅提炼（`--extractor auto`）或平台 LLM、Embedding 模型。*不需要 Docker、Qdrant、反向代理、OAuth 与 Web 密码。* |
+| **方案 2：共享服务** | 个人多端（VPS）**或**小团队共享 | **1 台服务端：** Docker Compose + TLS 反向代理（Caddy/nginx）+ `QUIPU_PUBLIC_URL` + 管理员强密码。<br>**客户端机器：** 需 Hooks + MCP 则装 `quipu` CLI 并 `quipu login`；*纯 MCP 客户端直连 `/mcp`，无需装 CLI* | 平台 LLM（推荐，服务端统一提炼）、Embedding 模型（推荐，语义检索）、**Qdrant**（仅配了 Embedding 时生效；团队或 >10 万条记忆推荐，否则向量留 SQLite 即可）、MCP OAuth、定时备份。 |
+
+> **优雅降级：** 不配 LLM → 仅关闭自动提炼（手动/MCP 读写与检索照常）；不配 Embedding → 自动使用 SQLite FTS5 关键词检索（支持中文 bigram 与标识符）。连远端服务的客户端机器**不要运行 `quipu init` 或 `quipu serve`**。
+
+### 方案 1：个人本地（零额外 API Key、零环境变量）
+
+本机已登录 `claude`（或 `codex`）时，安装二进制后两条命令即可用：
 
 ```sh
 # 安装 quipu 二进制到 ~/.local/bin（免 root）
@@ -151,49 +160,53 @@ curl -fsSL https://quipumem.com/install.sh | sh
 # 1. 初始化 ~/.quipu，开启本地订阅提炼并启动后台服务
 quipu init
 
-# 2. 接入 Claude Code（或 codex）—— 自动创建本地 Agent 并将 Key 存入 ~/.quipu/client.toml（权限 0600）
-quipu install claude-code
+# 2. 接入 Agent 工具 —— 自动创建本地 Agent 并将 Key 存入 ~/.quipu/client.toml（权限 0600）
+quipu install claude-code    # 或：codex | gemini-cli | antigravity | cursor
+
+# 3. 可选：随时通过一次性本机回环票据免密打开 Web 控制台
+quipu open
 ```
 
-之后直接运行 `claude`（或 `codex`）即可——无需 `export QUIPU_API_KEY`，也无需另开终端运行 `quipu serve`。如需非交互式一键初始化：
+无需 `export QUIPU_API_KEY`，无需另开终端跑 `quipu serve`。非交互式一键初始化（或交给 Agent 执行，见 [`/llms-zh.txt`](https://quipumem.com/llms-zh.txt)）：
 
 ```sh
 quipu init --non-interactive --provider none --extractor auto --service
 quipu install claude-code
+quipu doctor
 ```
 
-零 API Key、零环境变量背后的工作原理：
-
-- **用户级后台服务（实验性，1.x 内可能调整）：** 在交互终端运行 `quipu init` 时会询问是否将 Quipu 注册为后台用户服务（Linux 使用 `systemd`，macOS 使用 `launchd`，默认确认；非交互模式传 `--service`，或随时执行 `quipu service install`）。
-- **零环境变量配置（`quipu mcp stdio`，实验性）：** 本地模式下，`quipu install claude-code` 与 `quipu install codex` 通过 `quipu mcp stdio` 配置 MCP，并通过 `quipu hook` 命令接入全部 Hooks。二者均直接从 `~/.quipu/client.toml`（`0600` 权限）读取服务地址与 Key，宿主或仓库配置文件中不会出现任何明文 Key 或 `${QUIPU_API_KEY}`。团队或远端部署仍可使用 `--mcp-auth key`、`--mcp-auth oauth` 与 `--hook-mode http`。
-- **本地订阅自动提炼（实验性）：** 在交互式 `quipu init` 中（若暂不需要 Web 登录可直接回车跳过密码，Provider 选 `none` 并确认 `[y]`）或传入 `--extractor auto`，Quipu 会向 `~/.quipu/config.toml` 写入 `extractor = "auto"`。会话结束时，本地 `Stop` / `PreCompact` / `SessionEnd` Hook 会在后台拉起 `quipu extract-worker`，复用你已有的 `claude` / `codex` 订阅完成提炼（会消耗订阅额度；全局默认仍为 `server`）。
-- **无 Embedding 照常检索：** 未配置向量模型时自动使用 SQLite FTS5 关键词检索（支持中文 bigram 与复合标识符）。
-- **随时自检：** 执行 `quipu doctor` 可一次性检查后台服务状态、Hooks 与 stdio MCP 连通性及鉴权、当前生效的提炼模式与最近一次提炼记录（服务异常或提炼跳过时会给出明确告警）。
-
-Codex CLI 用法完全一致（`quipu install codex`），同时支持 Gemini CLI（`quipu install gemini-cli`）。卸载时执行 `quipu uninstall <harness>` 可精准清理注入的配置，添加 `--dry-run` 可先预览变更 Diff。
-
-### 可选：接入平台级 LLM / Embedding 服务
-
-如需使用 OpenAI 兼容接口（OpenAI、DeepSeek、OpenRouter、Ollama、vLLM、各类网关）或 Gemini 进行服务端提炼和语义向量检索，可在交互式 `quipu init` 中选择 `openai` 或 `gemini`，也可稍后在 Web 控制台（`http://127.0.0.1:7737/`，如跳过密码可用 `quipu user passwd` 补设）配置，或通过非交互命令一步完成：
+- **零 Key 工作原理：** `quipu init` 注册用户级后台服务（`systemd` / `launchd`，实验性）并写入 `extractor = "auto"`（实验性，后台复用本机 `claude`/`codex` 订阅提炼）；`quipu install claude-code|codex` 默认使用 `quipu mcp stdio` 与 command hooks（读 `~/.quipu/client.toml`，配置中不留明文 Key）。随时可用 `quipu open` 免密直达本地 Web 控制台，`quipu bootstrap` 导入既有 `CLAUDE.md`/`AGENTS.md`，`quipu uninstall <harness>` 干净卸载。
+- **可选：接入平台级 LLM / Embedding：** 可在 `quipu init`、Web 控制台（`quipu open`）或非交互命令中配置 OpenAI 兼容接口（OpenAI、DeepSeek、OpenRouter、Ollama、vLLM 等）或 Gemini；配置平台 LLM 后 `extractor = "auto"` 会自动切到服务端提炼：
 
 ```sh
 QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive \
-  --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small
+  --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small --service
 ```
 
-一旦配置了平台 LLM，`extractor = "auto"` 会自动切换为服务端提炼。
+### 方案 2：个人多端 / 团队共享（远端服务）
 
-### 其他安装方式、多机共用与团队部署
+部署 **1 台**带 HTTPS 的中心服务，每台设备（或每位成员）作为独立可吊销的 Agent 接入：
 
-- **发布包校验与 `go install`：** `install.sh` 从 [GitHub Releases](https://github.com/evilgaoshu/quipu/releases) 下载最新版并自动校验 SHA-256（已装 cosign 时同时校验签名），免 root 安装（支持 `QUIPU_VERSION=1.0.0`、`QUIPU_INSTALL_DIR=...`，详见[发布包校验](SECURITY.md#verifying-releases)）。使用 Go 1.25+ 可执行 `go install github.com/evilgaoshu/quipu/cmd/quipu@latest` 安装 CLI/服务端（不含内嵌 Web UI；源码构建完整版请运行 `make web build`）。
-- **多台开发机连接远端服务：** 在另一台机器执行 `quipu login https://quipu.example.com`（通过浏览器授权并保存该机器专属的 Agent Key），随后运行 `quipu install claude-code`；加上 `--mcp-auth oauth` 可使用 OAuth 认证 MCP。详见[多机接入](docs/harness-setup.md#multiple-machines-and-a-remote-server)与 [OAuth 配置](docs/harness-setup.md#oauth)。
-- **团队共享服务器：** 使用 [Dockerfile](Dockerfile) 与 Docker Compose 在 TLS 反向代理后部署；默认 Compose 编排已集成团队推荐的 Qdrant 向量后端。详见[部署指南](docs/deploy.md)。
+1. **服务端（部署一次）：** 用 Docker Compose 配合 Caddy / nginx TLS 启动（详见 [docs/deploy.md](docs/deploy.md)）：
+   - **个人多端 / 10 万条以内（或未配 Embedding）：** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build`（仅 SQLite，无需 Qdrant）。
+   - **团队共享（配合 Embedding）：** `docker compose -f deploy/docker-compose.yml up -d --build`（Quipu + Qdrant）。
+   - 在 `.env` 或 Web 控制台配置平台 LLM 与 Embedding，设置 `QUIPU_PUBLIC_URL`，并开启 `[backup].schedule = "daily"`。
+2. **每台客户端机器** *（不要执行 `quipu init` 或 `quipu serve`）*：
+   - **完整 Hooks + MCP**（`claude-code`、`codex`、`gemini-cli`、`antigravity`）：
+     ```sh
+     curl -fsSL https://quipumem.com/install.sh | sh
+     quipu login https://quipu.example.com        # 浏览器授权，保存本机专属 Agent Key
+     quipu install claude-code --mcp-auth oauth   # 或省略 --mcp-auth 使用 API Key / stdio
+     ```
+   - **纯 MCP 客户端**（Cursor、VS Code、Zed 等）：直接配置 `https://quipu.example.com/mcp`（OAuth 或 API Key），无需在本机安装 `quipu`。详见[多机接入](docs/harness-setup.md#multiple-machines-and-a-remote-server)与 [OAuth 配置](docs/harness-setup.md#oauth)。
+
+**其他安装方式：** `install.sh` 自动校验 SHA-256（已装 cosign 时同时验签；支持 `QUIPU_VERSION=1.0.0`、`QUIPU_INSTALL_DIR=...`，见[发布包校验](SECURITY.md#verifying-releases)）。使用 Go 1.25+ 可通过 `go install github.com/evilgaoshu/quipu/cmd/quipu@latest` 安装（不含内嵌 Web UI；源码构建完整版运行 `make web build`）。
 
 ---
 
-## 编码工具支持
+## Agent 工具支持
 
-| 编码工具（Harness） | 自动注入（Hooks） | 会话采集与提炼 | MCP 工具 | 接入方式 |
+| Agent 工具（Harness） | 自动注入（Hooks） | 会话采集与提炼 | MCP 工具 | 接入方式 |
 |---|---|---|---|---|
 | **Claude Code** | 会话开始 + 每次提问 | 支持 | 支持 | `quipu install claude-code` 或 [`integrations/claude-code`](integrations/claude-code) |
 | **Codex CLI** | 会话开始 + 每次提问 | 支持 | 支持 | `quipu install codex` |
@@ -244,7 +257,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive
 
 ## 竞品对比与评测数据
 
-Quipu 聚焦编码 Agent 场景与记忆可审计性。下表依据各项目截至 2026-11-28 的公开 README、文档与 Issue 整理（许可证于 2026-11-30 复核），每项结论均可在调研笔记 [docs/competitors.md](docs/competitors.md) 中溯源。我们尚未长期深度使用全部产品，欢迎勘误补充。
+Quipu 聚焦 AI Agent 场景与记忆可审计性。下表依据各项目截至 2026-11-28 的公开 README、文档与 Issue 整理（许可证于 2026-11-30 复核），每项结论均可在调研笔记 [docs/competitors.md](docs/competitors.md) 中溯源。我们尚未长期深度使用全部产品，欢迎勘误补充。
 
 | 对比维度 | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
@@ -293,7 +306,7 @@ Quipu 聚焦编码 Agent 场景与记忆可审计性。下表依据各项目截�
 
 ## 参与贡献
 
-欢迎一切形式的贡献：缺陷报告、功能建议、工具适配笔记、文档改进、代码评审与 Pull Request。构建、测试流程与贡献者署名方式请见 [CONTRIBUTING.md](CONTRIBUTING.md)；代码包结构与扩展点见 [CLAUDE.md](CLAUDE.md)（同时面向人类与编码 Agent 编写）。
+欢迎一切形式的贡献：缺陷报告、功能建议、工具适配笔记、文档改进、代码评审与 Pull Request。构建、测试流程与贡献者署名方式请见 [CONTRIBUTING.md](CONTRIBUTING.md)；代码包结构与扩展点见 [CLAUDE.md](CLAUDE.md)（同时面向人类与 AI Agent 编写）。
 
 ## 贡献者
 

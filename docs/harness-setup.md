@@ -1,6 +1,6 @@
 # Harness setup
 
-Quipu plugs into coding-agent harnesses in two ways:
+Quipu plugs into AI agent harnesses in two ways:
 
 - **Hooks** inject relevant memories automatically (at session start and on every prompt) and report the session so that durable knowledge is extracted into memories after it ends.
 - **MCP tools** (`memory_search`, `memory_get`, `memory_add`, `memory_update`, `memory_archive`, `project_list`) let the agent look things up and maintain memories on demand.
@@ -18,27 +18,24 @@ Quipu plugs into coding-agent harnesses in two ways:
 
 ## Before you start
 
-1. A running server: `quipu init` once (in a terminal, it offers to install and start Quipu as a background user service via `systemd`/`launchd`, default yes; or pass `--service` / run `quipu service install` / `quipu serve`, default `http://127.0.0.1:7737`).
-2. Extraction & search:
-   - **Zero extra API keys (Experimental, may change in 1.x):** if you already have `claude` or `codex` signed in locally, run `quipu init --non-interactive --provider none --extractor auto --service` (or confirm the interactive prompts during `quipu init`). Report hooks (`Stop`, `PreCompact`, `SessionEnd`) always run as local `quipu hook` command hooks and automatically launch `quipu extract-worker` in the background; without an embedding provider, retrieval uses FTS5 keyword search.
-   - **Platform providers (optional):** configure an LLM provider for server-side extraction and an embedding provider for semantic retrieval (asked by `quipu init`, or in the Web UI settings, or `[llm]` / `[embedding]` in `~/.quipu/config.toml`; see [configuration.md](configuration.md)). `quipu doctor` reports the background service, server/hook connectivity, effective extractor mode, local CLI availability, and the latest extraction run.
-3. Connect your harness:
+Pick your setup first:
 
-   ```sh
-   quipu install claude-code    # or: quipu install codex
-   ```
+- **Option 1 — Personal local (single machine):** run `quipu init` once on this machine. It offers to install a user background service (`systemd`/`launchd`, `--service`), can enable zero-key local subscription extraction (`--extractor auto`, Experimental; reuses your signed-in `claude`/`codex` CLI; without embeddings, retrieval uses SQLite FTS5 keyword search), and lets you open the local Web UI anytime via `quipu open` (even if you skip the Web password). Optional platform LLM/Embedding providers can be configured during `quipu init` or later via `quipu open` (see [configuration.md](configuration.md)).
+- **Option 2 — Remote / multi-machine or team server:** **do not run `quipu init` or `quipu serve` on this machine.** Deploy one shared server ([deploy.md](deploy.md)), then sign this machine in:
+  ```sh
+  quipu login https://quipu.example.com
+  ```
+  *(MCP-only clients like Cursor, VS Code, or Zed can connect directly to `https://quipu.example.com/mcp` without installing the `quipu` CLI.)*
 
-   On a local setup where `~/.quipu/quipu.db` exists and no key is saved for that harness yet, `quipu install` automatically creates an agent named `<harness>@<hostname>` with `read, inject, write, update` on your personal projects and stores its key in `~/.quipu/client.toml` (mode `0600`, under `[keys]`, one key per harness). For local `claude-code` and `codex`, MCP defaults to `quipu mcp stdio` (Experimental, may change in 1.x) and all hooks default to `quipu hook` command hooks — **no API keys appear in harness or project files, and no `QUIPU_API_KEY` environment variable is needed**.
+Then connect your harness:
 
-   If the server runs elsewhere (team or remote VPS), run `quipu login <server-url>` first (see [Multiple machines](#multiple-machines-and-a-remote-server)), or create the agent in the Web UI (or with `quipu agent create`) and pass `--api-key qp_...`.
+```sh
+quipu install claude-code    # or: codex | gemini-cli | antigravity | cursor
+```
 
-4. Environment variables (only needed for `--mcp-auth key` or `--hook-mode http`, or other harnesses like Gemini CLI / Cursor):
-
-   ```sh
-   export QUIPU_API_KEY=qp_...
-   ```
-
-   Use `--key-env NAME` if you want a different variable name. Project-scoped files (`.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.agents/mcp_config.json`) never contain literal API keys.
+- **Local `claude-code` / `codex` (zero env vars):** when `~/.quipu/quipu.db` exists and no key is saved yet, `quipu install` auto-creates `<harness>@<hostname>` in `~/.quipu/client.toml` (mode `0600`) and configures `quipu mcp stdio` (Experimental) + command hooks — no keys in harness/project configs and no `QUIPU_API_KEY` env var needed.
+- **Remote / team servers:** pass `--mcp-auth oauth` (recommended for Claude Code / Codex so MCP needs no env var) or `--mcp-auth key` with `export QUIPU_API_KEY=qp_...` (also used by Gemini CLI / Cursor / `--hook-mode http`; `--key-env NAME` changes the variable name). Project-scoped files (`.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `.agents/mcp_config.json`) never contain literal API keys.
+- **Verify anytime:** `quipu doctor` checks service/server reachability, auth, effective extractor mode, and latest extraction run.
 
 Every install is idempotent and merges into your existing configuration. Each file that changes is backed up next to itself as `<file>.quipu-backup-<time>`. Add `--dry-run` to see the diff without writing anything, and `quipu uninstall <harness>` removes exactly what Quipu added.
 
