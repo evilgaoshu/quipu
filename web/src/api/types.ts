@@ -123,10 +123,16 @@ export interface DemoCredentials {
   username: string
   password?: string
 }
+export interface DemoTour {
+  injection_session_id?: string
+  review_id?: string
+  memory_id?: string
+}
 export interface DemoStatus {
   enabled: boolean
   banner?: DemoBanner
   credentials?: DemoCredentials
+  tour?: DemoTour
 }
 
 // ---- health ---------------------------------------------------------------

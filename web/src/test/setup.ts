@@ -12,6 +12,8 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 beforeEach(() => {
   resetDB()
   localStorage.clear()
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
   setCsrfToken(null)
   setUnauthenticatedHandler(null)
   setReauthHandler(null)

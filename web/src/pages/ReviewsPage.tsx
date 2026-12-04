@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
-import { Link } from 'react-router'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { reviews } from '../api/endpoints'
 import { qk, useAgents, useMe, useMemoriesByIds, useReviews } from '../api/queries'
 import type { Memory, Review, ReviewStatus } from '../api/types'
@@ -15,7 +15,7 @@ import { useTitle } from '../lib/useTitle'
 
 const ACTION_TONE: Record<string, string> = { add: 'green', update: 'indigo', archive: 'muted', unarchive: 'ochre', delete: 'red', restore: 'ochre' }
 
-function ReviewCard({ review, projectName }: { review: Review; projectName: string }) {
+function ReviewCard({ review, projectName, highlighted = false }: { review: Review; projectName: string; highlighted?: boolean }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
@@ -23,6 +23,10 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   const me = useMe()
   const noteId = useId()
   const editId = useId()
+  const cardRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (highlighted) cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  }, [highlighted])
   // For `add`, current is the pending memory itself; show it as new content.
   const current = review.action === 'add' ? null : (review.current ?? null)
   const proposedContent = review.proposed?.content ?? current?.content ?? ''
@@ -64,7 +68,13 @@ function ReviewCard({ review, projectName }: { review: Review; projectName: stri
   const meId = me.data?.principal.user_id
 
   return (
-    <article className="card review" aria-labelledby={headingId}>
+    <article
+      ref={cardRef}
+      className={`card review${highlighted ? ' review-highlighted' : ''}`}
+      aria-labelledby={headingId}
+      data-review-id={review.id}
+      data-highlighted={highlighted ? 'true' : undefined}
+    >
       <header className="review-head">
         <h2 id={headingId} className="review-title">
           <Badge tone={ACTION_TONE[review.action] ?? 'muted'} solid>
@@ -262,6 +272,8 @@ export function ReviewsPage() {
   const { t } = useI18n()
   useTitle(t('reviews.title'))
   const { projects } = useCurrentProject()
+  const [searchParams] = useSearchParams()
+  const highlightId = searchParams.get('highlight') ?? ''
   const [projectId, setProjectId] = useState('')
   const [status, setStatus] = useState<ReviewStatus | 'all'>('pending')
   const list = useReviews(status, projectId || undefined)
@@ -307,7 +319,7 @@ export function ReviewsPage() {
       ) : (
         <div className="review-list">
           {items.map((r) => (
-            <ReviewCard key={r.id} review={r} projectName={names.get(r.project_id) ?? r.project_id} />
+            <ReviewCard key={r.id} review={r} projectName={names.get(r.project_id) ?? r.project_id} highlighted={Boolean(highlightId && r.id === highlightId)} />
           ))}
           {list.hasNextPage ? (
             <button type="button" className="btn" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
