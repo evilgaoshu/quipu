@@ -1,10 +1,21 @@
 # Quipu
 
-> Local-first, auditable memory server and MCP/hook integration for AI coding agents (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, and generic `mcp`). Single static Go binary with SQLite storage, optional Qdrant vector index, zero-key local subscription extraction, Web UI, REST API, and OAuth/API-key/stdio auth.
+> Local-first, auditable memory server and MCP/hook integration for AI agents (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, and generic `mcp`). Single static Go binary with SQLite storage, optional Qdrant vector index, zero-key local subscription extraction, Web UI, REST API, and OAuth/API-key/stdio auth.
 
 > Chinese version: https://quipumem.com/llms-zh.txt
 
-This file provides deterministic, non-interactive installation and verification steps for coding agents acting on a user's behalf.
+This file provides deterministic, non-interactive installation and verification steps for AI agents acting on a user's behalf.
+
+## Recommended Setups (Required vs. Optional)
+
+Quipu ships as one binary with **SQLite built in** (source of truth) and **does not sync databases between machines**. Choose one of two profiles (confirm with the user if unclear):
+
+| Profile | Use case | Required | Optional |
+|---|---|---|---|
+| **1. Personal local** | Single machine (default) | Local `quipu` binary (built-in SQLite + Web UI) + `quipu install <harness>` | `--service` (background user service), `--extractor auto` (reuses local `claude`/`codex` CLI) or platform LLM, Embedding model. *Skip Docker, Qdrant, TLS proxy, OAuth, Web password.* |
+| **2. Shared server** | Personal multi-machine **or** team | **Server (once):** Docker Compose (`docker-compose.sqlite.yml` for multi-machine / <100k memories / no Embedding; `docker-compose.yml` + Qdrant for teams with Embedding) + TLS proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password.<br>**Client (each machine):** Do **not** run `quipu init` or `quipu serve`. Full Hooks + MCP: `quipu` CLI + `quipu login <url>` + `quipu install <harness>`. MCP-only clients: connect directly to `<url>/mcp` (no CLI needed). | Platform LLM (recommended for central extraction), Embedding model (recommended; Qdrant only stores vectors when Embedding is set), MCP OAuth (`--mcp-auth oauth`), `[backup].schedule = "daily"`. |
+
+Degradation rules: no LLM -> automatic extraction off (manual/MCP writes & search still work); no Embedding -> SQLite FTS5 keyword search.
 
 ## Safety & Execution Rules for Agents
 
@@ -13,7 +24,7 @@ This file provides deterministic, non-interactive installation and verification 
 - **Keep secrets out of git, harness configs, and argv**: Pass platform provider keys only via `QUIPU_INIT_API_KEY` (never CLI flags). On local setups, `quipu install claude-code` and `quipu install codex` store the auto-created agent key in `~/.quipu/client.toml` (mode `0600`) and use `quipu mcp stdio` + command hooks — no `qp_` key or `QUIPU_API_KEY` env var is written into harness or repo configs. For remote or `--mcp-auth key` setups, never commit `qp_` keys or passwords to version control. Never log or commit one-time ticket URLs printed by `quipu open`.
 - **Preview edits and imports before writing**: `quipu install <harness>` supports `--dry-run` and automatically backs up modified files (`*.quipu-backup-<time>`). `quipu bootstrap --dry-run` previews candidate memories from existing repo docs before writing.
 
-## Non-Interactive Installation Workflow (Zero Extra API Keys, No Env Vars)
+## Profile 1: Personal Local Setup (Zero Extra API Keys, No Env Vars)
 
 ### 1. Install the binary (no root required)
 
@@ -67,7 +78,7 @@ Key `quipu init` flags and env vars:
 - `--base-url` (env: `QUIPU_INIT_BASE_URL`), `--llm-model` (env: `QUIPU_INIT_LLM_MODEL`), `--embedding-model` (env: `QUIPU_INIT_EMBEDDING_MODEL`), `--embedding-dim`, `--skip-provider-test`
 - `QUIPU_INIT_API_KEY`: optional provider API key env var
 
-### 3. Connect a coding harness (no env vars needed locally)
+### 3. Connect an agent harness (no env vars needed locally)
 
 Supported `<harness>` targets: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`, `mcp`.
 
@@ -123,6 +134,16 @@ quipu open
 ```
 
 `quipu open` issues a single-use, 60-second-TTL localhost-only ticket (bound strictly to loopback with proxy headers rejected) and opens `http://127.0.0.1:7737/` in the default browser — even if the admin Web password was skipped during `quipu init`. Use `quipu open --no-browser` to print the URL only (e.g. over SSH), or `quipu open --path /injections` to jump to a specific page. Agents should not log or commit printed one-time ticket URLs.
+
+## Profile 2: Shared Server (Multi-Machine or Team)
+
+1. **Server (once, behind Caddy/nginx HTTPS):**
+   - Personal multi-machine / <100k memories (or no Embedding): `docker compose -f deploy/docker-compose.sqlite.yml up -d --build`
+   - Team server (with Embedding): `docker compose -f deploy/docker-compose.yml up -d --build` (Quipu + Qdrant)
+   - Set `QUIPU_PUBLIC_URL`, `QUIPU_ADMIN_PASSWORD`, optional platform LLM/Embedding, and `[backup].schedule = "daily"`. See [Deployment](https://quipumem.com/docs/deploy/).
+2. **Each client machine** (never run `quipu init` or `quipu serve` on client machines):
+   - Full Hooks + MCP: install binary, then run `quipu login https://quipu.example.com` (or `--no-browser --port 8765` / `--api-key-stdin`), `quipu install <harness> --dry-run`, `quipu install <harness> --mcp-auth oauth` (or omit `--mcp-auth`), and `quipu doctor`.
+   - MCP-only clients (Cursor, VS Code, Zed, etc.): configure `https://quipu.example.com/mcp` directly via OAuth or API key (no local `quipu` binary needed).
 
 ## Documentation URLs
 

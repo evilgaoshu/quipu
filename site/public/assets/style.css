@@ -551,6 +551,20 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.35rem); }
 }
 .c-tag { color: var(--red); font-weight: 500; } .c-attr { color: var(--indigo); } .c-str { color: var(--green); }
 
+/* Quickstart: 2 Recommended Setup Profiles */
+.setup-profiles {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line); background: var(--surface);
+  margin-bottom: 24px;
+}
+.setup-card {
+  padding: 20px 24px 22px; min-width: 0;
+  border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.setup-card:last-child { border-right: 0; }
+.setup-card h3 { margin: 0; font-size: 1.05rem; }
+
 /* Quickstart: 2x2 Hairline Steps Grid */
 .steps {
   list-style: none; counter-reset: step; padding: 0; margin: 0;
@@ -700,9 +714,9 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.35rem); }
   .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inject-demo, .history-grid { grid-template-columns: minmax(0, 1fr); }
   .inject-demo > *, .history-copy, .number-figure { min-width: 0; }
-  .agent-handoff-grid { grid-template-columns: minmax(0, 1fr); }
-  .agent-handoff-col { border-right: 0; border-bottom: 1px solid var(--line); }
-  .agent-handoff-col:last-child { border-bottom: 0; }
+  .agent-handoff-grid, .setup-profiles { grid-template-columns: minmax(0, 1fr); }
+  .agent-handoff-col, .setup-card { border-right: 0; border-bottom: 1px solid var(--line); }
+  .agent-handoff-col:last-child, .setup-card:last-child { border-bottom: 0; }
   .roadmap { grid-template-columns: minmax(0, 1fr); border-top: 0; border-left: 1px solid var(--line); margin-left: 6px; }
   .rm-item { padding: 0 0 24px 24px; }
   .rm-knot { top: 2px; left: -7px; }
@@ -731,7 +745,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.35rem); }
   .steps li { padding: 20px 16px 20px 58px; }
   .steps li::before { left: 16px; top: 18px; }
   .agent-handoff-head { padding: 16px; }
-  .agent-handoff-col { padding: 18px 16px 20px; }
+  .agent-handoff-col, .setup-card { padding: 18px 16px 20px; }
   .agent-rules li { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .header-inner { gap: 10px; }
   .footer-inner { padding: 20px 16px 28px; }

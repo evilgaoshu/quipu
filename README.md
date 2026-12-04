@@ -6,7 +6,7 @@
   <img alt="Quipu" src="site/public/assets/logo-light.svg" width="320">
 </picture>
 
-<h3>Transparent, auditable memory for coding agents — for individuals and small teams.</h3>
+<h3>Transparent, auditable memory for AI agents — for individuals and small teams.</h3>
 
 <p>
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
@@ -31,13 +31,13 @@
 
 <br>
 
-<img src="site/tools/og.svg" alt="Quipu: transparent, auditable memory for coding agents" width="760">
+<img src="site/tools/og.svg" alt="Quipu: transparent, auditable memory for AI agents" width="760">
 
 </div>
 
 <br>
 
-Quipu remembers what your coding agents learn (conventions, decisions, procedures, gotchas) and returns it at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, [Qdrant](docs/deploy.md#qdrant) is the recommended vector backend.
+Quipu remembers what your AI agents learn (conventions, decisions, procedures, gotchas) and returns it at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, [Qdrant](docs/deploy.md#qdrant) is the recommended vector backend.
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
@@ -47,7 +47,7 @@ Quipu remembers what your coding agents learn (conventions, decisions, procedure
 
 ## Why Quipu?
 
-Conventional agent memory layers tend to fail silently in real coding workflows. Quipu is built around the four failure modes that hurt most:
+Conventional agent memory layers tend to fail silently in real workflows. Quipu is built around the four failure modes that hurt most:
 
 | Failure mode | How Quipu solves it |
 |---|---|
@@ -136,58 +136,71 @@ Explore the live console at [demo.quipumem.com](https://demo.quipumem.com) (sign
 
 ## Quickstart
 
-Under five minutes with **zero extra API keys** if you already use Claude Code or Codex CLI (no LLM key, no embedding key, no separate server setup).
+Want to explore the Web console first? Open the [live demo](https://demo.quipumem.com) (`demo` / `quipu-demo`, resets hourly).
 
-Want to explore the Web console first? Open the [live demo](https://demo.quipumem.com) and sign in with username `demo` and password `quipu-demo` (seeded with sample memories, version history, relations, reviews, injection logs and statistics; data resets every hour).
+### Choose a setup (required vs. optional)
 
-### Personal setup (zero extra API keys, no environment variables)
+Quipu ships as a single binary with **SQLite built in** (always the source of truth) and **never syncs databases between machines**. Pick one of two recommended setups:
 
-Already signed in to `claude` (or `codex`)? Install the binary, run two commands, and start coding:
+| Setup | Best for | Required components | Optional (add when needed) |
+|---|---|---|---|
+| **1. Personal local** | Single machine, fastest start, zero extra API keys | Local `quipu` binary (built-in SQLite + Web UI) + `quipu install <harness>` | Background service (`--service`), local subscription extraction (`--extractor auto`) or platform LLM, Embedding model. *Skip Docker, Qdrant, TLS proxy, OAuth, Web password.* |
+| **2. Shared server** | Personal multi-machine **or** team | **1 server:** Docker Compose + TLS proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password.<br>**Clients:** `quipu` CLI + `quipu login` for Hooks + MCP *(MCP-only clients connect directly to `/mcp` — no CLI needed)* | Platform LLM (recommended for central extraction), Embedding model (recommended for semantic search), **Qdrant** (only useful with Embedding; recommended for teams or >100k memories; otherwise keep vectors in SQLite), MCP OAuth, scheduled backups. |
+
+> **Graceful degradation:** No LLM → automatic extraction is off (manual/MCP writes & search still work). No Embedding → SQLite FTS5 keyword search (CJK bigrams & identifiers). On remote client machines, **do not run `quipu init` or `quipu serve`**.
+
+### Option 1: Personal local (zero extra API keys, no env vars)
+
+Already signed in to `claude` (or `codex`)? Install the binary, run two commands, and start working:
 
 ```sh
-# Install the quipu binary (~/.local/bin)
+# Install the quipu binary (~/.local/bin, no root)
 curl -fsSL https://quipumem.com/install.sh | sh
 
 # 1. Initialise ~/.quipu, enable local subscription extraction, and start the background service
 quipu init
 
-# 2. Connect Claude Code (or `codex`) — creates the local agent and stores its key in ~/.quipu/client.toml (mode 0600)
-quipu install claude-code
+# 2. Connect your harness — auto-creates local agent in ~/.quipu/client.toml (mode 0600)
+quipu install claude-code    # or: codex | gemini-cli | antigravity | cursor
+
+# 3. Optional: open the local Web console anytime via a one-time loopback ticket
+quipu open
 ```
 
-Then just run `claude` (or `codex`) directly — no `export QUIPU_API_KEY`, no separate `quipu serve` terminal. For non-interactive setup:
+No `export QUIPU_API_KEY`, no separate `quipu serve` terminal. For non-interactive setup (or handing off to an agent, see [`/llms.txt`](https://quipumem.com/llms.txt)):
 
 ```sh
 quipu init --non-interactive --provider none --extractor auto --service
 quipu install claude-code
+quipu doctor
 ```
 
-How this works without API keys or environment variables:
-
-- **Background service (Experimental, may change in 1.x):** in a terminal, `quipu init` asks whether to install and start Quipu as a user background service (`systemd` on Linux, `launchd` on macOS, default yes; non-interactive: `--service`, or run `quipu service install` anytime).
-- **Zero env vars (`quipu mcp stdio`, Experimental, may change in 1.x):** on a local setup, `quipu install claude-code` and `quipu install codex` configure MCP via `quipu mcp stdio` and all hooks via `quipu hook` command hooks. Both read the server URL and API key from `~/.quipu/client.toml` (mode `0600`), so no API keys or `${QUIPU_API_KEY}` variables ever appear in harness or project configs. For team or remote deployments, `--mcp-auth key`, `--mcp-auth oauth`, and `--hook-mode http` remain available.
-- **Automatic extraction (Experimental, may change in 1.x):** in interactive `quipu init` (press Enter to skip the Web password if you only want CLI/hooks for now, choose `none`, and confirm `[y]`) or with `--extractor auto`, Quipu writes `extractor = "auto"` to `~/.quipu/config.toml`. After a session ends, local `Stop` / `PreCompact` / `SessionEnd` command hooks spawn `quipu extract-worker` in the background using your existing `claude` / `codex` subscription (consumes subscription quota; global default remains `server`).
-- **Search without embeddings:** without an embedding provider, Quipu automatically uses SQLite FTS5 keyword search (with CJK bigrams and compound identifiers) — nothing breaks.
-- **Check health anytime:** `quipu doctor` confirms the background service is running, hooks and stdio MCP can reach and authenticate to the server, the effective extractor mode, and the latest extraction run (and warns prominently if the server is down or extraction was skipped).
-
-Codex CLI works the same way (`quipu install codex`); Gemini CLI is also supported (`quipu install gemini-cli`). `quipu uninstall <harness>` removes exactly what was added; `--dry-run` shows the diff first.
-
-### Optional: Platform LLM / Embedding providers
-
-To use an OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini for server-side extraction and semantic (vector) search, run `quipu init` interactively and choose `openai` or `gemini`, configure it later in the Web UI (`http://127.0.0.1:7737/`, set a password with `quipu user passwd` if you skipped it), or pass everything non-interactively:
+- **How zero-key local mode works:** `quipu init` installs a user background service (`systemd` / `launchd`, Experimental), sets `extractor = "auto"` so hooks reuse your local `claude` / `codex` subscription in the background (Experimental), and `quipu install claude-code|codex` configures `quipu mcp stdio` + command hooks reading `~/.quipu/client.toml` (no keys in harness or repo configs). Open the local Web UI anytime with `quipu open` (even if you skipped the Web password), seed existing `CLAUDE.md` / `AGENTS.md` with `quipu bootstrap`, and remove cleanly with `quipu uninstall <harness>`.
+- **Optional platform LLM / Embedding:** Configure an OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini during `quipu init`, later via `quipu open`, or non-interactively (once a platform LLM is configured, `extractor = "auto"` switches to server-side extraction automatically):
 
 ```sh
 QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive \
-  --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small
+  --provider openai --llm-model gpt-4.1-mini --embedding-model text-embedding-3-small --service
 ```
 
-When a platform LLM is configured, `extractor = "auto"` automatically switches to server-side extraction.
+### Option 2: Multi-machine or team (shared server)
 
-### Alternative installs, multiple machines, and team deployments
+Run **one** Quipu server behind HTTPS; every machine (or teammate) connects as its own revocable agent.
 
-- **Install verification & `go install`:** `install.sh` downloads the latest release from [GitHub Releases](https://github.com/evilgaoshu/quipu/releases), verifies SHA-256 (and cosign if installed), and needs no root (`QUIPU_VERSION=1.0.0`, `QUIPU_INSTALL_DIR=...`; [verifying releases](SECURITY.md#verifying-releases)). With Go 1.25+, `go install github.com/evilgaoshu/quipu/cmd/quipu@latest` installs the CLI/server without the embedded Web UI (build from source with `make web build` to include the UI).
-- **Another machine or remote server:** run `quipu login https://quipu.example.com` on that machine (signs in through the browser and stores a per-machine agent key), then `quipu install claude-code`. Add `--mcp-auth oauth` to authenticate MCP with OAuth instead of `QUIPU_API_KEY`. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
-- **Teams and shared servers:** build the container image from the [Dockerfile](Dockerfile) and run it with Docker Compose behind a TLS reverse proxy; the default Compose file includes Qdrant, the recommended vector backend for team servers. See [docs/deploy.md](docs/deploy.md).
+1. **Server (deploy once):** Use Docker Compose behind Caddy or nginx TLS ([docs/deploy.md](docs/deploy.md)):
+   - **Personal multi-machine / <100k memories (or no Embedding):** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build` (SQLite only, no Qdrant).
+   - **Team server (with Embedding):** `docker compose -f deploy/docker-compose.yml up -d --build` (Quipu + Qdrant).
+   - Set a platform LLM & Embedding in `.env` or Web Settings, set `QUIPU_PUBLIC_URL`, and enable `[backup].schedule = "daily"`.
+2. **Each client machine** *(do not run `quipu init` or `quipu serve`)*:
+   - **Full Hooks + MCP** (`claude-code`, `codex`, `gemini-cli`, `antigravity`):
+     ```sh
+     curl -fsSL https://quipumem.com/install.sh | sh
+     quipu login https://quipu.example.com        # browser login -> saves per-machine agent key
+     quipu install claude-code --mcp-auth oauth   # or omit --mcp-auth to use API key / stdio
+     ```
+   - **MCP-only clients** (Cursor, VS Code, Zed, etc.): connect directly to `https://quipu.example.com/mcp` via OAuth or API key — no local `quipu` binary needed. Details: [multiple machines](docs/harness-setup.md#multiple-machines-and-a-remote-server) and [OAuth](docs/harness-setup.md#oauth).
+
+**Alternative installs:** `install.sh` verifies SHA-256 (and cosign if installed; `QUIPU_VERSION=1.0.0`, `QUIPU_INSTALL_DIR=...`; [verifying releases](SECURITY.md#verifying-releases)). With Go 1.25+, `go install github.com/evilgaoshu/quipu/cmd/quipu@latest` installs the CLI/server without the embedded Web UI (build from source with `make web build` to include the UI).
 
 ---
 
@@ -244,7 +257,7 @@ For the full memory poisoning threat model, defaults, and residual risks, see [d
 
 ## How Quipu compares
 
-Quipu focuses on coding agents and on accountability. The table summarises how each project works today, from its own README, documentation and issue tracker as read on 2026-11-28 (licenses rechecked 2026-11-30). Every cell is sourced in [docs/competitors.md](docs/competitors.md) (Chinese, with links). We have not used these products long-term; corrections are welcome.
+Quipu focuses on AI agents and on accountability. The table summarises how each project works today, from its own README, documentation and issue tracker as read on 2026-11-28 (licenses rechecked 2026-11-30). Every cell is sourced in [docs/competitors.md](docs/competitors.md) (Chinese, with links). We have not used these products long-term; corrections are welcome.
 
 | Dimension | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
@@ -293,7 +306,7 @@ Further reading: [docs/roadmap.md](docs/roadmap.md) (Chinese), [design document]
 
 ## Contributing
 
-Bug reports, issues, harness notes, documentation improvements, reviews and pull requests are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, build, test, and get recognized, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (written for both humans and coding agents).
+Bug reports, issues, harness notes, documentation improvements, reviews and pull requests are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, build, test, and get recognized, and [CLAUDE.md](CLAUDE.md) for the package layout and extension points (written for both humans and AI agents).
 
 ## Contributors
 

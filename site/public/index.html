@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quipu — transparent, auditable memory for coding agents</title>
-  <meta name="description" content="Quipu is open-source memory for coding agents: every memory traceable to its source and versioned, per-agent permissions and trust, an injection log that explains what the model saw, and review and audit for teams. Stable since 1.0.">
+  <title>Quipu — transparent, auditable memory for AI agents</title>
+  <meta name="description" content="Quipu is open-source memory for AI agents: every memory traceable to its source and versioned, per-agent permissions and trust, an injection log that explains what the model saw, and review and audit for teams. Stable since 1.0.">
   <link rel="canonical" href="https://quipumem.com/">
   <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0C0C0E" media="(prefers-color-scheme: dark)">
@@ -14,13 +14,13 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=dev">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Quipu">
-  <meta property="og:title" content="Quipu — transparent, auditable memory for coding agents">
-  <meta property="og:description" content="Versioned, traceable, permissioned memory for coding agents. A project is a cord, every memory is a knot, every agent is a record keeper.">
+  <meta property="og:title" content="Quipu — transparent, auditable memory for AI agents">
+  <meta property="og:description" content="Versioned, traceable, permissioned memory for AI agents. A project is a cord, every memory is a knot, every agent is a record keeper.">
   <meta property="og:url" content="https://quipumem.com/">
   <meta property="og:image" content="https://quipumem.com/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="A knotted-cord specimen diagram next to the words: Quipu, transparent, auditable memory for coding agents.">
+  <meta property="og:image:alt" content="A knotted-cord specimen diagram next to the words: Quipu, transparent, auditable memory for AI agents.">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
@@ -67,8 +67,8 @@
       <div class="hero-top-grid">
         <div class="hero-copy">
           <p class="status-eyebrow"><span class="sq" aria-hidden="true"></span><span data-i18n="hero.status">v1.0 · open source · Apache-2.0</span></p>
-          <h1 id="hero-title" data-i18n="hero.title">Memory your coding agents can account for.</h1>
-          <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for coding agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it and permissioned per agent; every injection is logged with why it was chosen.</p>
+          <h1 id="hero-title" data-i18n="hero.title">Memory your AI agents can account for.</h1>
+          <p class="lede" data-i18n="hero.lede">Quipu is a transparent, auditable memory system for AI agents — for individuals and small teams. Every memory is versioned, traceable to the session that produced it and permissioned per agent; every injection is logged with why it was chosen.</p>
           <div class="cta-row">
             <a class="btn btn-primary" href="https://demo.quipumem.com" data-i18n="hero.ctaDemo">Enter live demo →</a>
             <button type="button" class="btn" id="hero-copy-cli" data-copy="curl -fsSL https://quipumem.com/install.sh | sh&#10;quipu init&#10;quipu install claude-code" data-i18n="hero.copyCli">Copy install CLI</button>
@@ -178,7 +178,7 @@
   <div class="wrap">
     <p class="eyebrow" data-i18n="why.eyebrow">Why Quipu</p>
     <h2 id="why-title" data-i18n="why.title">Memory you can audit, not just trust.</h2>
-    <p class="section-lede" data-i18n="why.lede">Memory layers in the Mem0 mould work, but in coding-agent workflows they tend to fail quietly. Quipu is designed around the four failures that hurt most.</p>
+    <p class="section-lede" data-i18n="why.lede">Memory layers in the Mem0 mould work, but in real agent workflows they tend to fail quietly. Quipu is designed around the four failures that hurt most.</p>
     <div class="why-list">
       <article class="why-row">
         <div class="why-pain"><span class="why-num">01</span><h3 data-i18n="why.p1">Silent rewrites</h3><p data-i18n="why.p1d">An LLM decides to add, update or delete. When it gets it wrong, nobody notices.</p></div>
@@ -262,7 +262,25 @@
   <div class="wrap">
     <p class="eyebrow" data-i18n="qs.eyebrow">Quickstart</p>
     <h2 id="qs-title" data-i18n="qs.title">From zero to remembered in five minutes.</h2>
-    <p class="section-lede" data-i18n="qs.lede"><strong>0 extra API keys · reuses your Claude Code / Codex subscription · local background service</strong> — no <code>QUIPU_API_KEY</code> export and no separate <code>quipu serve</code> terminal. Run the steps below yourself, or skip to the <a href="#agent-install">agent handoff block</a> (<a href="/llms.txt"><code>/llms.txt</code></a>).</p>
+    <p class="section-lede" data-i18n="qs.lede">One binary with <strong>SQLite built in</strong> (no cross-machine DB sync). Pick one of two recommended setups below, follow the local steps, or skip to the <a href="#agent-install">agent handoff block</a> (<a href="/llms.txt"><code>/llms.txt</code></a>).</p>
+    <div class="setup-profiles" aria-label="Recommended setups" data-i18n-aria="qs.profilesAria">
+      <div class="setup-card">
+        <p class="agent-col-kicker" data-i18n="qs.p1Kicker">01 / Recommended · Personal local</p>
+        <h3 data-i18n="qs.p1Title">Single machine, zero extra API keys</h3>
+        <ul class="agent-rules">
+          <li data-i18n="qs.p1Req"><span class="rule-k">REQUIRED</span><span><code>quipu</code> binary (built-in SQLite + Web UI) + <code>quipu install &lt;harness&gt;</code>.</span></li>
+          <li data-i18n="qs.p1Opt"><span class="rule-k">OPTIONAL</span><span>Background service (<code>--service</code>), local subscription extraction (<code>--extractor auto</code>), or platform LLM / Embedding. Skip Docker, Qdrant, TLS proxy &amp; OAuth.</span></li>
+        </ul>
+      </div>
+      <div class="setup-card">
+        <p class="agent-col-kicker" data-i18n="qs.p2Kicker">02 / Recommended · Multi-machine or team</p>
+        <h3 data-i18n="qs.p2Title">One shared HTTPS server, every client connects</h3>
+        <ul class="agent-rules">
+          <li data-i18n="qs.p2Srv"><span class="rule-k">SERVER</span><span>Docker Compose (<code>docker-compose.sqlite.yml</code> for multi-machine / &lt;100k memories; <code>docker-compose.yml</code> + Qdrant for teams with Embedding) + Caddy/nginx TLS. <a href="/docs/deploy/">Deploy guide →</a></span></li>
+          <li data-i18n="qs.p2Cli"><span class="rule-k">CLIENTS</span><span>Do not run <code>quipu init</code> / <code>serve</code>. Hooks + MCP: <code>quipu login &lt;url&gt;</code> then <code>quipu install &lt;harness&gt; --mcp-auth oauth</code>. MCP-only clients connect directly to <code>&lt;url&gt;/mcp</code>.</span></li>
+        </ul>
+      </div>
+    </div>
     <ol class="steps">
       <li>
         <h3 data-i18n="qs.s1">Get the binary</h3>
@@ -293,14 +311,14 @@ quipu doctor      <span class="prompt" data-i18n="qs.s4DoctorComment"># verify s
       <div class="agent-handoff-head">
         <div>
           <p class="eyebrow" data-i18n="qs.agentEyebrow">For Agents · Non-Interactive Handoff</p>
-          <h3 id="qs-agent-title" data-i18n="qs.agentTitle">Let your coding agent install and verify it.</h3>
+          <h3 id="qs-agent-title" data-i18n="qs.agentTitle">Let your agent install and verify it.</h3>
         </div>
         <a class="btn agent-llms-link" href="/llms.txt" data-i18n="qs.agentLlms" data-i18n-href="qs.agentLlmsHref">Read /llms.txt →</a>
       </div>
       <div class="agent-handoff-grid">
         <div class="agent-handoff-col">
           <p class="agent-col-kicker" data-i18n="qs.agentPromptLabel">01 / Prompt for Claude Code, Codex, Gemini CLI or Cursor</p>
-          <p class="agent-col-desc" data-i18n="qs.agentPromptDesc">Paste this into your coding agent. It reads our machine-readable spec, runs non-interactively with zero extra API keys (<code>--extractor auto --service</code>), wires no-env stdio MCP + command hooks, and verifies with <code>quipu doctor</code>.</p>
+          <p class="agent-col-desc" data-i18n="qs.agentPromptDesc">Paste this into your AI agent. It reads our machine-readable spec, runs non-interactively with zero extra API keys (<code>--extractor auto --service</code>), wires no-env stdio MCP + command hooks, and verifies with <code>quipu doctor</code>.</p>
           <div class="terminal agent-prompt-box" role="group" aria-labelledby="qs-prompt-bar">
             <div class="terminal-bar">
               <span id="qs-prompt-bar" class="terminal-title" data-i18n="qs.promptBar">Agent handoff prompt</span>
