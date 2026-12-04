@@ -110,7 +110,7 @@ test('injection log, teams, invitations, users, import/export and audit against 
   })
 
   // ---- the injection log in the UI ----------------------------------------------
-  await page.getByRole('link', { name: 'Injection log' }).click()
+  await page.getByRole('link', { name: 'Injection log', exact: true }).click()
   const sessions = page.getByRole('table', { name: 'Agent sessions' })
   await expect(sessions.getByText(`${REPO}@main`)).toBeVisible()
   await shot(page, '01-sessions')
