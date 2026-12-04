@@ -23,33 +23,65 @@ Thanks to everyone who contributed to this release: @alice (bug reports, docs), 
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-04
+
+Patch and onboarding release following 1.0.0: zero-key local setup, client-side
+extraction, public demo with instant entry and guided tour, Qdrant first-class
+and sparse hybrid search, memory provenance, poisoning defense, backup/restore,
+and admin security hardening. All additions are backward-compatible within 1.x;
+existing 1.0.0 databases roll forward automatically after creating a backup.
+
 ### Added
 
-- **Qdrant as the recommended server backend** (#59). Searches filter by project, kind, mode and trust inside Qdrant (keyword payload indexes, created on start-up for existing collections too); results are still re-checked against SQLite. Memory changes keep the payload in sync through the index jobs; outdated payloads are fixed on start-up and by `quipu reindex`.
-- Moving vectors back from Qdrant to SQLite without re-embedding: with `index.backend = sqlite` and `index.qdrant_url` still set, the next start (or `quipu reindex`) copies them.
-- `quipu doctor` checks the Qdrant server, API key, and per embedding model the collection, its dimension, payload indexes and point count.
-- `deploy/docker-compose.yml` now runs Quipu with Qdrant (internal network, API key, health check); `deploy/docker-compose.sqlite.yml` is the variant without Qdrant. `docker-compose.qdrant.yml` is kept as an empty override.
-- CI runs the Qdrant integration tests against a real Qdrant; a scale evaluation (`evals/qdrantscale`, `evals/reports/qdrant-scale.md`) compares both backends at 10 000 and 100 000 vectors.
-- Two-factor authentication (TOTP, RFC 6238) for Web sign-in and the OAuth
-  sign-in page (so also `quipu login`): enrol from Settings with a QR code,
-  10 one-time recovery codes, replay protection, per-user rate limiting of
-  codes, secrets encrypted with the instance secret key. Administrators can
-  require it for every user (`PUT /v1/settings/security`) and reset another
-  user's (`DELETE /v1/users/{id}/2fa`, or `quipu user reset-2fa <user>` on
-  the server). Every event is audited. API keys and OAuth tokens of agents
-  are unaffected. (#62)
-- Forced password change: passwords set by someone else (`quipu init` from
-  standard input or `QUIPU_ADMIN_PASSWORD`, `quipu user add`, administrators)
-  must be changed at the first sign-in; `--temporary-password` and
-  `must_change_password` control it. Existing users are unaffected.
-- Password policy: new passwords must not be the username or a common
-  password.
+- **Zero-key, no-env solo onboarding & activation** (#81, #83, #95):
+  - `quipu init` detects local `claude` / `codex` CLIs to offer background client-side extraction (`--extractor auto`, Experimental) when no LLM provider is configured, and offers to install and start the user background service (`--service`, Experimental).
+  - `quipu mcp stdio` (Experimental) proxies MCP over stdio using `client.toml`, so `quipu install claude-code` and `quipu install codex` require no manual `QUIPU_API_KEY` export or literal keys in harness config files.
+  - `quipu bootstrap` seeds initial memories from repository convention files (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.claude/CLAUDE.md`), Claude Code native project memory files, and optional redacted recent sessions (`--from-sessions`).
+  - `quipu open` opens the local Web UI with a single-use, 60-second loopback-only ticket (`POST /v1/auth/local-ticket`, migration `0160_local_login_tickets.sql`).
+  - Live 4-step Activation Checklist on the empty Web UI Memories page.
+- **Client-side headless memory extraction** (#45): Experimental `quipu extract-worker` using server-rendered prompts and extraction leases (`POST /v1/extract/claim`, `POST /v1/extract/leases/{id}/submit`, migration `0140_client_extraction.sql`, `[capture].extractor = server|auto|client`) to run isolated `claude -p` or `codex exec` while enforcing secret scanning, deduplication, poisoning defense, provenance, and review policy server-side.
+- **Rule-file sync & hook deduplication** (#46): `quipu sync rules` (Experimental) syncs confirmed/pinned project memories into managed blocks in `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/quipu.mdc`; `quipu hook` sends synced `quipu:id` tags so already-present memories are skipped from prompt injection (`in_rules_file`).
+- **Public demo mode, instant entry & guided tour** (#58, #73, #95): `[demo]` configuration, `GET /v1/demo` (including `tour` target IDs), `POST /v1/auth/demo` one-click demo sign-in, first-visit auto-entry and dismissible 3-step guided tour bar in the Web UI, plus reproducible seed, hourly reset, systemd, and nginx templates in `deploy/demo/` for `demo.quipumem.com`.
+- **Memory provenance** (#47): records git commit SHA, session ID, and retention-bound redacted verbatim excerpts (`migration 0110_memory_provenance.sql`) across hooks, capture, extraction, REST, MCP, and the Web UI.
+- **Online backup, validated restore & scheduled snapshots** (#49): `quipu backup` (online-safe `VACUUM INTO`, `--gzip`, optional `--include-secret-key`), `quipu restore` (integrity and migration checksum validation with pre-restore safety backup), and `[backup]` scheduled snapshots in `quipu serve` surfaced in `quipu doctor`.
+- **Qdrant as the recommended server backend & sparse hybrid search** (#59, #64, #70):
+  - Searches filter by project, kind, mode and trust inside Qdrant (keyword payload indexes, created on start-up for existing collections too); results are still re-checked against SQLite. Memory changes keep payloads in sync through index jobs; outdated payloads are repaired on start-up and by `quipu reindex`.
+  - Moving vectors back from Qdrant to SQLite without re-embedding: with `index.backend = sqlite` and `index.qdrant_url` still set, the next start (or `quipu reindex`) copies them.
+  - Configurable `index.qdrant_hnsw_ef` and `index.qdrant_exact_threshold` selectivity-aware recall tuning for narrowed filters.
+  - Client-side BM25-TF sparse vectors paired with Qdrant server-side IDF (`sparse_vectors.bm25`, single-RTT dense+sparse query, backward-compatible with v1.0 dense-only collections).
+  - `quipu doctor` checks the Qdrant server, API key, and per embedding model the collection, dimension, payload indexes, and point count.
+  - `deploy/docker-compose.yml` now runs Quipu with Qdrant (internal network, API key, health check); `deploy/docker-compose.sqlite.yml` is the variant without Qdrant; `docker-compose.qdrant.yml` is kept as an empty override.
+- **Two-factor authentication, session management & step-up re-authentication** (#61, #62, #63):
+  - TOTP (RFC 6238) for Web sign-in and the OAuth sign-in page (`quipu login`): enrol from Settings with a QR code, 10 one-time recovery codes, replay protection, per-user rate limiting, and secrets encrypted with the instance secret key. Administrators can require 2FA globally (`PUT /v1/settings/security`) and reset another user's (`DELETE /v1/users/{id}/2fa`, `quipu user reset-2fa`). API keys and OAuth tokens of agents are unaffected.
+  - Forced password change (`must_change_password`, migration `0080`) for passwords set by someone else (`quipu init` stdin/`QUIPU_ADMIN_PASSWORD`, `quipu user add`, admin resets) and common-password rejection.
+  - Active Web session listing/revocation for self and admins (`GET/DELETE /v1/auth/sessions`, `/v1/users/{id}/sessions`) and step-up re-authentication (`POST /v1/auth/reauth`, `auth.reauth_window`, migration `0081`) across sensitive routes.
+- **Observability & capture health checks** (#80): incremental transcript parse statistics, `GET /v1/stats/report` (Experimental), and `quipu report usage` with low-parse-rate, zero-fragment, and hook-unreachable alerts in `quipu doctor`.
+- **Web UI redesign, shell polish, i18n & bilingual README** (#71, #75, #92, #94): Specimen Stage visual theme across the site, docs, Web Console, and OAuth screens; top-right shell controls, version in sidebar footer, complete Simplified Chinese translations across UI pages and API enum labels, and bilingual `README.md` / `README.zh-CN.md` with light/dark architecture diagrams and Web UI screenshots.
+- **Expanded evaluation suites** (#44, #45, #48, #59, #70, #82): Qdrant 10k/100k scale benchmark, 400/150 hard hybrid retrieval benchmark, 130-sample poisoning suite with dev/holdout split, injection-framing benchmark, Stage 1 real-session and client-extraction reports, and Stage 2 blind E2E evaluation harness.
+
+### Changed
+
+- **OR+BM25 hybrid retrieval fusion** (#70): hybrid search switches its keyword leg from FTS5 `AND` to stopword-filtered `OR+BM25` with score-aware RRF and compound-phrase/identifier boosting; `search.fts_mode` (`or|and`, default `or`) preserves backward compatibility.
+- **Head+tail tool output truncation** (#79): transcript parsing preserves both the head (200 runes) and tail (400 runes) of long tool outputs instead of head-only truncation.
+- **Extraction prompt refinement** (#87, #93): tightened extraction prompt to prefer `op: "update"` when extending existing memories, skip default framework boilerplate, and scope subdirectory rules accurately.
 
 ### Security
 
-- Login CSRF: `POST /v1/auth/login` requires `Content-Type: application/json`
-  (415 otherwise) and rejects cross-site browser requests (`Origin` /
-  `Sec-Fetch-Site`, 403 `csrf_failed`). (#39)
+- **Memory poisoning defense** (#48): rule-based EN/ZH poisoning detector (`internal/poison`) wired into agent writes and extraction (routing detections to the review queue and audit log; per-project `poison_defense = review|warn|off`, default `review`) alongside hardened `<quipu-memories>` framing and tag neutralization.
+- **Trusted proxies, request timeouts, CSP & provider key binding** (#35–#38, #61): `server.trusted_proxies` / `server.client_ip_header` right-to-left hop resolution, `server.read_timeout` and `server.import_read_timeout`, Content-Security-Policy with per-page style nonces, and endpoint binding on `PUT /v1/settings/providers` (changing `base_url` or provider requires re-supplying `api_key`).
+- **Login CSRF** (#39): `POST /v1/auth/login` requires `Content-Type: application/json` (415 otherwise) and rejects cross-site browser requests (`Origin` / `Sec-Fetch-Site`, 403 `csrf_failed`).
+- Upgraded `vitest` to v5 in `web/` to resolve `npm audit` findings in `tinypool` and `@vitest/mocker` (#40).
+
+### Fixed
+
+- **Injection framing adoption** (#82, #90): separated project context guidance from the anti-poisoning boundary in `<quipu-memories>` and MCP instructions so models reliably adopt recalled project conventions while keeping poisoning defenses intact.
+- **Headless extraction runner isolation & config** (#83, #88, #93): disabled built-in tools in `ClaudeRunner` (`--tools ""`), restored `--setting-sources project` with allowlisted proxy/auth env forwarding from Claude settings, pinned `model_reasoning_effort = "low"` and selective provider config preservation in `CodexRunner`, and fell back to `codex` when `claude` is not on `PATH`.
+- **`quipu healthcheck` local default** (#65): probes the local listen address (`127.0.0.1` / `[::1]`) by default instead of `QUIPU_PUBLIC_URL`, with an explicit `--public` flag.
+- Resolved `staticcheck` findings across `internal/` (#40) and prevented Cloudflare email obfuscation from rewriting `/docs/` pages.
+
+### Contributors
+
+Thanks to everyone who contributed to this release: @evilgaoshu (code, docs, evals, design).
 
 ## [1.0.0] - 2026-12-01
 
@@ -139,6 +171,7 @@ First public release: a single binary for one person or a small team.
 - **CLI.** `init` (interactive or fully non-interactive: admin password, model provider), `serve` (prints the Web UI and MCP addresses and next steps), `service install` (systemd user unit or launchd agent), `agent`, `doctor`, `healthcheck`, `version`.
 - **Deployment.** Release archives for Linux, macOS and Windows on amd64 and arm64 with `checksums.txt`, SBOMs and a keyless cosign signature; `install.sh` (`curl -fsSL https://quipumem.com/install.sh | sh`); a Dockerfile, Docker Compose file and reverse proxy examples (`docs/deploy.md`).
 
-[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/evilgaoshu/quipu/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/evilgaoshu/quipu/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/evilgaoshu/quipu/releases/tag/v0.1.0
