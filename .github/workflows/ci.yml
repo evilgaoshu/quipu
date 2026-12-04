@@ -69,7 +69,7 @@ jobs:
           done
           echo "Qdrant did not become ready"; exit 1
       - name: Qdrant integration tests
-        run: go test -tags qdrant -race -count=1 -v -run 'Qdrant' ./internal/index ./internal/search
+        run: go test -tags qdrant -race -count=1 -v -run 'Qdrant' ./internal/index ./internal/search ./internal/extract
       - name: build-tagged packages compile and vet
         run: go vet -tags qdrant ./...
 
