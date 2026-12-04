@@ -17,6 +17,7 @@ import { useToast } from '../components/Toast'
 import { Badge, CopyButton, ErrorState, Field, Loading, Section, Time } from '../components/ui'
 import { WebSessionsTable } from '../components/WebSessionsTable'
 import { useI18n } from '../i18n'
+import { markDemoSignedOut } from '../lib/demoAuth'
 import { errorMessage, fieldError } from '../lib/util'
 
 const twoFactorKey = ['auth', '2fa'] as const
@@ -386,6 +387,7 @@ export function ActiveSessionsCard() {
           const target = revoking!
           await auth.revokeSession(target.id)
           if (target.current) {
+            markDemoSignedOut()
             setCsrfToken(null)
             qc.setQueryData(qk.me, null)
             navigate('/login', { replace: true })

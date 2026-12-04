@@ -54,6 +54,10 @@ export interface MockDB {
   searchNotice?: string
   /** Demo mode configuration served by GET /v1/demo. */
   demo: DemoStatus
+  /** One-time local tickets for POST /v1/auth/local-ticket (from `quipu open`). */
+  localTickets: Record<string, { userId: string; expiresAt: number; used?: boolean }>
+  /** When true, POST /v1/auth/local-ticket simulates a non-loopback/proxied 403. */
+  localTicketForbidden?: boolean
   /** Server version served by GET /healthz (same normalized form as buildinfo.Version). */
   version: string
   user: User
@@ -261,6 +265,8 @@ export function createDB(opts: { loggedIn?: boolean } = {}): MockDB {
     reauthWindowMs: 10 * 60_000,
     failedReauths: 0,
     demo: { enabled: false },
+    localTickets: {},
+    localTicketForbidden: false,
     version: '1.0.0',
     user: undefined as unknown as User,
     projects: [],

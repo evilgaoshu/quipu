@@ -122,6 +122,7 @@ export function createHandlers(ctx: Ctx) {
                 },
               }
             : {}),
+          ...(db.demo.tour ? { tour: db.demo.tour } : {}),
         })
       }, { public: true }),
     ),
@@ -146,6 +147,48 @@ export function createHandlers(ctx: Ctx) {
             { status: 202 },
           )
         }
+        db.user = u
+        db.session.loggedIn = true
+        openMockWebSession(db, db.user.id, false, request.headers.get('User-Agent') ?? '')
+        const required_actions = requiredActions(db)
+        return HttpResponse.json({
+          user: db.user,
+          csrf_token: db.session.csrf,
+          expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+          ...(required_actions.length ? { required_actions } : {}),
+        })
+      }, { public: true }),
+    ),
+    http.post(
+      '/v1/auth/demo',
+      route(({ request }) => {
+        if (!db.demo.enabled) return err(404, 'not_found', 'demo mode is not enabled')
+        const demoUsername = db.demo.credentials?.username?.toLowerCase()
+        const u = (demoUsername ? db.users.find((x) => x.username === demoUsername) : undefined) ?? db.users[0]
+        if (!u || u.disabled_at) return err(401, 'unauthenticated', 'demo account unavailable')
+        db.user = u
+        db.session.loggedIn = true
+        openMockWebSession(db, db.user.id, false, request.headers.get('User-Agent') ?? '')
+        return HttpResponse.json({
+          user: db.user,
+          csrf_token: db.session.csrf,
+          expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+        })
+      }, { public: true }),
+    ),
+    http.post(
+      '/v1/auth/local-ticket',
+      route(async ({ request }) => {
+        if (db.localTicketForbidden) return err(403, 'forbidden', 'local ticket login requires direct loopback connection')
+        const b = await body<{ ticket?: string }>(request)
+        const raw = b.ticket?.trim()
+        const entry = raw ? db.localTickets[raw] : undefined
+        if (!entry || entry.used || entry.expiresAt <= Date.now()) {
+          return err(401, 'unauthenticated', 'invalid or expired login ticket')
+        }
+        entry.used = true
+        const u = db.users.find((x) => x.id === entry.userId) ?? db.users[0]
+        if (!u || u.disabled_at) return err(401, 'unauthenticated', 'account disabled')
         db.user = u
         db.session.loggedIn = true
         openMockWebSession(db, db.user.id, false, request.headers.get('User-Agent') ?? '')

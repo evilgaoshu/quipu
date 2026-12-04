@@ -107,6 +107,18 @@ export const auth = {
     setCsrfToken(res.csrf_token)
     return res
   },
+  /** Signs in directly as the demo account when demo mode is enabled. */
+  async demoLogin(): Promise<LoginResponse> {
+    const res = await request<LoginResponse>('POST', '/v1/auth/demo', { body: {}, skipAuthRedirect: true, skipReauth: true })
+    setCsrfToken(res.csrf_token)
+    return res
+  },
+  /** Exchanges a one-time loopback ticket (from `quipu open`) for a Web session. */
+  async localTicket(ticket: string): Promise<LoginResponse> {
+    const res = await request<LoginResponse>('POST', '/v1/auth/local-ticket', { body: { ticket }, skipAuthRedirect: true, skipReauth: true })
+    setCsrfToken(res.csrf_token)
+    return res
+  },
   async logout(): Promise<void> {
     try {
       await request<void>('POST', '/v1/auth/logout', { skipAuthRedirect: true, skipReauth: true })

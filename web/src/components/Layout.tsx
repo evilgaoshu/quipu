@@ -5,6 +5,7 @@ import { auth } from '../api/endpoints'
 import { qk, useHealth, useMe, useReviewCount } from '../api/queries'
 import { useI18n, type Lang, type MessageKey } from '../i18n'
 import { useCurrentProject } from '../lib/currentProject'
+import { markDemoSignedOut } from '../lib/demoAuth'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { Loading } from './ui'
 
@@ -115,6 +116,7 @@ export function Layout() {
   }, [location.pathname])
 
   async function signOut() {
+    markDemoSignedOut()
     try {
       await auth.logout()
     } finally {

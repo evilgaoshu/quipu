@@ -51,15 +51,15 @@ func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
 		if !s.Applied {
 			t.Errorf("%s not applied", s.File)
 		}
-		// Ranges are allocated per work stream in CLAUDE.md (0001-0149 so far).
-		if n := s.Version; n < "0001" || n > "0149" {
-			t.Errorf("migration %s outside the allocated 0001-0149 ranges", s.File)
+		// Ranges are allocated per work stream in CLAUDE.md (0001-0169 so far).
+		if n := s.Version; n < "0001" || n > "0169" {
+			t.Errorf("migration %s outside the allocated 0001-0169 ranges", s.File)
 		}
 	}
 
 	for _, table := range []string{"users", "teams", "team_members", "projects", "project_bindings", "agents",
 		"api_keys", "grants", "sessions", "session_events", "injection_log", "memories", "memory_versions",
-		"memories_fts", "reviews", "audit_log", "jobs", "provider_configs", "extraction_leases", "schema_migrations"} {
+		"memories_fts", "reviews", "audit_log", "jobs", "provider_configs", "extraction_leases", "local_login_tickets", "schema_migrations"} {
 		var n int
 		if err := st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = ?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d, err=%v)", table, n, err)

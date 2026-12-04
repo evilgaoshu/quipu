@@ -175,7 +175,7 @@ export function Field({ label, help, error, optional, children, className }: Fie
   )
 }
 
-export function CopyButton({ text, label }: { text: string; label?: string }) {
+export function CopyButton({ text, label, className }: { text: string; label?: string; className?: string }) {
   const { t } = useI18n()
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -192,7 +192,7 @@ export function CopyButton({ text, label }: { text: string; label?: string }) {
   }
   return (
     <>
-      <button type="button" className="btn" onClick={copy}>
+      <button type="button" className={className ? `btn ${className}` : 'btn'} onClick={copy}>
         {state === 'ok' ? t('common.copied') : (label ?? t('common.copy'))}
       </button>
       <span role="status" className="sr-only">

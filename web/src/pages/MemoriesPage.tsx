@@ -18,6 +18,7 @@ import {
   type SearchMode,
   type Trust,
 } from '../api/types'
+import { OnboardingChecklist } from '../components/OnboardingChecklist'
 import { Badge, Empty, ErrorState, KindBadge, Loading, ModeBadge, PageHeader, StatusBadge, Time, TrustBadge } from '../components/ui'
 import { useI18n, type MessageKey } from '../i18n'
 import { labelSearchMode } from '../i18n/labels'
@@ -351,19 +352,10 @@ export function MemoriesPage() {
               </button>
             }
           />
+        ) : readOnly ? (
+          <Empty title={t('memories.empty.title')}>{t('memories.empty.body')}</Empty>
         ) : (
-          <Empty
-            title={t('memories.empty.title')}
-            action={
-              readOnly ? null : (
-                <Link className="btn btn-primary" to="/memories/new">
-                  {t('memories.new')}
-                </Link>
-              )
-            }
-          >
-            {t('memories.empty.body')}
-          </Empty>
+          <OnboardingChecklist projectName={project.name} memoryCount={0} />
         )
       ) : (
         <>

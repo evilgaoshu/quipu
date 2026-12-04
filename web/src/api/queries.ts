@@ -2,7 +2,7 @@
 // them; shared reads live here.
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { agents, auth, demo, health, index, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
+import { agents, auth, demo, health, index, injections, memories, projects, reviews, sessions, settings, stats, teams, users } from './endpoints'
 import type { MemoryFilters, ReviewStatus, StatsParams } from './types'
 
 export const qk = {
@@ -38,6 +38,7 @@ export const qk = {
   sessionsAll: ['sessions'] as const,
   sessions: (agentId: string) => ['sessions', agentId] as const,
   session: (id: string) => ['session', id] as const,
+  recentInjections: (limit: number) => ['injections', 'recent', limit] as const,
   audit: (f: Record<string, string>) => ['audit', f] as const,
   stats: (kind: 'overview' | 'injections' | 'usage', p: StatsParams) => ['stats', kind, p.project_id?.join(',') ?? '', p.days ?? 30] as const,
   relations: (id: string) => ['memory', id, 'relations'] as const,
@@ -125,6 +126,10 @@ export function useSessions(agentId: string) {
 
 export function useSession(id: string) {
   return useQuery({ queryKey: qk.session(id), queryFn: () => sessions.get(id) })
+}
+
+export function useRecentInjections(limit = 1) {
+  return useQuery({ queryKey: qk.recentInjections(limit), queryFn: () => injections.list({ limit }), staleTime: 30_000 })
 }
 
 export function useProviders(enabled = true) {

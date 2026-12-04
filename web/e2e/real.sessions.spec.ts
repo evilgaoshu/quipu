@@ -178,7 +178,7 @@ test('step-up re-authentication dialog and transparent retry against real server
   }
 
   // Create an agent first while we can, then wait for step-up window to expire.
-  await page.getByRole('link', { name: 'Agents' }).click()
+  await page.getByRole('link', { name: 'Agents', exact: true }).click()
   await page.getByRole('button', { name: 'New agent' }).first().click()
   const newAgentDialog = page.getByRole('dialog', { name: 'New agent' })
   await newAgentDialog.getByLabel('Name').fill(`reauth-agent-${username}`)

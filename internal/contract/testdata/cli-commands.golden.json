@@ -133,6 +133,78 @@
     ]
   },
   {
+    "path": "quipu bootstrap",
+    "use": "bootstrap",
+    "flags": [
+      {
+        "name": "api-key",
+        "type": "string"
+      },
+      {
+        "name": "claude-dir",
+        "type": "string"
+      },
+      {
+        "name": "claude-memory-dir",
+        "type": "string"
+      },
+      {
+        "name": "codex-home",
+        "type": "string"
+      },
+      {
+        "name": "dir",
+        "type": "string"
+      },
+      {
+        "name": "dry-run",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "from-sessions",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "mode",
+        "type": "string",
+        "default": "auto"
+      },
+      {
+        "name": "no-claude-memory",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "profile",
+        "type": "string"
+      },
+      {
+        "name": "project",
+        "type": "string"
+      },
+      {
+        "name": "server",
+        "type": "string"
+      },
+      {
+        "name": "sessions",
+        "type": "int",
+        "default": "0"
+      },
+      {
+        "name": "user",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "path": "quipu doctor",
     "use": "doctor"
   },
@@ -499,6 +571,25 @@
         "name": "no-backup",
         "type": "bool",
         "default": "false"
+      }
+    ]
+  },
+  {
+    "path": "quipu open",
+    "use": "open",
+    "flags": [
+      {
+        "name": "no-browser",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "path",
+        "type": "string"
+      },
+      {
+        "name": "user",
+        "type": "string"
       }
     ]
   },

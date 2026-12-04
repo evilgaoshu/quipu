@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/evilgaoshu/quipu/internal/app"
+	"github.com/evilgaoshu/quipu/internal/bootstrap"
 	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/harness"
@@ -294,6 +295,16 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 	}
 	if key != "" && createdAgent && opts.NeedsKeyEnv() {
 		fmt.Fprintf(out, "\nAPI key (shown once): %s\nexport %s=%s\n", key, f.keyEnv, key)
+	}
+	if !uninstall {
+		tipDir := f.projectDir
+		if tipDir == "" {
+			tipDir, _ = os.Getwd()
+		}
+		if found := bootstrap.HasConventionFiles(tipDir); len(found) > 0 {
+			fmt.Fprintf(out, "tip: found project conventions (%s); run `quipu bootstrap --dry-run` or `quipu bootstrap` to seed initial memories.\n",
+				strings.Join(found, ", "))
+		}
 	}
 	return nil
 }

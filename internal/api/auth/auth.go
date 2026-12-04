@@ -297,6 +297,7 @@ func Register(r *api.Router, a *app.App) {
 	})
 
 	registerSessions(r, a)
+	registerOnboarding(r, a, byIP)
 }
 
 // SharedDemoAccount reports whether username (lowercased) is the public demo
