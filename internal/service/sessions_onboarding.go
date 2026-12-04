@@ -82,7 +82,18 @@ func (s *SessionService) IssueLocalLoginTicket(ctx context.Context, userID strin
 // auth.local_ticket_login audit event. Works for local admins who skipped
 // setting a password during `quipu init`.
 func (s *SessionService) LoginWithLocalTicket(ctx context.Context, rawTicket string, meta LoginMeta) (*LoginResult, error) {
+	auditFail := func(userID, reason string) {
+		actor := domain.Actor{Type: domain.ActorUser, ID: userID}
+		_ = s.st.InsertAudit(ctx, &store.AuditEntry{
+			Actor:      actor,
+			Action:     "auth.local_ticket_failed",
+			TargetType: "user",
+			TargetID:   userID,
+			Meta:       map[string]any{"ip": meta.IP, "reason": reason},
+		})
+	}
 	if rawTicket == "" || len(rawTicket) > 256 || strings.TrimSpace(rawTicket) != rawTicket {
+		auditFail("", "malformed_ticket")
 		return nil, errBadLocalTicket
 	}
 	token, err := randomToken(SessionTokenPrefix)
@@ -99,12 +110,15 @@ func (s *SessionService) LoginWithLocalTicket(ctx context.Context, rawTicket str
 	ticketHash := hashToken(rawTicket)
 
 	var (
-		u   *domain.User
-		row *store.WebSession
+		u          *domain.User
+		row        *store.WebSession
+		failUserID string
+		failReason string
 	)
 	err = s.st.InTx(ctx, func(q *store.Q) error {
 		userID, err := q.ConsumeLocalLoginTicket(ctx, ticketHash, now, LocalTicketTTL)
 		if errors.Is(err, domain.ErrNotFound) {
+			failReason = "invalid_or_expired"
 			return errBadLocalTicket
 		}
 		if err != nil {
@@ -112,6 +126,8 @@ func (s *SessionService) LoginWithLocalTicket(ctx context.Context, rawTicket str
 		}
 		u, err = q.GetUser(ctx, userID)
 		if errors.Is(err, domain.ErrNotFound) || (err == nil && u.DisabledAt != nil) {
+			failUserID = userID
+			failReason = "user_disabled"
 			return errBadLocalTicket
 		}
 		if err != nil {
@@ -139,6 +155,9 @@ func (s *SessionService) LoginWithLocalTicket(ctx context.Context, rawTicket str
 		})
 	})
 	if err != nil {
+		if failReason != "" {
+			auditFail(failUserID, failReason)
+		}
 		return nil, err
 	}
 	view := sessionView(row, idle, maxAge, row.ID)

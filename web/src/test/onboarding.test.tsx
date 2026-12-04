@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { isLoopbackHostname } from '../pages/LoginPage'
 import { resetDB, testDB } from './server'
 import { currentLocation, renderApp } from './utils'
 
@@ -162,5 +163,41 @@ describe('quipu open #local_ticket login', () => {
     renderApp('/login', { lang: 'en' })
     expect(await screen.findByRole('alert')).toHaveTextContent('This sign-in link has expired or was already used.')
     expect(testDB.session.loggedIn).toBe(false)
+  })
+
+  it('shows the loopback passwordless quipu open hint in EN and ZH on localhost and hides it on remote hosts', async () => {
+    expect(isLoopbackHostname('localhost')).toBe(true)
+    expect(isLoopbackHostname('127.0.0.1')).toBe(true)
+    expect(isLoopbackHostname('127.0.0.2')).toBe(true)
+    expect(isLoopbackHostname('::1')).toBe(true)
+    expect(isLoopbackHostname('[::1]')).toBe(true)
+    expect(isLoopbackHostname('quipu.example.com')).toBe(false)
+    expect(isLoopbackHostname('127.evil.com')).toBe(false)
+    expect(isLoopbackHostname('192.168.1.10')).toBe(false)
+
+    resetDB({ loggedIn: false })
+    const enView = renderApp('/login', { lang: 'en' })
+    expect(await screen.findByTestId('login-loopback-hint')).toHaveTextContent(
+      'Using locally? Run quipu open to sign in without a password.',
+    )
+    enView.unmount()
+
+    const zhView = renderApp('/login', { lang: 'zh' })
+    expect(await screen.findByTestId('login-loopback-hint')).toHaveTextContent('本机使用可运行 quipu open 免密登录。')
+    zhView.unmount()
+
+    const origLocation = window.location
+    try {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...origLocation, hostname: 'quipu.example.com', hash: '' },
+      })
+      const remoteView = renderApp('/login', { lang: 'en' })
+      await screen.findByRole('heading', { name: 'Sign in to Quipu' })
+      expect(screen.queryByTestId('login-loopback-hint')).toBeNull()
+      remoteView.unmount()
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: origLocation })
+    }
   })
 })

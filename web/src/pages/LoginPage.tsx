@@ -30,6 +30,16 @@ function stripLocationHash(): void {
   }
 }
 
+export function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  return (
+    h === 'localhost' ||
+    h === '::1' ||
+    h === '0:0:0:0:0:0:0:1' ||
+    /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(h)
+  )
+}
+
 export function LoginPage() {
   const { t } = useI18n()
   const me = useMe()
@@ -201,6 +211,7 @@ export function LoginPage() {
   }
 
   const demoEnabled = Boolean(demo.data?.enabled)
+  const isLoopback = isLoopbackHostname(window.location.hostname)
   const demoCreds = demoEnabled && demo.data?.credentials?.username ? demo.data.credentials : undefined
   function fillDemoCredentials() {
     if (!demoCreds) return
@@ -337,6 +348,11 @@ export function LoginPage() {
             </form>
           </>
         )}
+        {isLoopback && !mfaToken && !localTicketBusy && !demoEnabled ? (
+          <p className="muted small" data-testid="login-loopback-hint">
+            {t('login.loopbackHint')}
+          </p>
+        ) : null}
         <p className="muted small">{import.meta.env.MODE === 'mock' ? t('login.mockHint') : t('login.hint')}</p>
         <Preferences />
       </main>

@@ -44,6 +44,10 @@ const (
 // initLookPath locates local harness CLIs (overridden in tests).
 var initLookPath = exec.LookPath
 
+// initPasswordReader reads an admin password from stdin or a terminal
+// (overridden in tests).
+var initPasswordReader = readPassword
+
 // Suggested embedding models offered by the interactive setup.
 var defaultEmbedModel = map[string]string{
 	provider.OpenAI: "text-embedding-3-small",
@@ -78,8 +82,12 @@ Creates:
   <home>/quipu.db      SQLite database with all migrations applied
   an admin user and its personal project "personal" (no bindings: applies everywhere)
 
-In a terminal, init asks for the admin's Web login password and whether to
-configure a model provider (openai: any OpenAI-compatible endpoint, or gemini).
+In a terminal, init skips asking for a Web login password when listening on
+loopback only (open the Web UI with "quipu open"; before exposing the server or
+adding users, run "quipu user passwd" and enable 2FA). When listening on a
+non-loopback address, init asks for the admin's Web login password. It also
+asks whether to configure a model provider (openai: any OpenAI-compatible
+endpoint, or gemini).
 The provider powers automatic extraction (LLM) and semantic search
 (embeddings); without one Quipu still stores, searches (keyword) and injects
 memories. Provider settings are stored in the database with the API key
@@ -227,20 +235,28 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	if serviceLine != "" {
 		fmt.Fprintln(out, serviceLine)
 	}
+	loopbackOnly := cfg.Server.ListenIsLoopback()
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next:")
 	if serviceRunning {
 		fmt.Fprintln(out, "  quipu install claude-code    # connect Claude Code (or: codex, gemini-cli)")
+		if loopbackOnly && !config.IsRemotePublicURL(cfg.Server.PublicURL) {
+			fmt.Fprintln(out, "  quipu open                   # open the local Web UI (no password needed)")
+		}
 		fmt.Fprintln(out, "  quipu doctor                 # verify service, hooks and MCP")
 	} else {
 		fmt.Fprintf(out, "  quipu serve                  # Web UI, REST and MCP on %s (or: quipu service install)\n", cfg.ServerURL())
 		fmt.Fprintln(out, "  quipu install claude-code    # connect Claude Code (or: codex, gemini-cli)")
+		if loopbackOnly && !config.IsRemotePublicURL(cfg.Server.PublicURL) {
+			fmt.Fprintln(out, "  quipu open                   # open the local Web UI once running")
+		}
 	}
 	return nil
 }
 
 // initPassword sets the admin's Web login password from --password-stdin,
-// $QUIPU_ADMIN_PASSWORD or an interactive prompt, and describes the result.
+// $QUIPU_ADMIN_PASSWORD or an interactive prompt (only when listening on a
+// non-loopback address), and describes the result.
 func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, f initFlags, interactive bool) (string, error) {
 	ctx := cmd.Context()
 	// A password from standard input or the environment is an initial one
@@ -251,7 +267,7 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 	}
 	switch {
 	case f.passwordStdin:
-		pw, err := readPassword(cmd, true, "", true)
+		pw, err := initPasswordReader(cmd, true, "", true)
 		if err != nil {
 			return "", err
 		}
@@ -266,6 +282,7 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 	if err != nil {
 		return "", err
 	}
+	loopbackOnly := a.Config.Server.ListenIsLoopback()
 	switch {
 	case envPW != "":
 		if err := service.ValidatePassword(envPW); err != nil {
@@ -275,11 +292,13 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 			return "", err
 		}
 		return temporaryState("set (from the environment)", f.temporaryPW), nil
+	case loopbackOnly:
+		return "not set (local-only: open the Web UI with `quipu open`; before listening remotely or adding users, run `quipu user passwd` and enable 2FA)", nil
 	case interactive:
-		pw, err := readPassword(cmd, false, fmt.Sprintf("Web login password for %s (empty to skip): ", res.User.Username), true)
+		pw, err := initPasswordReader(cmd, false, fmt.Sprintf("Web login password for %s (empty to skip): ", res.User.Username), true)
 		switch {
 		case errors.Is(err, errNoPassword):
-			return "not set (run `quipu user passwd`)", nil
+			return "not set (run `quipu user passwd` and enable 2FA before exposing the server)", nil
 		case err != nil:
 			return "", err
 		}
@@ -288,7 +307,7 @@ func initPassword(cmd *cobra.Command, a *app.App, res *service.BootstrapResult, 
 		}
 		return "set", nil
 	default:
-		return "not set (run `quipu user passwd`, or init with --password-stdin or " + envAdminPassword + ")", nil
+		return "not set (run `quipu user passwd` and enable 2FA, or init with --password-stdin or " + envAdminPassword + ")", nil
 	}
 }
 

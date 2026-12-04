@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"github.com/evilgaoshu/quipu/internal/app"
 	"github.com/evilgaoshu/quipu/internal/config"
@@ -193,7 +196,7 @@ func TestServeBanner(t *testing.T) {
 	var b bytes.Buffer
 	printServeBanner(context.Background(), &b, a, "127.0.0.1:7737")
 	out := b.String()
-	for _, want := range []string{"Web UI  http://127.0.0.1:7737/", "MCP     http://127.0.0.1:7737/mcp", "quipu user passwd",
+	for _, want := range []string{"Web UI  http://127.0.0.1:7737/", "MCP     http://127.0.0.1:7737/mcp", "quipu open", "quipu user passwd",
 		"quipu install claude-code --create-agent", "model provider", "quipu doctor"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("banner missing %q:\n%s", want, out)
@@ -204,9 +207,148 @@ func TestServeBanner(t *testing.T) {
 	}
 	b.Reset()
 	printServeBanner(context.Background(), &b, a, "[::]:9000")
-	if out := b.String(); !strings.Contains(out, "http://127.0.0.1:9000/mcp") || !strings.Contains(out, "reachable from other machines") {
+	if out := b.String(); !strings.Contains(out, "http://127.0.0.1:9000/mcp") || !strings.Contains(out, "reachable from other machines") ||
+		!strings.Contains(out, "no Web login password") || !strings.Contains(out, "quipu user passwd") {
 		t.Errorf("wildcard banner:\n%s", out)
 	}
+
+	// Startup logger warning fires on non-loopback or remote public_url when admin has no password,
+	// and stays silent on pure loopback.
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	warnPasswordlessNonLoopback(context.Background(), a, logger)
+	if logBuf.Len() != 0 {
+		t.Errorf("unexpected loopback warning: %s", logBuf.String())
+	}
+
+	a.Config.Server.Listen = "0.0.0.0:7737"
+	warnPasswordlessNonLoopback(context.Background(), a, logger)
+	if !strings.Contains(logBuf.String(), "no Web login password") || !strings.Contains(logBuf.String(), "quipu user passwd") {
+		t.Errorf("missing non-loopback warning: %s", logBuf.String())
+	}
+
+	logBuf.Reset()
+	a.Config.Server.Listen = "127.0.0.1:7737"
+	a.Config.Server.PublicURL = "https://quipu.example.com"
+	warnPasswordlessNonLoopback(context.Background(), a, logger)
+	if !strings.Contains(logBuf.String(), "no Web login password") {
+		t.Errorf("missing remote public_url warning: %s", logBuf.String())
+	}
+}
+
+func TestInitPasswordLoopbackBehavior(t *testing.T) {
+	newCmd := func(stdin string) *cobra.Command {
+		c := &cobra.Command{}
+		c.SetContext(context.Background())
+		c.SetIn(strings.NewReader(stdin))
+		c.SetOut(io.Discard)
+		c.SetErr(io.Discard)
+		return c
+	}
+
+	for _, listen := range []string{"127.0.0.1:7737", "[::1]:7737", "localhost:7737"} {
+		t.Run("interactive skips password on loopback "+listen, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "qh")
+			t.Setenv("QUIPU_LISTEN", listen)
+			if code, out, errOut := run(t, "--home", home, "init", "--non-interactive", "--provider", "none"); code != 0 {
+				t.Fatalf("seed init: %d %s %s", code, out, errOut)
+			}
+			a := openTestApp(t, home)
+			res, err := a.Users.Bootstrap(context.Background(), "solo")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			prompted := false
+			prev := initPasswordReader
+			t.Cleanup(func() { initPasswordReader = prev })
+			initPasswordReader = func(*cobra.Command, bool, string, bool) (string, error) {
+				prompted = true
+				return "should-not-be-called", nil
+			}
+
+			state, err := initPassword(newCmd(""), a, res, initFlags{temporaryPW: true}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prompted {
+				t.Fatalf("interactive loopback init unexpectedly prompted for password on %s", listen)
+			}
+			for _, want := range []string{"not set", "quipu open", "quipu user passwd", "2FA"} {
+				if !strings.Contains(state, want) {
+					t.Errorf("state %q missing %q", state, want)
+				}
+			}
+		})
+	}
+
+	for _, listen := range []string{"0.0.0.0:7737", "[::]:7737", "192.168.1.10:7737"} {
+		t.Run("interactive prompts for password on non-loopback "+listen, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "qh")
+			t.Setenv("QUIPU_LISTEN", listen)
+			if code, out, errOut := run(t, "--home", home, "init", "--non-interactive", "--provider", "none"); code != 0 {
+				t.Fatalf("seed init: %d %s %s", code, out, errOut)
+			}
+			a := openTestApp(t, home)
+			res, err := a.Users.Bootstrap(context.Background(), "teamadmin")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			prompted := false
+			prev := initPasswordReader
+			t.Cleanup(func() { initPasswordReader = prev })
+			initPasswordReader = func(_ *cobra.Command, fromStdin bool, prompt string, optional bool) (string, error) {
+				prompted = true
+				if fromStdin || !optional || !strings.Contains(prompt, "Web login password") {
+					t.Errorf("unexpected prompt args: fromStdin=%v prompt=%q optional=%v", fromStdin, prompt, optional)
+				}
+				return "strong-team-pass-9", nil
+			}
+
+			state, err := initPassword(newCmd(""), a, res, initFlags{temporaryPW: true}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !prompted {
+				t.Fatalf("expected password prompt on non-loopback %s", listen)
+			}
+			if state != "set" {
+				t.Errorf("state = %q, want set", state)
+			}
+			if !canLogin(t, home, res.User.Username, "strong-team-pass-9") {
+				t.Fatal("expected password set by interactive prompt to work")
+			}
+		})
+	}
+
+	t.Run("loopback still honors --password-stdin, env var, and --temporary-password", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "qh-stdin")
+		code, out, errOut := runIn(t, "stdin-pass-12345\n", "--home", home, "init", "--password-stdin", "--temporary-password=false", "--provider", "none")
+		if code != 0 || !strings.Contains(out, "Web password:   set\n") {
+			t.Fatalf("stdin init: %d %s %s", code, out, errOut)
+		}
+
+		homeEnv := filepath.Join(t.TempDir(), "qh-env")
+		t.Setenv("QUIPU_ADMIN_PASSWORD", "env-pass-12345")
+		code, out, errOut = run(t, "--home", homeEnv, "init", "--provider", "none")
+		if code != 0 || !strings.Contains(out, "set (from the environment); change it at the first Web sign-in") {
+			t.Fatalf("env init: %d %s %s", code, out, errOut)
+		}
+	})
+
+	t.Run("loopback init output mentions quipu open, quipu user passwd, and 2FA", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "qh-out")
+		code, out, errOut := run(t, "--home", home, "init", "--non-interactive", "--provider", "none")
+		if code != 0 {
+			t.Fatalf("init failed: %d %s %s", code, out, errOut)
+		}
+		for _, want := range []string{"quipu open", "quipu user passwd", "2FA"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("init output missing %q:\n%s", want, out)
+			}
+		}
+	})
 }
 
 func TestServiceInstall(t *testing.T) {

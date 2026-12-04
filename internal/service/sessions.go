@@ -200,7 +200,20 @@ var errBadLogin = domain.Unauthenticatedf("invalid username or password")
 // the same unauthenticated error.
 func (s *SessionService) Login(ctx context.Context, username, password string, meta LoginMeta) (*LoginResult, error) {
 	username = strings.TrimSpace(username)
-	if username == "" || password == "" || len(password) > 4*MaxPasswordLen {
+	if username == "" {
+		return nil, errBadLogin
+	}
+	if password == "" || len(password) > 4*MaxPasswordLen {
+		reason := "empty_password"
+		if password != "" {
+			reason = "password_too_long"
+		}
+		_ = s.st.InsertAudit(ctx, &store.AuditEntry{
+			Actor:      domain.Actor{Type: domain.ActorUser},
+			Action:     "auth.login_failed",
+			TargetType: "user",
+			Meta:       map[string]any{"ip": meta.IP, "username": domain.TruncateRunes(username, 64), "reason": reason},
+		})
 		return nil, errBadLogin
 	}
 	u, err := s.st.GetUserByUsername(ctx, username)

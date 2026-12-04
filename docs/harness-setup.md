@@ -20,7 +20,7 @@ Quipu plugs into AI agent harnesses in two ways:
 
 Pick your setup first:
 
-- **Option 1 — Personal local (single machine):** run `quipu init` once on this machine. It offers to install a user background service (`systemd`/`launchd`, `--service`), can enable zero-key local subscription extraction (`--extractor auto`, Experimental; reuses your signed-in `claude`/`codex` CLI; without embeddings, retrieval uses SQLite FTS5 keyword search), and lets you open the local Web UI anytime via `quipu open` (even if you skip the Web password). Optional platform LLM/Embedding providers can be configured during `quipu init` or later via `quipu open` (see [configuration.md](configuration.md)).
+- **Option 1 — Personal local (single machine):** run `quipu init` once on this machine. When listening on loopback only (`127.0.0.1`, `::1`, or `localhost`), `quipu init` does not ask for a Web password — open the local Web UI anytime via `quipu open` (a single-use, 60-second loopback login ticket; before exposing the server remotely or adding users, run `quipu user passwd` and enable 2FA). It also offers to install a user background service (`systemd`/`launchd`, `--service`) and can enable zero-key local subscription extraction (`--extractor auto`, Experimental; reuses your signed-in `claude`/`codex` CLI; without embeddings, retrieval uses SQLite FTS5 keyword search). Optional platform LLM/Embedding providers can be configured during `quipu init` or later via `quipu open` (see [configuration.md](configuration.md)).
 - **Option 2 — Remote / multi-machine or team server:** **do not run `quipu init` or `quipu serve` on this machine.** Deploy one shared server ([deploy.md](deploy.md)), then sign this machine in:
   ```sh
   quipu login https://quipu.example.com
