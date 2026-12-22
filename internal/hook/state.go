@@ -28,8 +28,8 @@ type sessionState struct {
 	// ContextHashes maps each uploaded rule file to the hash of its raw content,
 	// so an unchanged file is skipped before it is redacted.
 	ContextHashes map[string]string `json:"context_hashes,omitempty"`
-	// ContextRetryAt delays the next rule file upload after the server did not
-	// store one (capture off, or a server without snapshot support).
+	// ContextRetryAt delays the next rule file upload after one failed or
+	// was not stored (capture off, or a server without snapshot support).
 	ContextRetryAt time.Time `json:"context_retry_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }

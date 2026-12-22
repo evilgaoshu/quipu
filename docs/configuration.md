@@ -310,7 +310,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 
 - Files are redacted on the client and again on the server, and are stored per user. Only changed files are sent, after the messages and in a separate request, so a failed upload never affects the transcript.
 - Limits: 128 KiB per file, 32 files, 256 KiB per `Stop` (the rest follow on later stops).
-- `~/.claude/CLAUDE.md` is never uploaded unless `QUIPU_CAPTURE_USER_RULES` or `capture_user_rules` is set. Nothing is collected when the repository contains your home directory (a dotfiles repository) or lies inside `~/.claude`, and links that lead into `~/.claude`, out of the repository, or to anything but a `.md`/`.mdc` file are skipped.
+- `~/.claude/CLAUDE.md` is never uploaded unless `QUIPU_CAPTURE_USER_RULES` or `capture_user_rules` is set. Nothing is collected when the repository contains your home directory (a dotfiles repository) or lies inside `~/.claude`, `~/.codex`, `~/.cursor` or `~/.gemini`. Links that lead into those directories, files that your user-level instructions link to, and links out of the repository or to anything but a `.md`/`.mdc` file are skipped.
 - To turn it off, disable automatic capture for the project or set `[capture] retain = "none"`; the server then stores no snapshots, and the client retries at most once an hour.
 
 ## `client.toml`

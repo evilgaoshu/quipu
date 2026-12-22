@@ -80,9 +80,10 @@ func SHA256Hex(s string) string {
 // .cursor/rules/*.mdc) from repoRoot without following symlinks that escape
 // repoRoot, skipping files larger than MaxContextFileBytes. When
 // opts.IncludeUserClaude is true, ~/.claude/CLAUDE.md is also read under
-// UserClaudeRulePath; without it nothing below the user's Claude directory is
-// read, even when that directory or the home directory is itself a repository. Returned Content is raw (callers must redact before
-// hashing and uploading).
+// UserClaudeRulePath; without it nothing below the user's harness directories
+// is read, even when such a directory or the home directory is itself a
+// repository. Returned Content is raw (callers must redact before hashing and
+// uploading).
 func ReadContextSnapshots(repoRoot string, opts ContextReadOptions) []ContextSnapshot {
 	var out []ContextSnapshot
 	if repoRoot != "" {
@@ -104,21 +105,36 @@ func ReadContextSnapshots(repoRoot string, opts ContextReadOptions) []ContextSna
 	return out
 }
 
-// contextRoot resolves repoRoot and the directories holding user-level Claude
-// files. ok is false when repoRoot is not an ordinary project: it contains the
-// home directory (a dotfiles repository) or lies in a user-level directory.
+// userRuleDirs hold user-level instructions of the supported harnesses,
+// relative to the home directory.
+var userRuleDirs = []string{".claude", ".codex", ".cursor", ".gemini"}
+
+// contextRoot resolves repoRoot and the user-level places that must not be
+// read: the directories above and the files their instructions link to. ok is
+// false when repoRoot is not an ordinary project: it contains the home
+// directory (a dotfiles repository) or lies in a user-level directory.
 func contextRoot(repoRoot string, opts ContextReadOptions) (rootReal string, private []string, ok bool) {
 	rootReal, err := filepath.EvalSymlinks(repoRoot)
 	if err != nil || opts.UserHome == "" {
 		return "", nil, false
 	}
 	home := realPath(opts.UserHome)
-	private = []string{realPath(filepath.Join(home, ".claude"))}
+	for _, dir := range userRuleDirs {
+		private = append(private, realPath(filepath.Join(home, dir)))
+	}
 	if opts.ClaudeConfigDir != "" {
 		private = append(private, realPath(opts.ClaudeConfigDir))
 	}
 	if isWithin(rootReal, home) || withinAny(private, rootReal) {
 		return "", nil, false
+	}
+	// ~/.claude/CLAUDE.md is often a link into a dotfiles repository.
+	for _, dir := range private {
+		for _, name := range []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md"} {
+			if target, err := filepath.EvalSymlinks(filepath.Join(dir, name)); err == nil {
+				private = append(private, target)
+			}
+		}
 	}
 	return rootReal, private, true
 }

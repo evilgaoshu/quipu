@@ -501,7 +501,9 @@ func uploadContext(ctx context.Context, client *http.Client, st Settings, o Opti
 	}
 	rep, err := post(ctx, client, st, o.Harness, body)
 	if err != nil {
-		return err
+		// Do not spend the time budget of every Stop on a failing upload.
+		state.ContextRetryAt = now.Add(contextRetryDelay)
+		return errors.Join(err, state.save())
 	}
 	if rep.ContextStored {
 		if state.ContextHashes == nil {

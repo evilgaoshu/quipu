@@ -168,6 +168,23 @@ func TestReadContextSnapshotsKeepsUserFilesPrivate(t *testing.T) {
 	if len(got) != 1 || got[0].Path != "CLAUDE.md" || got[0].Content != "project" {
 		t.Errorf("project below home: %+v, want only its CLAUDE.md", got)
 	}
+	write(filepath.Join(home, ".codex", "AGENTS.md"), "private")
+	if got := ReadContextSnapshots(filepath.Join(home, ".codex"), ContextReadOptions{UserHome: home}); len(got) != 0 {
+		t.Errorf("~/.codex: collected %+v", got)
+	}
+
+	// ~/.claude/CLAUDE.md linking into a dotfiles repository.
+	home2 := t.TempDir()
+	dotfiles := filepath.Join(home2, "dotfiles")
+	write(filepath.Join(dotfiles, "CLAUDE.md"), "private")
+	write(filepath.Join(dotfiles, "AGENTS.md"), "repo rule")
+	if err := os.MkdirAll(filepath.Join(home2, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join(dotfiles, "CLAUDE.md"), filepath.Join(home2, ".claude", "CLAUDE.md"))
+	if got := ReadContextSnapshots(dotfiles, ContextReadOptions{UserHome: home2}); len(got) != 1 || got[0].Path != "AGENTS.md" {
+		t.Errorf("dotfiles repository: %+v, want only AGENTS.md", got)
+	}
 	if got := ReadContextSnapshots(project, ContextReadOptions{}); len(got) != 0 {
 		t.Errorf("unknown home: collected %+v", got)
 	}
