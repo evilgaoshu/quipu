@@ -46,6 +46,8 @@ type ParseOptions struct {
 // ReadResult is the outcome of an incremental transcript read.
 type ReadResult struct {
 	Messages []Message
+	// Skills are skill invocations extracted separately from Messages.
+	Skills []SkillEvent
 	// Offset is where the next read should start (end of the last complete
 	// line consumed).
 	Offset int64
@@ -94,7 +96,13 @@ func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOpti
 			trimmed := bytes.TrimSpace(line)
 			if len(trimmed) > 0 {
 				res.Stats.LinesRead++
-				msgs := ParseLineWithOptions(h, trimmed, opts)
+				msgs, skills := ParseLineEventsWithOptions(h, trimmed, opts)
+				if len(skills) > 0 {
+					for _, sk := range skills {
+						chars += utf8.RuneCountInString(sk.Args)
+					}
+					res.Skills = append(res.Skills, skills...)
+				}
 				if len(msgs) > 0 {
 					res.Stats.MessagesParsed += len(msgs)
 					for _, m := range msgs {
@@ -144,18 +152,26 @@ func ParseLine(h Name, line []byte) []Message {
 
 // ParseLineWithOptions behaves like ParseLine with custom ParseOptions.
 func ParseLineWithOptions(h Name, line []byte, opts ParseOptions) []Message {
+	msgs, _ := ParseLineEventsWithOptions(h, line, opts)
+	return msgs
+}
+
+// ParseLineEventsWithOptions parses one transcript JSONL line into messages
+// and separate skill invocation events without altering the message stream.
+func ParseLineEventsWithOptions(h Name, line []byte, opts ParseOptions) ([]Message, []SkillEvent) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
-		return nil
+		return nil, nil
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(line, &raw) != nil {
-		return nil
+		return nil, nil
 	}
 	var msgs []Message
+	var skills []SkillEvent
 	switch h {
 	case ClaudeCode:
-		msgs = parseClaude(raw)
+		msgs, skills = parseClaude(raw)
 	case Codex:
 		msgs = parseCodex(raw)
 	default:
@@ -180,7 +196,12 @@ func ParseLineWithOptions(h Name, line []byte, opts ParseOptions) []Message {
 		}
 		out = append(out, m)
 	}
-	return out
+	skOut := skills[:0]
+	for _, sk := range skills {
+		sk.Args = truncate(StripInjected(sk.Args), MaxSkillArgsChars)
+		skOut = append(skOut, sk)
+	}
+	return out, skOut
 }
 
 func str(raw map[string]json.RawMessage, key string) string {
@@ -221,47 +242,64 @@ type contentBlock struct {
 // {"type":"user"|"assistant","message":{"role","content":string|[blocks]},
 // "isMeta":bool,"timestamp":...}. Attachments (hook output, i.e. our own
 // injections), summaries and meta messages are skipped.
-func parseClaude(raw map[string]json.RawMessage) []Message {
+func parseClaude(raw map[string]json.RawMessage) ([]Message, []SkillEvent) {
 	typ := str(raw, "type")
 	if typ != "user" && typ != "assistant" {
-		return nil
+		return nil, nil
 	}
 	var meta bool
 	if v, ok := raw["isMeta"]; ok {
 		_ = json.Unmarshal(v, &meta)
 	}
 	if meta {
-		return nil
+		return nil, nil
 	}
 	var msg struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw["message"], &msg) != nil {
-		return nil
+		return nil, nil
 	}
 	at := str(raw, "timestamp")
 	var s string
 	if json.Unmarshal(msg.Content, &s) == nil {
 		if isCommandEcho(s) {
-			return nil
+			if typ == "user" {
+				if sk, ok := parseCommandEchoSkill(s, at); ok {
+					return nil, []SkillEvent{sk}
+				}
+			}
+			return nil, nil
 		}
-		return []Message{{Role: typ, Content: s, At: at}}
+		return []Message{{Role: typ, Content: s, At: at}}, nil
 	}
 	var blocks []contentBlock
 	if json.Unmarshal(msg.Content, &blocks) != nil {
-		return nil
+		return nil, nil
 	}
 	var out []Message
+	var skills []SkillEvent
 	var text []string
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if !isCommandEcho(b.Text) {
+			if isCommandEcho(b.Text) {
+				if typ == "user" {
+					if sk, ok := parseCommandEchoSkill(b.Text, at); ok {
+						skills = append(skills, sk)
+					}
+				}
+			} else {
 				text = append(text, b.Text)
 			}
 		case "tool_use":
 			out = append(out, Message{Role: "tool", Content: toolCall(b.Name, b.Input), At: at})
+			if typ == "assistant" {
+				if sk, ok := parseAgentSkillCall(b.Name, b.Input, at); ok {
+					skills = append(skills, sk)
+				}
+			}
 		case "tool_result":
 			out = append(out, Message{Role: "tool", Content: "[tool result] " + blockText(b.Content), At: at})
 		}
@@ -269,7 +307,7 @@ func parseClaude(raw map[string]json.RawMessage) []Message {
 	if len(text) > 0 {
 		out = append([]Message{{Role: typ, Content: strings.Join(text, "\n"), At: at}}, out...)
 	}
-	return out
+	return out, skills
 }
 
 // isCommandEcho reports local slash-command plumbing in Claude Code

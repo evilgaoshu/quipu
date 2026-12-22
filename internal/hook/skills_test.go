@@ -1,0 +1,75 @@
+package hook
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/evilgaoshu/quipu/internal/harness"
+)
+
+func TestHookClientResolvesAndRedactsSkills(t *testing.T) {
+	srv := newFake(t)
+	home := t.TempDir()
+	fakeUserHome := t.TempDir()
+	repo := t.TempDir()
+
+	// Create one project skill and one user command; leave "clear" and "plugin:remote" absent.
+	skillBody := "# deploy skill\nrun deploy"
+	if err := os.MkdirAll(filepath.Join(repo, ".claude", "skills", "deploy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".claude", "skills", "deploy", "SKILL.md"), []byte(skillBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(skillBody))
+	wantHash := hex.EncodeToString(sum[:])
+
+	secretTok := "ghp_" + strings.Repeat("Ab1x", 9)
+	tpath := filepath.Join(repo, "t.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-12-22T10:00:00Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}`,
+		`{"type":"user","timestamp":"2026-12-22T10:00:01Z","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-args>sonnet</command-args>"}}`,
+		`{"type":"user","timestamp":"2026-12-22T10:00:02Z","message":{"role":"user","content":"<command-name>/deploy</command-name>\n<command-args>token=` + secretTok + `</command-args>"}}`,
+		`{"type":"assistant","timestamp":"2026-12-22T10:00:03Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Skill","input":{"skill":"plugin:remote","args":"key=AKIAFAKEEXAMPLE12345"}}]}}`,
+	}
+	if err := os.WriteFile(tpath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	getenv := env(map[string]string{
+		"QUIPU_URL":     srv.URL,
+		"QUIPU_API_KEY": "qp_test",
+		"HOME":          fakeUserHome,
+	})
+	runHook(t, home, getenv, "Stop", map[string]any{
+		"session_id":      "skill-sess",
+		"cwd":             repo,
+		"hook_event_name": "Stop",
+		"transcript_path": tpath,
+	})
+
+	var info harness.ClientInfo
+	if err := json.Unmarshal(srv.body(0)["quipu"], &info); err != nil {
+		t.Fatal(err)
+	}
+	// Built-in /clear and /model are dropped; local /deploy and agent Skill remain.
+	if len(info.Skills) != 2 {
+		t.Fatalf("skills = %+v, want 2", info.Skills)
+	}
+	if info.Skills[0].Name != "deploy" || info.Skills[0].Trigger != "user" || info.Skills[0].SnapshotHash != wantHash ||
+		strings.Contains(info.Skills[0].Args, "ghp_") || !strings.Contains(info.Skills[0].Args, "[REDACTED:github_token]") {
+		t.Fatalf("user skill: %+v", info.Skills[0])
+	}
+	if info.Skills[1].Name != "plugin:remote" || info.Skills[1].Trigger != "agent" || info.Skills[1].SnapshotHash != "" ||
+		strings.Contains(info.Skills[1].Args, "AKIA") {
+		t.Fatalf("agent skill: %+v", info.Skills[1])
+	}
+	if len(info.Redactions) == 0 {
+		t.Fatalf("expected redaction types recorded: %+v", info)
+	}
+}

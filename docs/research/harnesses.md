@@ -188,3 +188,8 @@
 - Codex 的 `mcp_tool` hook 输出到底以 `text` 还是 `structuredContent` 为准（本次两者都给了）。
 - Cursor 和 Antigravity 全部内容（需要安装和账号）。
 - Claude Code 项目级 `.claude/settings.json` 里的 hooks 是否要求先确认工作区信任（本次只测了 `--settings`）。
+
+### 7.5 技能记录调研（#102，2026-12-22）
+
+- **Claude Code**：agent 调用技能会生成 `assistant` 下的 `tool_use`（`name: "Skill"`，`input: {"skill", "args"}`）；用户输入 `/xxx` 会生成 `user` 下的 `<command-name>` / `<command-args>` 文本（内置命令 `/clear`、`/model` 等格式相同，需对照本机 `.claude/skills/<name>/SKILL.md` 与 `.claude/commands/<name>.md` 过滤）。transcript 中不保证含技能正文，正文哈希由 hook 客户端读本机文件计算。
+- **Codex CLI**：检查仓库内 `codex_0.173.0.jsonl` 固件与公开资料，rollout JSONL 没有专用的 `Skill` 工具调用，也没有结构化的用户技能调用标记。可用技能仅作为元数据列在 `developer` 消息的 `host_skills.instructions` 中（不是调用事件），实际使用时通过普通 shell/exec 读取 `SKILL.md`。用户输入的 `$skill` 容易与环境变量（如 `$HOME`）混淆，因此当前不对 Codex 做猜测性技能提取。
