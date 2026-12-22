@@ -90,11 +90,12 @@ type MessagePage struct{ Title, Message, Detail string }
 
 // PermDescriptions explain the permission bits on the consent page.
 var PermDescriptions = map[string]string{
-	"read":   "Search and read memories (memory_search, memory_get, project_list).",
-	"inject": "Have memories injected automatically by this agent's hooks.",
-	"write":  "Save new memories (memory_add; also needed for automatic extraction from sessions).",
-	"update": "Edit and archive memories (memory_update, memory_archive). Memories confirmed by a person go to review.",
-	"delete": "Soft-delete memories.",
+	"read":     "Search and read memories (memory_search, memory_get, project_list).",
+	"inject":   "Have memories injected automatically by this agent's hooks.",
+	"write":    "Save new memories (memory_add; also needed for automatic extraction from sessions).",
+	"update":   "Edit and archive memories (memory_update, memory_archive). Memories confirmed by a person go to review.",
+	"delete":   "Soft-delete memories.",
+	"sessions": "Read summaries of your other agents' sessions in the same project (Experimental: no effect until session search is available; raw transcripts stay private to each agent).",
 }
 
 // SetPageHeaders sets the security headers of an HTML page. formTargets

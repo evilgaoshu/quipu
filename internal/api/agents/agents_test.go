@@ -162,3 +162,60 @@ func TestAgentIsolation(t *testing.T) {
 	alice := e.Login("alice", apitest.Password)
 	alice.Do("PUT", "/v1/agents/"+agentID+"/grants", []map[string]any{{"project_id": bobProj.ID, "perms": []string{"read"}}}).WantError(404, api.CodeNotFound)
 }
+
+func TestSessionsPermissionRESTAndAPIKey(t *testing.T) {
+	e := apitest.New(t)
+	alice := e.Login("alice", apitest.Password)
+	agentID, key := e.Agent(e.Alice, "reader", domain.PermAll, e.Project)
+	ag := e.Bearer(key)
+
+	// "all" must not grant sessions.
+	var g grants
+	alice.Do("PUT", "/v1/agents/"+agentID+"/grants", []map[string]any{
+		{"project_id": e.Project.ID, "perms": []string{"all"}},
+	}).Want(200).JSON(&g)
+	if len(g.Items) != 1 || g.Items[0].Perms.Has(domain.PermSessions) || g.Items[0].Effective.Has(domain.PermSessions) {
+		t.Fatalf("all unexpectedly granted sessions: %+v", g.Items)
+	}
+
+	// Agents cannot grant themselves sessions.
+	ag.Do("PUT", "/v1/agents/"+agentID+"/grants", []map[string]any{
+		{"project_id": e.Project.ID, "perms": []string{"read", "sessions"}},
+	}).WantError(403, api.CodeForbidden)
+
+	// Owner grants sessions explicitly; API key principal keeps it without OAuth cap.
+	alice.Do("PUT", "/v1/agents/"+agentID+"/grants", []map[string]any{
+		{"project_id": e.Project.ID, "perms": []string{"read", "sessions"}},
+	}).Want(200).JSON(&g)
+	if len(g.Items) != 1 || !g.Items[0].Perms.Has(domain.PermSessions) || !g.Items[0].Effective.Has(domain.PermSessions) {
+		t.Fatalf("expected sessions in grant and effective: %+v", g.Items)
+	}
+	p, err := e.App.Agents.Authenticate(e.Ctx, key)
+	e.Must(err)
+	eff, err := e.App.Authz.Effective(e.Ctx, p, e.Project)
+	e.Must(err)
+	if !eff.Has(domain.PermRead | domain.PermSessions) {
+		t.Fatalf("API key effective perms = %v, want read,sessions", eff)
+	}
+
+	// Revocation takes effect immediately.
+	alice.Do("PUT", "/v1/agents/"+agentID+"/grants", []map[string]any{
+		{"project_id": e.Project.ID, "perms": []string{"read"}},
+	}).Want(200).JSON(&g)
+	eff, err = e.App.Authz.Effective(e.Ctx, p, e.Project)
+	e.Must(err)
+	if eff.Has(domain.PermSessions) {
+		t.Fatalf("revoked sessions still effective: %v", eff)
+	}
+
+	// Audit log recorded the grant changes.
+	var auditResp struct {
+		Items []struct {
+			Action string `json:"action"`
+		} `json:"items"`
+	}
+	alice.Do("GET", "/v1/audit?action=grant.replace&limit=10", nil).Want(200).JSON(&auditResp)
+	if len(auditResp.Items) < 3 {
+		t.Errorf("expected >= 3 grant.replace audit entries, got %d", len(auditResp.Items))
+	}
+}

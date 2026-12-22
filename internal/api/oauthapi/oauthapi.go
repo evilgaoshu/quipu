@@ -575,8 +575,11 @@ func renderConsent(w http.ResponseWriter, req *http.Request, a *app.App, ar *oau
 			page.Hidden = append(page.Hidden, oauth.Hidden{Name: k, Value: v})
 		}
 	}
-	for i, name := range oauth.PermScopes {
-		bit := domain.AllPerms[i]
+	for _, name := range oauth.PermScopes {
+		bit, err := domain.ParsePerm(name)
+		if err != nil {
+			continue
+		}
 		page.Perms = append(page.Perms, oauth.PermChoice{Name: name, Desc: oauth.PermDescriptions[name],
 			Checked: oauth.DefaultScope.Has(bit), Requested: ar.Perms.Has(bit)})
 	}

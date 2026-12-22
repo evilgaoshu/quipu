@@ -44,10 +44,10 @@ type Principal struct {
 }
 
 // PermCap returns the cap an OAuth token puts on the principal's
-// permissions, or PermAll when it has none.
+// permissions, or PermValid (no cap) when it has none.
 func (p *Principal) PermCap() Perm {
 	if p == nil || p.OAuthGrantID == "" {
-		return PermAll
+		return PermValid
 	}
 	return p.OAuthScope
 }

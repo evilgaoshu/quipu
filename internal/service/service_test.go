@@ -612,7 +612,7 @@ func TestProjectFindAndBindings(t *testing.T) {
 	e := newEnv(t)
 	pa, err := e.svc.Projects.Find(e.ctx, e.alice, "PERSONAL")
 	e.must(err)
-	if pa.Project.ID != e.proj.ID || pa.Perms != domain.PermAll {
+	if pa.Project.ID != e.proj.ID || pa.Perms != domain.PermValid {
 		t.Errorf("find: %+v", pa)
 	}
 	b, err := e.svc.Projects.AddBinding(e.ctx, e.alice, e.proj.ID, BindingInput{Type: domain.BindingGitRemote, Pattern: "git@github.com:evilgaoshu/quipu.git"})

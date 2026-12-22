@@ -72,7 +72,7 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}` |
+| GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}`。`perms` 不列出 `sessions`（旧客户端不认识它会解析失败），是否授予看 `/v1/agents/{id}/grants` |
 | POST | `/v1/projects` | 仅用户。`{"name","kind?":"personal","team_id?","description?","bindings?":[Binding 请求]}` → 201 ProjectAccess。同一属主下未归档项目名唯一（不区分大小写），重名 409。`kind=team` 需要 `team_id` 且调用者是该团队 owner/admin（否则 403；看不到的团队 404） |
 | GET | `/v1/projects/{id}` | ProjectAccess |
 | PATCH | `/v1/projects/{id}` | 需管理权。`{"name?","description?"}` → ProjectAccess。**归档的 project 也可以 PATCH**（名称、描述属于元数据） |
@@ -174,7 +174,7 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 | POST | `/v1/agents/{id}/keys` | `{"name?","expires_at?"}`（可无请求体）→ 201 `{"key":"qp_…（只返回这一次）",...APIKey}` |
 | DELETE | `/v1/agents/{id}/keys/{key_id}` | 吊销（立即生效，幂等）。204 |
 | GET | `/v1/agents/{id}/grants` | `{"items":[{"agent_id","project_id","perms":[...],"effective":[...],"created_at","updated_at"}]}`，`effective` = grant ∩ 属主角色权限 |
-| PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）→ 同 GET |
+| PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete","sessions"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）。`sessions` 为 Experimental，在会话搜索上线前暂无实际效果，`all` 与默认授权不包含它 → 同 GET |
 
 ## MCP OAuth（v1.0，issue #29）
 
@@ -182,10 +182,10 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/.well-known/oauth-protected-resource`、`…/oauth-protected-resource/mcp` | RFC 9728：`resource=<base>/mcp`、`authorization_servers=[<base>]`、`scopes_supported=[read,inject,write,update,delete]`。`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`（带了无效 token 时加 `error="invalid_token"`） |
+| GET | `/.well-known/oauth-protected-resource`、`…/oauth-protected-resource/mcp` | RFC 9728：`resource=<base>/mcp`、`authorization_servers=[<base>]`、`scopes_supported=[read,inject,write,update,delete,sessions]`（`sessions` 为 Experimental，会话搜索上线前暂无实际效果）。`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`（带了无效 token 时加 `error="invalid_token"`） |
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported=[S256]`、`authorization_response_iss_parameter_supported=true`（RFC 9207）、`client_id_metadata_document_supported`；关闭动态注册时不返回 `registration_endpoint` |
 | POST | `/oauth/register` | RFC 7591 动态注册（`oauth.dynamic_registration`，按 IP 每小时 `oauth.registration_rate` 次，超限 429）。redirect_uri 只能是 https 或 loopback 的 http；`none` 为公开客户端，`client_secret_basic/post` 返回一次性 `client_secret`（`qps_…`，只存哈希）。30 天未被授权的注册自动删除 |
-| GET | `/oauth/authorize` | HTML。先校验 client_id 与 redirect_uri（不通过则显示错误页，绝不重定向）；其余错误重定向回客户端（`error`、`state`、`iss`）。未登录先跳到服务端渲染的登录页 `/oauth/login` 再回来。同意页显示客户端名、redirect_uri、请求范围；用户选择 agent（新建，或绑定到已有 agent）、project（默认勾选个人 project）与权限位（默认 read+inject，write/update/delete 需勾选） |
+| GET | `/oauth/authorize` | HTML。先校验 client_id 与 redirect_uri（不通过则显示错误页，绝不重定向）；其余错误重定向回客户端（`error`、`state`、`iss`）。未登录先跳到服务端渲染的登录页 `/oauth/login` 再回来。同意页显示客户端名、redirect_uri、请求范围；用户选择 agent（新建，或绑定到已有 agent）、project（默认勾选个人 project）与权限位（默认 read+inject，write/update/delete/sessions 需勾选；`sessions` 为 Experimental，会话搜索上线前暂无实际效果） |
 | POST | `/oauth/authorize` | 同意表单：需要 Web 会话 + 会话 CSRF token（`csrf` 字段），拒绝跨站提交（`Sec-Fetch-Site`、`Origin`）；参数重新校验。批准 → 303 `redirect_uri?code=qpc_…&state&iss`；拒绝 → `error=access_denied` |
 | POST | `/oauth/token` | `authorization_code`（`code`、`redirect_uri`、`code_verifier`、可选 `resource`）与 `refresh_token`（轮换；`scope` 只能缩小）。客户端认证 `none`/`client_secret_basic`/`client_secret_post`。失败按 IP 限速 |
 | POST | `/oauth/revoke` | RFC 7009。refresh token → 吊销整条链；access token → 只吊销自己；也接受 agent API key（`qp_…`，持有者即可吊销，`quipu logout` 用）。未知 token 也返回 200 |
@@ -358,7 +358,7 @@ v0.3 补充：
 - **Member**：`{"team_id","user_id","username","display_name","role","disabled?","created_at","updated_at"}`。
 - **Invite**：`{"id","team_id","prefix","role","note?","created_by?","created_at","expires_at","accepted_by?","accepted_at?","revoked_at?","state":"pending|accepted|revoked|expired"}`。邀请是一次性的：第一个接受的人用掉它。
 - 角色规则：
-  - 角色上限见设计文档 3.2 节（viewer：read、inject；member：再加 write、update；admin/owner：全部，另可管理成员、邀请、团队 project 及其设置和审核）。
+  - 角色上限见设计文档 3.2 节（viewer：read、inject、sessions；member：再加 write、update；admin/owner：全部，另可管理成员、邀请、团队 project 及其设置和审核；`sessions` 为 Experimental，仅涉及本人名下 agent，因此所有角色均允许）。
   - 只有 owner 能授予、修改或移除 owner 角色（含邀请 owner）；admin 管理 admin/member/viewer。
   - **最后一个 owner 不能被降级、移除或自行退出**（409）。
   - 实例管理员可以管理任何团队（用于恢复，例如 owner 离职），但和其他人一样，只有作为成员才能访问团队记忆。

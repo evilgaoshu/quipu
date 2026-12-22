@@ -180,3 +180,26 @@ func TestProjectPermissions(t *testing.T) {
 		t.Errorf("agent view = %+v", one)
 	}
 }
+
+// Released 1.x clients fail to decode a project response that lists a
+// permission they do not know, so "sessions" is only reported by grants.
+func TestProjectResponsesHideSessionsPerm(t *testing.T) {
+	e := apitest.New(t)
+	_, key := e.Agent(e.Alice, "reader", domain.PermRead|domain.PermWrite|domain.PermSessions, e.Project)
+	for name, c := range map[string]*apitest.Client{"agent": e.Bearer(key), "user": e.Login("alice", apitest.Password)} {
+		var list struct {
+			Items []access `json:"items"`
+		}
+		c.Do("GET", "/v1/projects", nil).Want(200).JSON(&list)
+		var one access
+		c.Do("GET", "/v1/projects/"+e.Project.ID, nil).Want(200).JSON(&one)
+		if len(list.Items) == 0 || len(one.Perms) == 0 {
+			t.Fatalf("%s: list = %+v, one = %+v", name, list, one)
+		}
+		for _, pa := range append(list.Items, one) {
+			if strings.Contains(strings.Join(pa.Perms, ","), "sessions") {
+				t.Errorf("%s: project response lists sessions: %v", name, pa.Perms)
+			}
+		}
+	}
+}

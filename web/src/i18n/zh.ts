@@ -456,11 +456,13 @@ export const zh: Record<MessageKey, string> = {
   'perm.write': '写入',
   'perm.update': '修改',
   'perm.delete': '删除',
+  'perm.sessions': '会话',
   'perm.read.help': '按需搜索和读取',
   'perm.inject.help': '由钩子自动注入',
   'perm.write.help': '新建记忆',
   'perm.update.help': '编辑、归档和恢复',
   'perm.delete.help': '软删除记忆',
+  'perm.sessions.help': '查看你的其他智能体在此项目的会话总结（实验性，不含在“全部”内）',
 
   'projects.title': '项目',
   'projects.new': '新建项目',

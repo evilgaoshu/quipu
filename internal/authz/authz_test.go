@@ -20,12 +20,12 @@ type relation struct {
 }
 
 var relations = []relation{
-	{"personal/owner", domain.ProjectPersonal, true, "", "read,inject,write,update,delete"},
+	{"personal/owner", domain.ProjectPersonal, true, "", "read,inject,write,update,delete,sessions"},
 	{"personal/other-user", domain.ProjectPersonal, false, "", ""},
-	{"team/owner", domain.ProjectTeam, false, domain.RoleOwner, "read,inject,write,update,delete"},
-	{"team/admin", domain.ProjectTeam, false, domain.RoleAdmin, "read,inject,write,update,delete"},
-	{"team/member", domain.ProjectTeam, false, domain.RoleMember, "read,inject,write,update"},
-	{"team/viewer", domain.ProjectTeam, false, domain.RoleViewer, "read,inject"},
+	{"team/owner", domain.ProjectTeam, false, domain.RoleOwner, "read,inject,write,update,delete,sessions"},
+	{"team/admin", domain.ProjectTeam, false, domain.RoleAdmin, "read,inject,write,update,delete,sessions"},
+	{"team/member", domain.ProjectTeam, false, domain.RoleMember, "read,inject,write,update,sessions"},
+	{"team/viewer", domain.ProjectTeam, false, domain.RoleViewer, "read,inject,sessions"},
 	{"team/non-member", domain.ProjectTeam, false, "", ""},
 	// A personal-project owner flag must not leak into team projects and a
 	// team role must not grant anything on a personal project.
@@ -74,7 +74,7 @@ func TestRoleCeilingMatchesSpec(t *testing.T) {
 func TestEffectiveAgentMatrix(t *testing.T) {
 	for _, r := range relations {
 		ceiling := set(r.ceiling)
-		for grant := domain.Perm(0); grant <= domain.PermAll; grant++ {
+		for grant := domain.Perm(0); grant <= domain.PermValid; grant++ {
 			for _, hasGrant := range []bool{true, false} {
 				if !hasGrant && grant != 0 {
 					continue
@@ -106,7 +106,7 @@ func TestEffectiveAgentMatrix(t *testing.T) {
 									t.Fatalf("%s: %s allowed=%v, want %v (effective=%v)", name, bitName, got.Has(bit), want, got)
 								}
 							}
-							if got&^domain.PermAll != 0 {
+							if got&^domain.PermValid != 0 {
 								t.Fatalf("%s: unknown bits set: %b", name, got)
 							}
 						}
@@ -161,18 +161,24 @@ func TestEffectiveExamples(t *testing.T) {
 		{"owner agent with read+inject on personal",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, Grant: p("read,inject"), HasGrant: true},
 			"read,inject"},
-		{"owner agent with all on personal",
+		{"owner agent with all on personal excludes sessions",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, Grant: domain.PermAll, HasGrant: true},
 			"read,inject,write,update,delete"},
+		{"owner agent with read+sessions on personal",
+			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, Grant: p("read,sessions"), HasGrant: true},
+			"read,sessions"},
 		{"agent of another user cannot use a grant on a personal project",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: false, Grant: domain.PermAll, HasGrant: true},
 			""},
 		{"viewer's agent with all is capped to read+inject",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectTeam, TeamRole: domain.RoleViewer, Grant: domain.PermAll, HasGrant: true},
 			"read,inject"},
-		{"member's agent cannot delete",
-			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectTeam, TeamRole: domain.RoleMember, Grant: p("write,delete"), HasGrant: true},
-			"write"},
+		{"viewer's agent with read+sessions keeps sessions",
+			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectTeam, TeamRole: domain.RoleViewer, Grant: p("read,write,sessions"), HasGrant: true},
+			"read,sessions"},
+		{"member's agent cannot delete but can hold sessions",
+			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectTeam, TeamRole: domain.RoleMember, Grant: p("write,delete,sessions"), HasGrant: true},
+			"write,sessions"},
 		{"admin's agent gets exactly its grant",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectTeam, TeamRole: domain.RoleAdmin, Grant: p("read,delete"), HasGrant: true},
 			"read,delete"},
@@ -183,7 +189,7 @@ func TestEffectiveExamples(t *testing.T) {
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true},
 			""},
 		{"archived project is read-only",
-			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, ProjectArchived: true, Grant: domain.PermAll, HasGrant: true},
+			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, ProjectArchived: true, Grant: domain.PermValid, HasGrant: true},
 			"read"},
 		{"archived project without read grant",
 			Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, ProjectArchived: true, Grant: p("inject,write"), HasGrant: true},
@@ -193,7 +199,7 @@ func TestEffectiveExamples(t *testing.T) {
 			""},
 		{"system principal",
 			Input{Principal: domain.ActorSystem, ProjectKind: domain.ProjectTeam},
-			"read,inject,write,update,delete"},
+			"read,inject,write,update,delete,sessions"},
 		{"unknown principal type",
 			Input{Principal: "robot", ProjectKind: domain.ProjectPersonal, IsOwner: true, Grant: domain.PermAll, HasGrant: true},
 			""},
@@ -258,5 +264,127 @@ func TestCanReadSessionOwner(t *testing.T) {
 				t.Errorf("CanReadSessionOwner = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCanReadSessionSummary(t *testing.T) {
+	cases := []struct {
+		name string
+		in   SessionSummaryInput
+		want bool
+	}{
+		{
+			name: "nil principal denied",
+			in:   SessionSummaryInput{SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1"},
+			want: false,
+		},
+		{
+			name: "system allowed",
+			in:   SessionSummaryInput{Principal: domain.SystemPrincipal(), SessionAgentID: "a1", SessionOwnerUserID: "u1"},
+			want: true,
+		},
+		{
+			name: "owner user reads own agent session in project",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorUser, UserID: "u1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1"},
+			want: true,
+		},
+		{
+			name: "owner user reads own agent session without project",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorUser, UserID: "u1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1"},
+			want: true,
+		},
+		{
+			name: "disabled owner user denied",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorUser, UserID: "u1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", UserDisabled: true},
+			want: false,
+		},
+		{
+			name: "agent reads own session in project without sessions perm",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermNone},
+			want: true,
+		},
+		{
+			name: "agent reads own session without project",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1"},
+			want: true,
+		},
+		{
+			name: "sibling agent with read and sessions on same project allowed",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermRead | domain.PermSessions},
+			want: true,
+		},
+		{
+			name: "sibling agent with only PermAll (no sessions) denied",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermAll},
+			want: false,
+		},
+		{
+			name: "sibling agent with only sessions (no read) denied",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermSessions},
+			want: false,
+		},
+		{
+			name: "sibling agent on different project (no perms on session project) denied",
+			in: SessionSummaryInput{
+				Principal:          &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"},
+				SessionAgentID:     "a1",
+				SessionOwnerUserID: "u1",
+				SessionProjectID:   "p2",
+				ProjectPerms:       Effective(Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, Grant: domain.PermRead, HasGrant: true}),
+			},
+			want: false,
+		},
+		{
+			name: "sibling agent on archived project denied even with read and sessions grant",
+			in: SessionSummaryInput{
+				Principal:          &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"},
+				SessionAgentID:     "a1",
+				SessionOwnerUserID: "u1",
+				SessionProjectID:   "p1",
+				ProjectPerms:       Effective(Input{Principal: domain.ActorAgent, ProjectKind: domain.ProjectPersonal, IsOwner: true, ProjectArchived: true, Grant: domain.PermRead | domain.PermSessions, HasGrant: true}),
+			},
+			want: false,
+		},
+		{
+			name: "sibling agent on unbound session denied even with read and sessions",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "", ProjectPerms: domain.PermRead | domain.PermSessions},
+			want: false,
+		},
+		{
+			name: "other user denied even as admin",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorUser, UserID: "u2", IsAdmin: true}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1"},
+			want: false,
+		},
+		{
+			name: "other user's agent denied even with admin owner and read+sessions on team project",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u2", IsAdmin: true, AgentID: "a3"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "team-p1", ProjectPerms: domain.PermValid},
+			want: false,
+		},
+		{
+			name: "oauth token missing sessions scope denied even if ProjectPerms uncapped",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2", OAuthGrantID: "og1", OAuthScope: domain.PermRead}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermRead | domain.PermSessions},
+			want: false,
+		},
+		{
+			name: "disabled agent denied for own session",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a1"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", AgentDisabled: true},
+			want: false,
+		},
+		{
+			name: "disabled user denied for agent session",
+			in:   SessionSummaryInput{Principal: &domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, SessionAgentID: "a1", SessionOwnerUserID: "u1", SessionProjectID: "p1", ProjectPerms: domain.PermRead | domain.PermSessions, UserDisabled: true},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CanReadSessionSummary(tc.in); got != tc.want {
+				t.Errorf("CanReadSessionSummary = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// Raw transcript visibility must remain unaffected by PermSessions.
+	if CanReadSessionOwner(&domain.Principal{Type: domain.ActorAgent, UserID: "u1", AgentID: "a2"}, "a1", "u1") {
+		t.Error("CanReadSessionOwner must still deny sibling agents")
 	}
 }

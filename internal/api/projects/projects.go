@@ -20,6 +20,11 @@ type ListResponse struct {
 	Items []authz.ProjectAccess `json:"items"`
 }
 
+// publicPerms hides opt-in permissions added after 1.0 from project
+// responses: released 1.x clients reject the whole response when they meet an
+// unknown permission name. Grants (/v1/agents/{id}/grants) report them.
+func publicPerms(p domain.Perm) domain.Perm { return p.Intersect(domain.PermAll) }
+
 // BindingRequest is a binding in a request body. type is git_remote (alias
 // repo) or path; the pattern may also be sent as value.
 type BindingRequest struct {
@@ -70,6 +75,7 @@ func Register(r *api.Router, a *app.App) {
 		if err != nil {
 			return err
 		}
+		pa.Perms = publicPerms(pa.Perms)
 		api.WriteJSON(w, status, pa)
 		return nil
 	}
@@ -81,6 +87,9 @@ func Register(r *api.Router, a *app.App) {
 		}
 		if list == nil {
 			list = []authz.ProjectAccess{}
+		}
+		for i := range list {
+			list[i].Perms = publicPerms(list[i].Perms)
 		}
 		api.WriteJSON(w, http.StatusOK, ListResponse{Items: list})
 		return nil

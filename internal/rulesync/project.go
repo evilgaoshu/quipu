@@ -1,6 +1,7 @@
 package rulesync
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -25,6 +26,21 @@ type ProjectAccess struct {
 	Project   *domain.Project `json:"project"`
 	Perms     domain.Perm     `json:"perms"`
 	CanManage bool            `json:"can_manage"`
+}
+
+// UnmarshalJSON decodes a project response, ignoring permission names this
+// client does not know so that a newer server cannot break it.
+func (a *ProjectAccess) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Project   *domain.Project `json:"project"`
+		Perms     []string        `json:"perms"`
+		CanManage bool            `json:"can_manage"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*a = ProjectAccess{Project: raw.Project, Perms: domain.KnownPerms(raw.Perms), CanManage: raw.CanManage}
+	return nil
 }
 
 // ErrPersonalExcluded is returned when a personal project is excluded by

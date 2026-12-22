@@ -20,14 +20,16 @@ import (
 )
 
 // RoleCeiling returns the maximum permissions of a team role.
+// PermSessions is allowed for every role because it only exposes the calling
+// user's own agents' session summaries within the project.
 func RoleCeiling(r domain.Role) domain.Perm {
 	switch r {
 	case domain.RoleOwner, domain.RoleAdmin:
-		return domain.PermAll
+		return domain.PermValid
 	case domain.RoleMember:
-		return domain.PermRead | domain.PermInject | domain.PermWrite | domain.PermUpdate
+		return domain.PermRead | domain.PermInject | domain.PermWrite | domain.PermUpdate | domain.PermSessions
 	case domain.RoleViewer:
-		return domain.PermRead | domain.PermInject
+		return domain.PermRead | domain.PermInject | domain.PermSessions
 	default:
 		return domain.PermNone
 	}
@@ -61,7 +63,7 @@ func Ceiling(in Input) domain.Perm {
 	switch in.ProjectKind {
 	case domain.ProjectPersonal:
 		if in.IsOwner {
-			return domain.PermAll
+			return domain.PermValid
 		}
 		return domain.PermNone
 	case domain.ProjectTeam:
@@ -76,7 +78,7 @@ func Effective(in Input) domain.Perm {
 	var eff domain.Perm
 	switch in.Principal {
 	case domain.ActorSystem:
-		eff = domain.PermAll
+		eff = domain.PermValid
 	case domain.ActorUser:
 		if in.UserDisabled {
 			return domain.PermNone

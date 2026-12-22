@@ -8,7 +8,7 @@ import (
 )
 
 func TestPermJSONRoundTrip(t *testing.T) {
-	for _, p := range []Perm{PermNone, PermRead, PermRead | PermInject, PermAll} {
+	for _, p := range []Perm{PermNone, PermRead, PermRead | PermInject, PermAll, PermSessions, PermRead | PermSessions, PermValid} {
 		b, err := json.Marshal(p)
 		if err != nil {
 			t.Fatal(err)
@@ -35,6 +35,8 @@ func TestParsePermList(t *testing.T) {
 		"read":                PermRead,
 		"read, inject":        PermRead | PermInject,
 		"all":                 PermAll,
+		"sessions":            PermSessions,
+		"all,sessions":        PermValid,
 		"":                    PermNone,
 		"WRITE,update,delete": PermWrite | PermUpdate | PermDelete,
 	}
@@ -44,8 +46,29 @@ func TestParsePermList(t *testing.T) {
 			t.Errorf("%q: got %v, %v; want %v", in, got, err, want)
 		}
 	}
+	if PermAll.Has(PermSessions) {
+		t.Error("PermAll must exclude PermSessions")
+	}
+	if !PermValid.Has(PermAll | PermSessions) {
+		t.Error("PermValid must include PermAll and PermSessions")
+	}
 	if _, err := ParsePermList("read,admin"); err == nil {
 		t.Error("expected error")
+	}
+}
+
+func TestPrincipalPermCapIncludesSessionsOnlyWithoutOAuth(t *testing.T) {
+	apiKey := &Principal{Type: ActorAgent, UserID: "u1", AgentID: "a1"}
+	if !apiKey.PermCap().Has(PermSessions) || apiKey.PermCap() != PermValid {
+		t.Errorf("API key PermCap = %v, want PermValid (%v)", apiKey.PermCap(), PermValid)
+	}
+	oldOAuth := &Principal{Type: ActorAgent, UserID: "u1", AgentID: "a1", OAuthGrantID: "og1", OAuthScope: PermAll}
+	if oldOAuth.PermCap().Has(PermSessions) {
+		t.Errorf("OAuth principal without sessions scope must not pass PermSessions: %v", oldOAuth.PermCap())
+	}
+	withSessions := &Principal{Type: ActorAgent, UserID: "u1", AgentID: "a1", OAuthGrantID: "og2", OAuthScope: PermRead | PermSessions}
+	if !withSessions.PermCap().Has(PermRead | PermSessions) {
+		t.Errorf("OAuth principal with sessions scope lost it: %v", withSessions.PermCap())
 	}
 }
 
