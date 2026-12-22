@@ -39,13 +39,13 @@
   | `essential` | 保留命令、文件路径和失败的输出；丢掉成功的输出 |
   | `none` | 完全不记录工具消息 |
 
-  `essential` 是目标默认值，但要先通过第 8 节的对比评测。判断成败需要解析 Claude Code 的 `is_error` 和 Codex 的退出码，现在的解析器没有读取；判断不出时按 `truncated` 处理。
+  `essential` 先作为 Experimental 可选项，并要通过第 8 节的对比评测。改默认值属于行为变化，须符合 [compatibility.md](compatibility.md) 的承诺（新配置键的默认值保持原有行为），不在 v1.2 内做。判断成败需要解析 Claude Code 的 `is_error` 和 Codex 的退出码，现在的解析器没有读取；判断不出时按 `truncated` 处理。
 
 ### 2.2 技能
 
 现状（`internal/harness/transcript.go`）：agent 调用 `Skill` 时只留下一条普通工具消息；用户输入的 `/xxx` 被 `isCommandEcho` 整条丢弃。
 
-改为在 `session_skills` 里记录技能名、触发者（用户或 agent）、脱敏后的参数、次数和正文哈希。
+改为在 `session_skills` 里记录技能名、触发者（用户或 agent）、脱敏后的参数、次数和正文哈希。参数是用户原文，保留期与会话原文相同，见 2.4。
 
 - `/clear`、`/model` 这类内置命令也走同一种标记。只有能在本机找到对应技能或命令文件的才算技能。
 - transcript 里不一定有技能正文，所以由 hook 客户端读本机的技能文件算哈希。找不到（例如插件路径未知）时哈希留空，不影响记录。
@@ -56,11 +56,20 @@ hook 客户端读取仓库内的 `CLAUDE.md`、`AGENTS.md`、`.cursor/rules/*.md
 
 - 内容脱敏后按 `(user_id, hash)` 去重，相同内容只存一份；会话只记引用。去重不跨用户，避免通过哈希探测别人的内容。
 - 用途是追溯"当时生效的是哪版规则"，并避免把规则文件里已有的内容又提炼成记忆。
-- 用户级 `~/.claude/CLAUDE.md` 默认不采集，需要显式开启。
+- 用户级 `~/.claude/CLAUDE.md` 默认不采集，需要显式开启。仓库根是家目录或在 `~/.claude` 之内时，不按仓库规则采集；链接到 `~/.claude` 里的文件也不采集。
+- 快照与会话消息分开上报，并限制总大小。快照失败或过大时，不影响消息采集。
 
 ### 2.4 保留期
 
-原文默认仍保留 7 天，想长期保留的用户把 `retain_days` 设为 `0`（现有行为：不清理）。快照在没有会话引用后清理。会话总结不受 `retain_days` 影响，和记忆一样长期保存，可以单独删除（作者已确认）。
+原文默认仍保留 7 天，想长期保留的用户把 `retain_days` 设为 `0`（现有行为：不清理）。
+
+技能参数和规则快照跟随原文的保留期：
+
+- `retain_days` 到期后，清空技能参数，删除会话对快照的引用，再删除没有引用的快照。技能名、次数和哈希保留。
+- `retain = "none"` 时不保存技能参数和规则快照。
+- 不能只靠"会话删除时级联清理"，因为现在的代码从不删除 `sessions` 记录。
+
+会话总结不受 `retain_days` 影响，和记忆一样长期保存，可以单独删除（作者已确认）。
 
 ## 3. 第 2 层：会话总结
 
@@ -97,6 +106,10 @@ hook 客户端读取仓库内的 `CLAUDE.md`、`AGENTS.md`、`.cursor/rules/*.md
 
 处理规则：`session` 缺失或格式不对时，照常应用记忆，保留旧总结，并在 `extraction_runs` 里记录。总结写入前经过秘钥扫描和投毒检测。项目关闭提炼时不生成总结。
 
+- 记忆和总结分开解析：总结部分有语法错误或被截断时，已经完整的 `memories` 仍要应用。
+- 命中投毒规则且未确认的总结不再自动更新，保留原内容和标记，等属主处理。
+- 会话换绑 Project 后不再生成或更新总结，见 3.4。
+
 **风险**：多一项输出可能拉低记忆提炼质量，长会话滚动更新可能丢早期细节。两者都由第 8 节评测把关；提炼质量不达标时，改为独立调用。
 
 ### 3.3 检索：三步展开
@@ -122,13 +135,18 @@ hook 客户端读取仓库内的 `CLAUDE.md`、`AGENTS.md`、`.cursor/rules/*.md
 
 | 内容 | 谁能看 |
 |---|---|
-| 自己产生的会话总结 | 该 agent 本身，不需要额外授权 |
-| 同一用户其他 agent 的会话总结 | **用户在该 Project 上授予了 `sessions` 权限的 agent** |
+| 自己产生的会话总结 | 属主本人，以及产生它的 agent，不需要额外授权 |
+| 同一用户其他 agent 的会话总结 | **用户在该 Project 上授予了 `read` 和 `sessions` 权限的 agent**，且该总结可共享 |
 | 会话原文 | 不变：属主本人，以及产生该会话的 agent |
 
 - 新增权限位 `sessions`，沿用现有的 Grant（按 agent、按 Project），**默认不授予**，只能由用户授予和撤销，撤销立即生效。
 - 授权只在同一 Project 内有效：在 A 项目授权，不能查到 B 项目的会话。没有绑定 Project 的会话只有产生它的 agent 能查。
-- `all` 不包含 `sessions`。现有代码把 `PermAll` 同时用作"全部合法位"和 `all` 的展开值，需要拆开，否则老的授权方式会悄悄带上新权限。OAuth 同意页也要单独勾选。
+- **总结归会话最初的 Project，之后不改。** 会话中途换仓库或目录时，`sessions.project_id` 会改绑。改绑后总结停止更新，并且不再共享给其他 agent，避免 A 项目的内容被 B 项目授权的 agent 查到。首次生成总结前就已改绑的会话不生成总结。
+- **靠兜底规则归入 Project 的会话不共享。** 没有绑定匹配时，会话会归到唯一可写的 Project 或全局 Project，这类会话可能来自无关仓库。只有仓库或目录匹配该 Project 绑定的会话，总结才可共享。
+- `session_get(id, query)` 返回原文，只有 `sessions` 权限的 agent 调用时拒绝。
+- `all` 不包含 `sessions`。现有代码把 `PermAll` 同时用作"全部合法位"和 `all` 的展开值，需要拆开，否则老的授权方式会悄悄带上新权限。`PermAll` 还用作角色上限和非 OAuth 主体的上限，这两处要改用"全部合法位"，否则授予的 `sessions` 会被裁掉。OAuth 同意页也要单独勾选。
+- 已发布的客户端遇到未知权限名会解析失败，所以 `/v1/projects` 的 `perms` 不返回 `sessions`；授权情况从 `/v1/agents/{id}/grants` 查看。
+- 团队的所有角色都可以给自己的 agent 授予 `sessions`，因为只涉及本人的会话。
 - 团队 Project 里，`sessions` 只能查**自己名下**其他 agent 的会话，看不到其他成员的。
 - `quipu install` 时询问一次是否授权，Web 的授权页可以随时改。
 - 命中投毒规则的总结不返回给 agent，直到属主在 Web 上确认。
@@ -167,10 +185,12 @@ Web 会话页展示总结，可以改、可以删。人改过的总结不再被�
 
 ## 5. 第 3 层：规律
 
-定时任务读取上次运行之后的会话总结，按 Project 归纳，**结果一律进审核**：
+定时任务读取上次运行之后的会话总结，**按用户、再按 Project 归纳**，**结果一律进审核**：
 
+- 只汇总同一用户自己的总结，不跨成员合并。团队 Project 里，来源会话只有该用户本人能看到，其他审核人只能看到建议的正文。
+- 建议先由该用户本人确认，之后才进入团队 Project 的审核，避免私人会话的内容未经同意就给团队看到。
 - 至少有 3 个会话、跨 2 天以上的证据才提出，附上来源会话。
-- 每个 Project 每次最多 5 条，已被拒绝过的不再提出。
+- 每个用户在每个 Project 每次最多 5 条，已被拒绝过的不再提出。
 - 批准后成为普通记忆，不新增记忆类型。
 - 反复出现的多步操作，可以建议整理成一个技能，由人决定是否采纳。
 
@@ -184,6 +204,7 @@ Web 会话页展示总结，可以改、可以删。人改过的总结不再被�
 -- 0170–0179 会话记忆
 session_summaries(seq INTEGER PK, session_id UNIQUE → sessions ON DELETE CASCADE, user_id, project_id NULL,
                   title, status, body JSON, search_fts, through_seq, model, prompt_version,
+                  shared,                      -- 1 = 可共享给有授权的其他 agent，默认 0
                   poison_flags JSON, confirmed_at, edited_at, created_at, updated_at)
 session_summaries_fts(search_fts)      FTS5 外部内容表，content_rowid = seq
 session_skills(session_id, name, trigger∈user|agent, args_redacted, snapshot_hash NULL, uses, first_at, last_at)
@@ -196,7 +217,7 @@ machine_facts(machine_id, key, value, observed_at)                              
 sessions.machine_id NULL
 
 -- 0190–0199 规律
-pattern_runs(id, project_id, from_at, to_at, status, model, tokens, results JSON, created_at)
+pattern_runs(id, user_id, project_id, from_at, to_at, status, model, tokens, results JSON, created_at)
 memory_evidence(memory_id, session_id)                                                 PK(memory_id, session_id)
 ```
 
@@ -287,7 +308,9 @@ memory_evidence(memory_id, session_id)                                          
 
 | 问题 | 决定（2026-12-22） |
 |---|---|
-| 不同 agent 能否互查会话总结 | 可以，但要用户授权，且限于同一 Project |
+| 不同 agent 能否互查会话总结 | 可以，但要用户授权，且限于同一 Project；换绑过或靠兜底规则归入的会话不共享 |
+| 规律归纳是否跨团队成员 | 不跨，只按用户各自归纳 |
+| 技能参数和规则快照保留多久 | 跟随 `retain_days`；`retain = "none"` 时不保存 |
 | 总结保留多久 | 长期保存，可单独删除 |
 | 是否回填历史会话 | 做，手动运行 |
 | 什么时候深度自用 | 四层都完成之后 |
