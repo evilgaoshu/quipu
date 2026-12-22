@@ -45,9 +45,12 @@ type ClientResponse struct {
 	ExtractQueued   bool            `json:"extract_queued"`
 	// ExtractClientPending is true when the server expects the client's local
 	// harness to run extraction for this session (Experimental, may change in 1.x).
-	ExtractClientPending bool  `json:"extract_client_pending,omitempty"`
-	Injected             int   `json:"injected"`
-	ServerMS             int64 `json:"server_ms"`
+	ExtractClientPending bool `json:"extract_client_pending,omitempty"`
+	// ContextStored is true when the request's rule file snapshots were stored
+	// (Experimental, may change in 1.x).
+	ContextStored bool  `json:"context_stored,omitempty"`
+	Injected      int   `json:"injected"`
+	ServerMS      int64 `json:"server_ms"`
 }
 
 // Register mounts the routes.
@@ -82,10 +85,11 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		return api.Errorf(http.StatusBadRequest, api.CodeInvalidJSON, "%v", err)
 	}
 	clientMode := in.Quipu != nil || req.URL.Query().Get("client") != ""
+	contextStored := false
 	reply := func(output []byte, sess *store.HarnessSession, appended int, queued, clientPending bool, injected int) error {
 		if clientMode {
 			resp := ClientResponse{Output: json.RawMessage("null"), Appended: appended, ExtractQueued: queued,
-				ExtractClientPending: clientPending, Injected: injected, ServerMS: time.Since(start).Milliseconds()}
+				ExtractClientPending: clientPending, Injected: injected, ContextStored: contextStored, ServerMS: time.Since(start).Milliseconds()}
 			if len(output) > 0 {
 				resp.Output = output
 			}
@@ -169,15 +173,20 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		}
 		return reply(harness.InjectOutput(h, event, res.Text), sess, 0, false, false, len(res.Items))
 	default: // turn-end, pre-compact, session-end
+		if q := in.Quipu; kind == harness.TurnEnd && q != nil && len(q.ContextSnapshots) > 0 {
+			contextStored, err = a.Capture.RecordContext(ctx, p.UserID, sess, q.ContextSnapshots)
+			if err != nil {
+				log.Warn("hooks: record context snapshots", "err", err)
+			}
+			if q.Transcript && len(q.Messages) == 0 && len(q.Skills) == 0 && q.OffsetTo == 0 {
+				// The client's separate snapshot upload, not another turn.
+				return reply(nil, sess, 0, false, false, 0)
+			}
+		}
 		frag := a.Capture.TurnFragment(ctx, sess, in)
 		n, err := a.Capture.Append(ctx, sess, frag)
 		if err != nil {
 			return err
-		}
-		if kind == harness.TurnEnd && in.Quipu != nil && len(in.Quipu.ContextSnapshots) > 0 {
-			if err := a.Capture.RecordContext(ctx, p.UserID, sess, in.Quipu.ContextSnapshots); err != nil {
-				log.Warn("hooks: record context snapshots", "err", err)
-			}
 		}
 		if kind == harness.SessionEnd {
 			if err := a.Capture.End(ctx, sess); err != nil {

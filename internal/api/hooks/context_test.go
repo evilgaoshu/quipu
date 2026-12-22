@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/evilgaoshu/quipu/internal/api/hooks"
+	"github.com/evilgaoshu/quipu/internal/config"
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/harness"
 	"github.com/evilgaoshu/quipu/internal/store"
@@ -95,4 +98,43 @@ func TestHookContextSnapshotsRedactionIsolationAndGC(t *testing.T) {
 	if len(aSnaps) != 0 {
 		t.Fatalf("sweep did not delete orphan snapshot: %+v", aSnaps)
 	}
+}
+
+func TestContextSnapshotsFollowRetention(t *testing.T) {
+	upload := func(f *fixture) (string, bool) {
+		var cr hooks.ClientResponse
+		f.hook("Stop", map[string]any{"quipu": map[string]any{
+			"transcript":        true,
+			"context_snapshots": []map[string]any{{"path": "CLAUDE.md", "content": "rule"}},
+		}}).Want(http.StatusOK).JSON(&cr)
+		return onlySession(t, f).ID, cr.ContextStored
+	}
+	count := func(f *fixture, id string) (refs, snaps int) {
+		r, err := f.App.Store.ListSessionContext(f.Ctx, id)
+		f.Must(err)
+		s, err := f.App.Store.ListUserContextSnapshots(f.Ctx, f.Alice.UserID)
+		f.Must(err)
+		return len(r), len(s)
+	}
+	t.Run("none stores nothing", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.Retain = config.RetainNone })
+		id, stored := upload(f)
+		if r, s := count(f, id); stored || r != 0 || s != 0 {
+			t.Fatalf("stored = %v, refs = %d, snapshots = %d", stored, r, s)
+		}
+	})
+	t.Run("days deletes expired snapshots", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.RetainDays = 7 })
+		id, stored := upload(f)
+		f.Must(f.App.Capture.Sweep(f.Ctx))
+		if r, s := count(f, id); !stored || r != 1 || s != 1 {
+			t.Fatalf("fresh: stored = %v, refs = %d, snapshots = %d", stored, r, s)
+		}
+		_, err := f.App.Store.Exec(f.Ctx, `UPDATE session_context SET seen_at = ?`, time.Now().UTC().AddDate(0, 0, -8).Format("2006-01-02T15:04:05.000Z"))
+		f.Must(err)
+		f.Must(f.App.Capture.Sweep(f.Ctx))
+		if r, s := count(f, id); r != 0 || s != 0 {
+			t.Fatalf("expired: refs = %d, snapshots = %d", r, s)
+		}
+	})
 }

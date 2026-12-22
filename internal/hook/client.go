@@ -222,6 +222,7 @@ type serverReply struct {
 	Appended             int             `json:"appended"`
 	ExtractQueued        bool            `json:"extract_queued"`
 	ExtractClientPending bool            `json:"extract_client_pending"`
+	ContextStored        bool            `json:"context_stored"`
 	Injected             int             `json:"injected"`
 	ServerMS             int64           `json:"server_ms"`
 }
@@ -336,8 +337,6 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 		var more bool
 		info.TranscriptStats = nil
 		info.Skills = nil
-		info.ContextSnapshots = nil
-		var pendingContextHashes map[string]string
 		var red []string
 		if state != nil && tpath != "" {
 			rr, err := harness.ReadTranscript(o.Harness, tpath, state.Offset)
@@ -366,13 +365,6 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				more = rr.More
 			}
 		}
-		if round == 0 && kind == harness.TurnEnd {
-			var snaps []harness.ContextSnapshot
-			snaps, pendingContextHashes, red = collectContextSnapshots(info.Root, hookUserHome(o.Getenv), st.CaptureUserRules, state, red)
-			if len(snaps) > 0 {
-				info.ContextSnapshots = snaps
-			}
-		}
 		info.Redactions = dedupe(red)
 		b, _ := json.Marshal(info)
 		fields["quipu"] = b
@@ -390,26 +382,11 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 		if rep.ExtractClientPending {
 			clientExtractPending = true
 		}
-		if state != nil && (info.Transcript || len(pendingContextHashes) > 0) {
-			dirty := false
-			if info.Transcript {
-				state.Offset = info.OffsetTo
-				state.Transcript = tpath
-				dirty = true
-			}
-			if len(pendingContextHashes) > 0 {
-				if state.ContextHashes == nil {
-					state.ContextHashes = map[string]string{}
-				}
-				for p, h := range pendingContextHashes {
-					state.ContextHashes[p] = h
-				}
-				dirty = true
-			}
-			if dirty {
-				if err := state.save(); err != nil {
-					lg.errorf("save hook state: %v", err)
-				}
+		if state != nil && info.Transcript {
+			state.Offset = info.OffsetTo
+			state.Transcript = tpath
+			if err := state.save(); err != nil {
+				lg.errorf("save hook state: %v", err)
 			}
 		}
 		if len(rep.Output) > 0 && string(rep.Output) != "null" {
@@ -433,6 +410,13 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 		req := SpawnWorkerRequest{Harness: o.Harness, SessionID: lastSessionID, Home: o.Home}
 		if err := spawn(ctx, req); err != nil {
 			lg.errorf("spawn extract-worker: %v", err)
+		}
+	}
+	if kind == harness.TurnEnd && state != nil && ctx.Err() == nil {
+		// Last and in a request of its own: rule files must never cost the
+		// session its messages, by size, by time or by an error.
+		if err := uploadContext(ctx, client, st, o, in, event, info, state); err != nil {
+			lg.errorf("upload rule files: %v", err)
 		}
 	}
 	if kind == harness.SessionEnd {
@@ -486,35 +470,72 @@ func hookUserHome(getenv func(string) string) string {
 	return h
 }
 
-func collectContextSnapshots(repoRoot, userHome string, includeUserClaude bool, state *sessionState, red []string) ([]harness.ContextSnapshot, map[string]string, []string) {
-	raw := harness.ReadContextSnapshots(repoRoot, harness.ContextReadOptions{
-		UserHome:          userHome,
-		IncludeUserClaude: includeUserClaude,
+// contextRetryDelay is how long the client waits after the server did not
+// store an upload.
+const contextRetryDelay = time.Hour
+
+// uploadContext sends the rule files that changed since the session's last
+// upload, up to harness.MaxContextUploadBytes per Stop.
+func uploadContext(ctx context.Context, client *http.Client, st Settings, o Options, in *harness.Input, event string, info *harness.ClientInfo, state *sessionState) error {
+	now := time.Now().UTC()
+	if now.Before(state.ContextRetryAt) {
+		return nil
+	}
+	snaps, hashes, red := collectContextSnapshots(info.Root, harness.ContextReadOptions{
+		UserHome:          hookUserHome(o.Getenv),
+		ClaudeConfigDir:   o.Getenv("CLAUDE_CONFIG_DIR"),
+		IncludeUserClaude: st.CaptureUserRules,
+	}, state.ContextHashes)
+	if len(snaps) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(map[string]any{
+		"session_id": in.SessionID, "cwd": in.Cwd, "hook_event_name": event,
+		"quipu": &harness.ClientInfo{
+			Client: info.Client, Root: info.Root, Repo: info.Repo, Branch: info.Branch, Commit: info.Commit,
+			Transcript: true, ContextSnapshots: snaps, Redactions: dedupe(red),
+		},
 	})
-	if len(raw) == 0 {
-		return nil, nil, red
+	if err != nil {
+		return err
 	}
+	rep, err := post(ctx, client, st, o.Harness, body)
+	if err != nil {
+		return err
+	}
+	if rep.ContextStored {
+		if state.ContextHashes == nil {
+			state.ContextHashes = map[string]string{}
+		}
+		for p, h := range hashes {
+			state.ContextHashes[p] = h
+		}
+		state.ContextRetryAt = time.Time{}
+	} else {
+		state.ContextRetryAt = now.Add(contextRetryDelay)
+	}
+	return state.save()
+}
+
+// collectContextSnapshots returns the redacted rule files whose raw content
+// differs from sent, with the raw hashes to remember once they are stored.
+func collectContextSnapshots(repoRoot string, opts harness.ContextReadOptions, sent map[string]string) ([]harness.ContextSnapshot, map[string]string, []string) {
 	var out []harness.ContextSnapshot
-	var sent map[string]string
-	for _, s := range raw {
+	var red []string
+	hashes := map[string]string{}
+	total := 0
+	for _, s := range harness.ReadContextSnapshots(repoRoot, opts) {
+		raw := harness.SHA256Hex(s.Content)
+		if sent[s.Path] == raw || total+len(s.Content) > harness.MaxContextUploadBytes {
+			continue
+		}
+		total += len(s.Content)
 		content, types := secrets.Redact(s.Content)
-		hash := harness.SHA256Hex(content)
-		if state != nil && state.ContextHashes[s.Path] == hash {
-			continue // unchanged since last upload in this session
-		}
 		red = append(red, types...)
-		out = append(out, harness.ContextSnapshot{
-			Path:    s.Path,
-			Kind:    s.Kind,
-			Hash:    hash,
-			Content: content,
-		})
-		if sent == nil {
-			sent = map[string]string{}
-		}
-		sent[s.Path] = hash
+		hashes[s.Path] = raw
+		out = append(out, harness.ContextSnapshot{Path: s.Path, Kind: s.Kind, Hash: harness.SHA256Hex(content), Content: content})
 	}
-	return out, sent, red
+	return out, hashes, red
 }
 
 func resolveSkills(h harness.Name, repoRoot, cwd, userHome string, raw []harness.SkillEvent, red []string) ([]harness.SkillEvent, []string) {

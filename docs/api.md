@@ -281,7 +281,7 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 **响应**：
 
 - 没有 `quipu` 字段（http hook）：直接是 harness 能识别的 JSON。有注入内容时 `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<quipu-memories …>…"}}`，否则 `{}`。
-- 有 `quipu` 字段或 `?client=1`：`{"output": <上面的 JSON 或 null>, "session_id", "last_event_offset", "appended", "extract_queued", "extract_client_pending?", "injected", "server_ms"}`，客户端把 `output` 原样打到 stdout。当 `[capture] extractor` 为 `client` 或 `auto`（且未配平台 LLM）并有待提炼片段时，`extract_client_pending` 为 `true`（**Experimental (may change in 1.x)**），`quipu hook` 会以分离进程启动 `quipu extract-worker` 后立即返回。
+- 有 `quipu` 字段或 `?client=1`：`{"output": <上面的 JSON 或 null>, "session_id", "last_event_offset", "appended", "extract_queued", "extract_client_pending?", "context_stored?", "injected", "server_ms"}`，客户端把 `output` 原样打到 stdout。当 `[capture] extractor` 为 `client` 或 `auto`（且未配平台 LLM）并有待提炼片段时，`extract_client_pending` 为 `true`（**Experimental (may change in 1.x)**），`quipu hook` 会以分离进程启动 `quipu extract-worker` 后立即返回。
 
 注入失败时服务端只记日志、返回空注入（fail open）；认证或参数错误照常返回 4xx（客户端静默放行）。
 

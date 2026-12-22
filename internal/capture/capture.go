@@ -469,18 +469,21 @@ func sanitizeSkills(in []harness.SkillEvent, now time.Time, keepArgs bool) []sto
 // RecordContext stores redacted rule file snapshots scoped strictly to userID
 // and attaches them to sess. Deduplication never crosses users, and hash-only
 // references are linked only when the snapshot already exists for userID.
-func (s *Service) RecordContext(ctx context.Context, userID string, sess *store.HarnessSession, snaps []harness.ContextSnapshot) error {
-	if userID == "" || len(snaps) == 0 || !s.CaptureEnabled(ctx, sess) {
-		return nil
+// Snapshots follow the retention of raw fragments, so nothing is stored under
+// retain = "none". It reports whether the snapshots were stored.
+func (s *Service) RecordContext(ctx context.Context, userID string, sess *store.HarnessSession, snaps []harness.ContextSnapshot) (bool, error) {
+	if userID == "" || len(snaps) == 0 || s.cfg.Retain == config.RetainNone || !s.CaptureEnabled(ctx, sess) {
+		return false, nil
 	}
 	now := s.now()
 	items := sanitizeContextSnapshots(snaps, now)
 	if len(items) == 0 {
-		return nil
+		return false, nil
 	}
-	return s.st.InTx(ctx, func(q *store.Q) error {
+	err := s.st.InTx(ctx, func(q *store.Q) error {
 		return q.SaveSessionContext(ctx, userID, sess.ID, items)
 	})
+	return err == nil, err
 }
 
 func sanitizeContextSnapshots(in []harness.ContextSnapshot, now time.Time) []store.ContextSnapshotInput {
@@ -641,6 +644,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 		return err
 	} else if n > 0 {
 		s.log.Info("retention: cleared expired memory excerpts", "count", n, "retain", s.cfg.Retain, "retain_days", s.cfg.RetainDays)
+	}
+	if _, err := s.st.DeleteSessionContext(ctx, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
+		return err
 	}
 	if n, err := s.st.DeleteOrphanContextSnapshots(ctx); err != nil {
 		return err

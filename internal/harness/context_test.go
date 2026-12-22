@@ -114,7 +114,61 @@ func TestReadContextSnapshots(t *testing.T) {
 	if err := os.Symlink(extRules, filepath.Join(repo2, ".cursor", "rules")); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadContextSnapshots(repo2, ContextReadOptions{}); len(got) != 0 {
+	if got := ReadContextSnapshots(repo2, ContextReadOptions{UserHome: userHome}); len(got) != 0 {
 		t.Fatalf("followed .cursor/rules symlink outside repo: %+v", got)
+	}
+}
+
+// User-level instructions must stay out without the opt-in, whatever is a
+// repository.
+func TestReadContextSnapshotsKeepsUserFilesPrivate(t *testing.T) {
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home := t.TempDir()
+	write(filepath.Join(home, ".claude", "CLAUDE.md"), "private")
+	write(filepath.Join(home, ".claude", "skills", "x", "CLAUDE.md"), "private")
+	write(filepath.Join(home, ".cursor", "rules", "mine.mdc"), "private")
+	link(filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(home, "CLAUDE.md"))
+	cfg := t.TempDir()
+	write(filepath.Join(cfg, "CLAUDE.md"), "private")
+	alias := filepath.Join(t.TempDir(), "alias")
+	link(filepath.Join(home, ".claude"), alias)
+
+	for name, root := range map[string]string{
+		"home is a repository":            home,
+		"parent of home":                  filepath.Dir(home),
+		"~/.claude is a repository":       filepath.Join(home, ".claude"),
+		"below ~/.claude":                 filepath.Join(home, ".claude", "skills", "x"),
+		"~/.claude through a link":        alias,
+		"CLAUDE_CONFIG_DIR is repository": cfg,
+	} {
+		if got := ReadContextSnapshots(root, ContextReadOptions{UserHome: home, ClaudeConfigDir: cfg}); len(got) != 0 {
+			t.Errorf("%s: collected %+v", name, got)
+		}
+	}
+
+	project := filepath.Join(home, "src", "app")
+	write(filepath.Join(project, "CLAUDE.md"), "project")
+	write(filepath.Join(project, ".env"), "PASSWORD=x")
+	link(filepath.Join(project, ".env"), filepath.Join(project, "AGENTS.md"))
+	got := ReadContextSnapshots(project, ContextReadOptions{UserHome: home, ClaudeConfigDir: cfg})
+	if len(got) != 1 || got[0].Path != "CLAUDE.md" || got[0].Content != "project" {
+		t.Errorf("project below home: %+v, want only its CLAUDE.md", got)
+	}
+	if got := ReadContextSnapshots(project, ContextReadOptions{}); len(got) != 0 {
+		t.Errorf("unknown home: collected %+v", got)
 	}
 }

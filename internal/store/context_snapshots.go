@@ -122,6 +122,26 @@ func (q *Q) ListUserContextSnapshots(ctx context.Context, userID string) ([]Cont
 	return out, rows.Err()
 }
 
+// DeleteSessionContext removes session references to snapshots past retention,
+// so that DeleteOrphanContextSnapshots can drop the content. all removes every
+// reference (retain = "none"); otherwise those recorded before cutoff go, and a
+// zero cutoff removes nothing.
+func (q *Q) DeleteSessionContext(ctx context.Context, all bool, cutoff time.Time) (int64, error) {
+	query, args := `DELETE FROM session_context`, []any{}
+	if !all {
+		if cutoff.IsZero() {
+			return 0, nil
+		}
+		query += ` WHERE seen_at < ?`
+		args = append(args, ts(cutoff))
+	}
+	res, err := q.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, mapErr(err, "session context")
+	}
+	return res.RowsAffected()
+}
+
 // DeleteOrphanContextSnapshots removes context_snapshots rows no longer
 // referenced by any session belonging to the SAME user.
 func (q *Q) DeleteOrphanContextSnapshots(ctx context.Context) (int64, error) {

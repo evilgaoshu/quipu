@@ -15,6 +15,11 @@ const (
 	MaxContextFileBytes = 128 << 10
 	// MaxContextFiles caps how many rule files are collected per Stop event.
 	MaxContextFiles = 32
+	// MaxContextUploadBytes caps the raw size of the changed rule files redacted
+	// and uploaded by one Stop event; the rest follow on later Stops.
+	MaxContextUploadBytes = 256 << 10
+	// maxContextPathLen bounds client-supplied paths.
+	maxContextPathLen = 255
 	// UserClaudeRulePath is the canonical path label stored when opt-in
 	// user-level ~/.claude/CLAUDE.md capture is enabled.
 	UserClaudeRulePath = "~/.claude/CLAUDE.md"
@@ -35,8 +40,11 @@ type ContextSnapshot struct {
 
 // ContextReadOptions configures ReadContextSnapshots.
 type ContextReadOptions struct {
-	// UserHome is the home directory checked when IncludeUserClaude is true.
+	// UserHome is the user's home directory. Repository rules are not collected
+	// when it is unknown, because user-level files could not be told apart.
 	UserHome string
+	// ClaudeConfigDir is CLAUDE_CONFIG_DIR when it relocates ~/.claude.
+	ClaudeConfigDir string
 	// IncludeUserClaude opts into reading ~/.claude/CLAUDE.md (default false).
 	IncludeUserClaude bool
 }
@@ -44,6 +52,9 @@ type ContextReadOptions struct {
 // ValidateContextPath reports whether p is an allowed relative rule file path.
 // Absolute paths, traversal segments, and unrelated filenames are rejected.
 func ValidateContextPath(p string) (kind string, ok bool) {
+	if len(p) > maxContextPathLen {
+		return "", false
+	}
 	if p == UserClaudeRulePath {
 		return ContextKindUserRule, true
 	}
@@ -69,18 +80,19 @@ func SHA256Hex(s string) string {
 // .cursor/rules/*.mdc) from repoRoot without following symlinks that escape
 // repoRoot, skipping files larger than MaxContextFileBytes. When
 // opts.IncludeUserClaude is true, ~/.claude/CLAUDE.md is also read under
-// UserClaudeRulePath. Returned Content is raw (callers must redact before
+// UserClaudeRulePath; without it nothing below the user's Claude directory is
+// read, even when that directory or the home directory is itself a repository. Returned Content is raw (callers must redact before
 // hashing and uploading).
 func ReadContextSnapshots(repoRoot string, opts ContextReadOptions) []ContextSnapshot {
 	var out []ContextSnapshot
 	if repoRoot != "" {
-		if rootReal, err := filepath.EvalSymlinks(repoRoot); err == nil {
+		if rootReal, private, ok := contextRoot(repoRoot, opts); ok {
 			for _, rel := range []string{"CLAUDE.md", "AGENTS.md"} {
-				if content, ok := readContainedFile(rootReal, rel); ok {
+				if content, ok := readContainedFile(rootReal, rel, private); ok {
 					out = append(out, ContextSnapshot{Path: rel, Kind: ContextKindRule, Content: content})
 				}
 			}
-			out = append(out, readCursorRules(rootReal, MaxContextFiles-len(out))...)
+			out = append(out, readCursorRules(rootReal, MaxContextFiles-len(out), private)...)
 		}
 	}
 	if opts.IncludeUserClaude && opts.UserHome != "" {
@@ -92,7 +104,44 @@ func ReadContextSnapshots(repoRoot string, opts ContextReadOptions) []ContextSna
 	return out
 }
 
-func readCursorRules(rootReal string, limit int) []ContextSnapshot {
+// contextRoot resolves repoRoot and the directories holding user-level Claude
+// files. ok is false when repoRoot is not an ordinary project: it contains the
+// home directory (a dotfiles repository) or lies in a user-level directory.
+func contextRoot(repoRoot string, opts ContextReadOptions) (rootReal string, private []string, ok bool) {
+	rootReal, err := filepath.EvalSymlinks(repoRoot)
+	if err != nil || opts.UserHome == "" {
+		return "", nil, false
+	}
+	home := realPath(opts.UserHome)
+	private = []string{realPath(filepath.Join(home, ".claude"))}
+	if opts.ClaudeConfigDir != "" {
+		private = append(private, realPath(opts.ClaudeConfigDir))
+	}
+	if isWithin(rootReal, home) || withinAny(private, rootReal) {
+		return "", nil, false
+	}
+	return rootReal, private, true
+}
+
+// realPath resolves symlinks, falling back to the cleaned path when p does not
+// exist.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+func withinAny(dirs []string, target string) bool {
+	for _, d := range dirs {
+		if isWithin(d, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func readCursorRules(rootReal string, limit int, private []string) []ContextSnapshot {
 	if limit <= 0 {
 		return nil
 	}
@@ -122,20 +171,24 @@ func readCursorRules(rootReal string, limit int) []ContextSnapshot {
 			break
 		}
 		rel := ".cursor/rules/" + name
-		if content, ok := readContainedFile(rootReal, rel); ok {
+		if content, ok := readContainedFile(rootReal, rel, private); ok {
 			out = append(out, ContextSnapshot{Path: rel, Kind: ContextKindRule, Content: content})
 		}
 	}
 	return out
 }
 
-func readContainedFile(rootReal, relSlash string) (string, bool) {
+func readContainedFile(rootReal, relSlash string, private []string) (string, bool) {
 	cand := filepath.Join(rootReal, filepath.FromSlash(relSlash))
 	if _, err := os.Lstat(cand); err != nil {
 		return "", false
 	}
 	resolved, err := filepath.EvalSymlinks(cand)
-	if err != nil || !isWithin(rootReal, resolved) {
+	if err != nil || !isWithin(rootReal, resolved) || withinAny(private, resolved) {
+		return "", false
+	}
+	// A link such as CLAUDE.md -> .env must not upload an unrelated file.
+	if ext := strings.ToLower(filepath.Ext(resolved)); ext != ".md" && ext != ".mdc" {
 		return "", false
 	}
 	return readBoundedRegularFile(resolved)
@@ -159,6 +212,9 @@ func readBoundedRegularFile(path string) (string, bool) {
 		return "", false
 	}
 	defer f.Close()
+	if now, err := f.Stat(); err != nil || !os.SameFile(st, now) {
+		return "", false // swapped between the check and the open
+	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxContextFileBytes+1))
 	if err != nil || len(data) == 0 || len(data) > MaxContextFileBytes {
 		return "", false
