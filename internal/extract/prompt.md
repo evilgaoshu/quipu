@@ -87,9 +87,12 @@ Rules for the session summary ("session"):
   - status: "done" | "partial" | "abandoned" | "unknown".
   - decisions: [{"decision": string, "reason": string}] — key choices made and why.
   - pitfalls: [{"symptom": string, "cause": string, "fix": string}] — concrete errors/gotchas encountered and resolved.
-  - files: up to 20 main file paths changed or directly investigated.
+  - files: main file paths changed or directly investigated.
   - open_items: remaining unfinished tasks or follow-ups.
   - keywords: bilingual Chinese/English search keywords, synonyms, and technical identifiers (for search indexing only).
+- Limits: at most 6 decisions, 5 pitfalls, 10 files, 5 open items and 12 keywords, each list ordered from most to
+  least important; keep every decision and pitfall under 40 words, goal and outcome under 60 words each. When merging,
+  replace less important entries instead of exceeding a limit; what does not fit is cut from the end.
 - Do NOT include a "skills" field (skills are tracked separately).
 - Keep the entire "session" object concise (~800 tokens max). Write prose fields in the session's primary language;
   "keywords" may mix Chinese and English terms and identifiers.

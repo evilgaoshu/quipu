@@ -382,40 +382,66 @@ func cleanUniqueList(items []string, maxItems, maxRunes int, foldCase bool) []st
 	return out
 }
 
+// summaryListFloor is how many entries of each list survive while longer parts
+// of an oversized summary can still be shortened.
+const summaryListFloor = 3
+
+// enforceSummaryTokenBudget shortens s to at most maxTokens. Entries come off
+// the end, where the prompt puts the least important ones, and always from the
+// list that exceeds its share the most, so that no kind of content disappears
+// because another one is long.
 func enforceSummaryTokenBudget(s *store.SessionSummary, maxTokens int) {
-	if maxTokens <= 0 || tokens.Estimate(s.SearchText()) <= maxTokens {
+	if maxTokens <= 0 {
 		return
 	}
-	for len(s.Body.Keywords) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
-		s.Body.Keywords = s.Body.Keywords[:len(s.Body.Keywords)-1]
-	}
-	for len(s.Body.OpenItems) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
-		s.Body.OpenItems = s.Body.OpenItems[:len(s.Body.OpenItems)-1]
-	}
-	for len(s.Body.Files) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
-		s.Body.Files = s.Body.Files[:len(s.Body.Files)-1]
-	}
-	for len(s.Body.Pitfalls) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
-		s.Body.Pitfalls = s.Body.Pitfalls[:len(s.Body.Pitfalls)-1]
-	}
-	for len(s.Body.Decisions) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
-		s.Body.Decisions = s.Body.Decisions[:len(s.Body.Decisions)-1]
-	}
+	over := func() bool { return tokens.Estimate(s.SearchText()) > maxTokens }
 	shrink := func(val *string, floor int) {
-		for tokens.Estimate(s.SearchText()) > maxTokens {
+		for over() {
 			rs := []rune(*val)
 			if len(rs) <= floor {
 				break
 			}
-			next := len(rs) - max(len(rs)/5, 1)
-			if next < floor {
-				next = floor
-			}
-			*val = strings.TrimSpace(string(rs[:next]))
+			*val = strings.TrimSpace(string(rs[:max(len(rs)-max(len(rs)/5, 1), floor)]))
 		}
 	}
-	shrink(&s.Body.Outcome, 0)
-	shrink(&s.Body.Goal, 0)
+	b := &s.Body
+	lists := []struct {
+		share int // relative part of the budget
+		size  func() int
+		text  func() store.SessionSummaryBody
+		drop  func()
+	}{
+		{30, func() int { return len(b.Decisions) }, func() store.SessionSummaryBody { return store.SessionSummaryBody{Decisions: b.Decisions} }, func() { b.Decisions = b.Decisions[:len(b.Decisions)-1] }},
+		{30, func() int { return len(b.Pitfalls) }, func() store.SessionSummaryBody { return store.SessionSummaryBody{Pitfalls: b.Pitfalls} }, func() { b.Pitfalls = b.Pitfalls[:len(b.Pitfalls)-1] }},
+		{15, func() int { return len(b.OpenItems) }, func() store.SessionSummaryBody { return store.SessionSummaryBody{OpenItems: b.OpenItems} }, func() { b.OpenItems = b.OpenItems[:len(b.OpenItems)-1] }},
+		{15, func() int { return len(b.Files) }, func() store.SessionSummaryBody { return store.SessionSummaryBody{Files: b.Files} }, func() { b.Files = b.Files[:len(b.Files)-1] }},
+		{10, func() int { return len(b.Keywords) }, func() store.SessionSummaryBody { return store.SessionSummaryBody{Keywords: b.Keywords} }, func() { b.Keywords = b.Keywords[:len(b.Keywords)-1] }},
+	}
+	trimLists := func(floor int) {
+		for over() {
+			worst, most := -1, 0.0
+			for i, l := range lists {
+				if l.size() <= floor {
+					continue
+				}
+				part := store.SessionSummary{Body: l.text()}
+				if use := float64(tokens.Estimate(part.SearchText())) / float64(l.share); use > most {
+					worst, most = i, use
+				}
+			}
+			if worst < 0 {
+				return
+			}
+			lists[worst].drop()
+		}
+	}
+	trimLists(summaryListFloor)
+	shrink(&b.Outcome, 400)
+	shrink(&b.Goal, 200)
+	trimLists(1)
+	trimLists(0)
+	shrink(&b.Outcome, 0)
+	shrink(&b.Goal, 0)
 	shrink(&s.Title, 1)
 }
 

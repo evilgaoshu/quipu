@@ -743,3 +743,55 @@ func TestSummaryUnsharedWhenBindingRemoved(t *testing.T) {
 		t.Fatalf("summary = %+v err=%v", sum, err)
 	}
 }
+
+// One long part must not push out the other kinds of content.
+func TestSummaryTokenBudgetKeepsEveryKind(t *testing.T) {
+	list := func(n int, prefix string, words int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("%s%d %s", prefix, i, strings.Repeat("word ", words)))
+		}
+		return out
+	}
+	build := func(decisions, pitfalls, goalWords int) *store.SessionSummary {
+		s := &store.SessionSummary{Title: "title", Body: store.SessionSummaryBody{
+			Goal: strings.Repeat("goal ", goalWords), Outcome: strings.Repeat("outcome ", goalWords),
+			Files: list(18, "f", 2), OpenItems: list(5, "o", 12), Keywords: list(24, "k", 1),
+		}}
+		for _, d := range list(decisions, "d", 30) {
+			s.Body.Decisions = append(s.Body.Decisions, store.SessionSummaryDecision{Decision: d, Reason: "because " + d})
+		}
+		for _, p := range list(pitfalls, "p", 20) {
+			s.Body.Pitfalls = append(s.Body.Pitfalls, store.SessionSummaryPitfall{Symptom: p, Cause: p, Fix: p})
+		}
+		return s
+	}
+	for name, s := range map[string]*store.SessionSummary{
+		"long lists":    build(12, 12, 30),
+		"long prose":    build(3, 3, 900),
+		"no decisions":  build(0, 12, 30),
+		"huge pitfalls": build(2, 20, 100),
+	} {
+		hadDecisions := len(s.Body.Decisions) > 0
+		enforceSummaryTokenBudget(s, MaxSummaryTokens)
+		b := s.Body
+		if est := tokens.Estimate(s.SearchText()); est > MaxSummaryTokens || est < MaxSummaryTokens*3/4 {
+			t.Errorf("%s: %d tokens, want just under %d", name, est, MaxSummaryTokens)
+		}
+		if b.Goal == "" || b.Outcome == "" || len(b.Files) == 0 || len(b.OpenItems) == 0 || len(b.Keywords) == 0 || len(b.Pitfalls) == 0 || hadDecisions && len(b.Decisions) == 0 {
+			t.Errorf("%s: a kind was dropped: d=%d p=%d f=%d o=%d k=%d", name, len(b.Decisions), len(b.Pitfalls), len(b.Files), len(b.OpenItems), len(b.Keywords))
+		}
+		if !strings.HasPrefix(b.Files[0], "f0") || !strings.HasPrefix(b.Pitfalls[0].Symptom, "p0") {
+			t.Errorf("%s: the most important entries were cut", name)
+		}
+	}
+	// Small enough: unchanged. Tiny budgets still terminate within the limit.
+	small := build(1, 1, 5)
+	small.Body.Files, small.Body.Keywords = small.Body.Files[:2], small.Body.Keywords[:2]
+	before := small.SearchText()
+	if enforceSummaryTokenBudget(small, MaxSummaryTokens); small.SearchText() != before {
+		t.Error("a summary within the budget was changed")
+	}
+	if enforceSummaryTokenBudget(small, 5); tokens.Estimate(small.SearchText()) > 5 {
+		t.Errorf("tiny budget: %q", small.SearchText())
+	}
+}
