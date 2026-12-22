@@ -165,6 +165,11 @@ func TestParseExtraction(t *testing.T) {
 		}
 	}
 
+	// Quoting the format before the answer is ambiguous: retry, as before.
+	if res, err := ParseExtraction(`Format is {"memories": []}. Answer: {"memories":[{"op":"add","content":"x"}]}`); err == nil {
+		t.Errorf("two objects parsed as %+v", res)
+	}
+
 	// Missing memories / invalid JSON still fails.
 	for _, fatal := range []string{"", "not json", `{"session":{"title":"only summary"}}`, `{"memories":[}`, `{"memories":[{"op":"add","content":"cut`, `{"memories":null}`, `{"memories":"x"}`} {
 		if _, err := ParseExtraction(fatal); err == nil {
@@ -591,9 +596,13 @@ func TestSummarySharingFollowsSessionContext(t *testing.T) {
 	}
 	// Moving to another project freezes the summary and withdraws it, also
 	// after moving back.
+	calls := len(llm.calls)
 	env.touch(t, "match", b, "/g")
 	if sum := env.summarize(t, ext, llm, s.ID, "second"); sum.Title != "first" || sum.Shared || sum.ProjectID != env.repoProj.ID {
 		t.Fatalf("after a project change: %+v", sum)
+	}
+	if p := llm.calls[calls].Messages[0].Content; strings.Contains(p, "goal of first") || !strings.Contains(p, "<current_summary>\n(none)\n</current_summary>") {
+		t.Fatal("the first project's summary reached the second project's extraction")
 	}
 	env.touch(t, "match", a, "/w")
 	if sum := env.summarize(t, ext, llm, s.ID, "third"); sum.Title != "first" || sum.Shared {
@@ -657,6 +666,72 @@ func TestSummaryKeepsContentOnTitleOnlyReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sum, err := env.st.GetSessionSummary(env.ctx, s.ID); err != nil || sum.Title != "rich" || sum.Body.Goal == "" {
+		t.Fatalf("summary = %+v err=%v", sum, err)
+	}
+}
+
+// A hook that fails halfway has already stored the new directory. The next one
+// must still notice the move.
+func TestSummaryUnsharedWhenTouchFailsOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dropPersonal bool
+		repo, cwd    string
+	}{
+		"move to another project":     {false, "github.com/acme/gadgets", "/g"},
+		"move out of the only repo":   {true, "", "/elsewhere"},
+		"move to an unrelated remote": {true, "github.com/else/where", "/x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newSummaryEnv(t)
+			other, err := env.svc.Projects.Create(env.ctx, env.alice, service.CreateProjectInput{
+				Kind: domain.ProjectPersonal, Name: "gadgets",
+				Bindings: []service.BindingInput{{Type: domain.BindingGitRemote, Pattern: "github.com/acme/gadgets"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.dropPersonal {
+				err = env.svc.Grants.Delete(env.ctx, env.alice, env.agent.ID, env.persProj.ID)
+			} else {
+				_, err = env.svc.Grants.Put(env.ctx, env.alice, env.agent.ID, other.ID, domain.PermAll)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			llm := &seqLLM{}
+			ext := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm }, config.CaptureConfig{}, slog.New(slog.DiscardHandler))
+			s := env.touch(t, "x", "github.com/acme/widgets", "/w")
+			if sum := env.summarize(t, ext, llm, s.ID, "inside"); sum == nil || !sum.Shared {
+				t.Fatalf("inside: %+v", sum)
+			}
+			if _, err := env.st.Exec(env.ctx, `CREATE TRIGGER fail_unshare BEFORE UPDATE OF shared ON session_summaries BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.cs.Touch(env.ctx, env.agentP, capture.TouchInput{Harness: "claude-code", ExternalID: "x", Repo: tc.repo, Cwd: tc.cwd}); err == nil {
+				t.Fatal("injected failure had no effect")
+			}
+			if _, err := env.st.Exec(env.ctx, `DROP TRIGGER fail_unshare`); err != nil {
+				t.Fatal(err)
+			}
+			env.touch(t, "x", tc.repo, tc.cwd)
+			if sum := env.summarize(t, ext, llm, s.ID, "outside"); sum.Shared {
+				t.Fatalf("shared after the retried move: %+v", sum)
+			}
+		})
+	}
+}
+
+func TestSummaryUnsharedWhenBindingRemoved(t *testing.T) {
+	env := newSummaryEnv(t)
+	llm := &seqLLM{}
+	ext := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm }, config.CaptureConfig{}, slog.New(slog.DiscardHandler))
+	s := env.touch(t, "b", "github.com/acme/widgets", "/w")
+	env.summarize(t, ext, llm, s.ID, "bound")
+	if err := env.svc.Projects.RemoveBinding(env.ctx, env.alice, env.repoProj.ID, env.repoProj.Bindings[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	env.touch(t, "b", "github.com/acme/widgets", "/w")
+	if sum, err := env.st.GetSessionSummary(env.ctx, s.ID); err != nil || sum.Shared {
 		t.Fatalf("summary = %+v err=%v", sum, err)
 	}
 }

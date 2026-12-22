@@ -176,6 +176,9 @@ const (
 	// MetaContextUnmatched is set once the session was seen in a repository or
 	// directory that no binding of its project matches.
 	MetaContextUnmatched = "context_unmatched"
+	// MetaBoundContext is the repository and directory the session was last
+	// bound and checked for successfully.
+	MetaBoundContext = "bound_context"
 	// MetaProjectChanged is set once the session moved to another project.
 	MetaProjectChanged = "project_changed"
 )

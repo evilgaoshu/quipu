@@ -218,9 +218,9 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 		return finish(RunSkipped, "no user messages in the new fragments", last)
 	}
 
-	summaryAllowed := targets["project"] != nil || sess.ProjectID == ""
 	var existingSummary *store.SessionSummary
-	if summaryAllowed {
+	useSummary := summaryAllowed(sess, targets)
+	if useSummary {
 		existingSummary, err = x.st.GetSessionSummary(ctx, sess.ID)
 		if errors.Is(err, domain.ErrNotFound) {
 			existingSummary = nil
@@ -228,7 +228,10 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			return nil, err
 		}
 	}
-	summaryEditable := summaryAllowed && summaryWritable(existingSummary)
+	summaryEditable := useSummary && summaryWritable(existingSummary)
+	if existingSummary != nil && existingSummary.EditedAt == nil && !summaryEditable {
+		summaryNotes = append(summaryNotes, summaryAwaitsOwner)
+	}
 	currentSummary := existingSummary
 
 	system, template := Prompt()

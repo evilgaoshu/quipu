@@ -114,7 +114,10 @@ func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput)
 	if in.Model != "" {
 		meta["model"] = in.Model
 	}
-	prev, _, _ := s.lookup(ctx, p.AgentID, string(in.Harness), ext)
+	prev, _, err := s.lookup(ctx, p.AgentID, string(in.Harness), ext)
+	if err != nil {
+		return nil, err // never mistake a known session for a new one
+	}
 	sess, err := s.st.UpsertHarnessSession(ctx, &store.HarnessSession{
 		AgentID: p.AgentID, Harness: string(in.Harness), ExternalID: ext,
 		Repo: repo, Branch: strings.TrimSpace(in.Branch), Commit: commit, Cwd: strings.TrimSpace(in.Cwd),
@@ -123,55 +126,91 @@ func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput)
 	if err != nil {
 		return nil, err
 	}
-	rebind := prev == nil || sess.ProjectID == "" || prev.Repo != sess.Repo || prev.Cwd != sess.Cwd
-	if rebind {
-		pid, personal := s.Bind(ctx, p, service.WorkContext{Repo: sess.Repo, Cwd: sess.Cwd})
-		if pid != sess.ProjectID || personal != sess.PersonalProjectID {
-			if err := s.st.InTx(ctx, func(q *store.Q) error {
-				if prev != nil && prev.ProjectID != "" && pid != prev.ProjectID {
-					if err := markUnshared(ctx, q, sess, store.MetaProjectChanged); err != nil {
-						return err
-					}
-				}
-				return q.SetSessionProjects(ctx, sess.ID, pid, personal)
-			}); err != nil {
-				return nil, err
-			}
-			sess.ProjectID, sess.PersonalProjectID = pid, personal
-		}
-	}
-	if err := s.trackMatch(ctx, sess, prev, service.WorkContext{Repo: repo, Cwd: strings.TrimSpace(in.Cwd)}); err != nil {
+	if err := s.bindContext(ctx, p, sess, prev, service.WorkContext{Repo: repo, Cwd: strings.TrimSpace(in.Cwd)}); err != nil {
 		return nil, err
 	}
 	return sess, nil
 }
 
-// trackMatch records whether the session may be shared: every repository and
-// directory it was seen in has to match a binding of its project. Fallback
-// targets (the only writable or global project) take in unrelated work.
-func (s *Service) trackMatch(ctx context.Context, sess, prev *store.HarnessSession, wc service.WorkContext) error {
-	if prev == nil {
-		if err := s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{store.MetaContextChecked: true}); err != nil {
-			return err
-		}
-	} else if wc.IsZero() || (wc.Repo == prev.Repo && wc.Cwd == prev.Cwd && sess.ProjectID == prev.ProjectID) {
-		return nil // nothing new to check
+// bindContext binds sess to its projects when its repository or directory
+// changed since the last successful call, and records whether its summary may
+// be shared: every repository and directory the session was seen in has to
+// match a binding of its one project. Fallback targets (the only writable or
+// global project) take in unrelated work.
+//
+// Everything is written in one transaction together with the context it was
+// computed for, so a failed call is repeated by the next hook, whose previous
+// row already holds the new repo and cwd.
+func (s *Service) bindContext(ctx context.Context, p *domain.Principal, sess, prev *store.HarnessSession, wc service.WorkContext) error {
+	bound := sess.Repo + "\n" + sess.Cwd
+	last, tracked := sess.Meta[store.MetaBoundContext].(string)
+	moved := last != bound
+	if !tracked && prev != nil { // created before the key existed
+		moved = prev.Repo != sess.Repo || prev.Cwd != sess.Cwd
 	}
-	if _, done := sess.Meta[store.MetaContextUnmatched]; done {
-		return nil
+	pid, personal := sess.ProjectID, sess.PersonalProjectID
+	if prev == nil || pid == "" || moved {
+		pid, personal = s.Bind(ctx, p, service.WorkContext{Repo: sess.Repo, Cwd: sess.Cwd})
 	}
-	if sess.ProjectID != "" {
-		proj, err := s.st.GetProject(ctx, sess.ProjectID)
+	unmatched := false
+	if _, done := sess.Meta[store.MetaContextUnmatched]; !done && (prev == nil || !wc.IsZero()) {
+		ok, err := s.contextMatches(ctx, pid, wc)
 		if err != nil {
 			return err
 		}
-		for _, b := range proj.Bindings {
-			if service.BindingMatches(b, wc) {
-				return nil
+		unmatched = !ok
+	}
+	rebind := pid != sess.ProjectID || personal != sess.PersonalProjectID
+	if !rebind && !unmatched && prev != nil && last == bound {
+		return nil
+	}
+	err := s.st.InTx(ctx, func(q *store.Q) error {
+		// Read again: a concurrent hook may have bound the session meanwhile.
+		cur, err := q.GetHarnessSession(ctx, sess.ID)
+		if err != nil {
+			return err
+		}
+		if cur.ProjectID != "" && cur.ProjectID != pid {
+			if err := markUnshared(ctx, q, sess, store.MetaProjectChanged); err != nil {
+				return err
 			}
 		}
+		if unmatched {
+			if err := markUnshared(ctx, q, sess, store.MetaContextUnmatched); err != nil {
+				return err
+			}
+		}
+		patch := map[string]any{store.MetaBoundContext: bound}
+		if prev == nil {
+			patch[store.MetaContextChecked] = true
+		}
+		if err := q.PatchSessionMeta(ctx, sess.ID, patch); err != nil {
+			return err
+		}
+		return q.SetSessionProjects(ctx, sess.ID, pid, personal)
+	})
+	if err != nil {
+		return err
 	}
-	return s.st.InTx(ctx, func(q *store.Q) error { return markUnshared(ctx, q, sess, store.MetaContextUnmatched) })
+	sess.ProjectID, sess.PersonalProjectID = pid, personal
+	return nil
+}
+
+// contextMatches reports whether a binding of the project matches wc.
+func (s *Service) contextMatches(ctx context.Context, projectID string, wc service.WorkContext) (bool, error) {
+	if projectID == "" {
+		return false, nil
+	}
+	proj, err := s.st.GetProject(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range proj.Bindings {
+		if service.BindingMatches(b, wc) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // markUnshared sets a sticky meta key and withdraws an existing summary.

@@ -146,8 +146,23 @@ func decodeEnvelope(t string) (memories *[]Proposal, session json.RawMessage, er
 	if _, err := dec.Token(); err != nil { // the closing brace
 		return memories, nil, err
 	}
+	// Prose that quotes the format before the answer: which object counts is
+	// unclear, so let the caller retry.
+	if strings.Contains(t[dec.InputOffset():], "{") {
+		return nil, nil, errors.New("more than one JSON object")
+	}
 	return memories, session, nil
 }
+
+// summaryAllowed reports whether sess takes part in summaries: not when its
+// project turned extraction off, nor after it moved to another project, whose
+// extraction must not see the summary of the first one either.
+func summaryAllowed(sess *store.HarnessSession, targets map[string]*target) bool {
+	_, moved := sess.Meta[store.MetaProjectChanged]
+	return !moved && (targets["project"] != nil || sess.ProjectID == "")
+}
+
+const summaryAwaitsOwner = "session summary is flagged and waits for its owner"
 
 // summaryWritable reports whether automatic extraction may replace s: not after
 // a human edit, nor while a flagged summary waits for its owner, whose content

@@ -229,7 +229,7 @@ func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in Cla
 		}
 
 		var existingSummary *store.SessionSummary
-		if targets["project"] != nil || freshSess.ProjectID == "" {
+		if summaryAllowed(freshSess, targets) {
 			var serr error
 			existingSummary, serr = x.st.GetSessionSummary(ctx, freshSess.ID)
 			if errors.Is(serr, domain.ErrNotFound) {
@@ -411,7 +411,7 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 		outcomes = append(outcomes, x.apply(ctx, ap, sess, targets, pr, lease.ChunkAt))
 	}
 	var pendingSummary *store.SessionSummary
-	if targets["project"] != nil || sess.ProjectID == "" {
+	if summaryAllowed(sess, targets) {
 		existingSummary, err := x.st.GetSessionSummary(ctx, sess.ID)
 		if errors.Is(err, domain.ErrNotFound) {
 			existingSummary = nil
@@ -440,6 +440,8 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 					pendingSummary = sum
 				}
 			}
+		} else if existingSummary.EditedAt == nil {
+			run.Error = formatSummaryNotes([]string{summaryAwaitsOwner})
 		}
 	}
 	run.Status = RunOK
