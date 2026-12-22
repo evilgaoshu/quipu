@@ -113,14 +113,15 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | GET | `/v1/memories/{id}` | 需 read。Memory |
 | PATCH | `/v1/memories/{id}` | 需 update。`{"content?","kind?","mode?","scope?","reason?","expected_version?"}` → 200 Memory（版本 +1）；agent 改 `trust=human` 的记忆返回 202。用户修改会把 `trust` 置为 `human` |
 | POST | `/v1/memories/{id}/archive` | 需 update。`{"reason?"}`（可无请求体）→ 200 Memory / 202；已归档 409 |
-| POST | `/v1/memories/{id}/unarchive` | 需 update。`{"reason?"}` → 200 Memory（`status=active`，记一个 `restore` 版本）/ 202（agent 改 human 记忆，审核动作 `unarchive`）；不是 archived 时 409 |
+| POST | `/v1/memories/{id}/unarchive` | 需 update。`{"reason?"}` → 200 Memory（`status=active`，记一个 `restore` 版本）/ 202（agent 改 human 记忆，审核动作 `unarchive`）；不是 archived 时 409。agent 不能借此让未经审核的记忆生效，见下文 |
 | POST | `/v1/memories/{id}/delete` | 需 delete。软删除 `{"reason?"}` → 200 Memory / 202；可用 restore `{"version":0}` 撤销 |
 | DELETE | `/v1/memories/{id}` | **仅用户**（agent 即使有 delete 权限也是 403）且需 delete。硬删除：同时删除版本和审核项，审计日志只留不含正文的记录。可选请求体 `{"reason?"}`（与 archive、delete 一致；`?reason=` 仍兼容）。204 |
 | GET | `/v1/memories/{id}/versions` | 需 read。`{"items":[MemoryVersion + "actor_name"]}`，新的在前；`actor_name` 是执行者的用户名或 agent 名（已删除的为空） |
-| POST | `/v1/memories/{id}/restore` | 需 update（撤销软删除还需 delete）。`{"version":N,"reason?"}`，`0` 表示恢复到最近一个未删除的版本（撤销软删除）。恢复本身产生新版本 → 200 Memory / 202 |
+| POST | `/v1/memories/{id}/restore` | 需 update（撤销软删除还需 delete）。`{"version":N,"reason?"}`，`0` 表示恢复到最近一个未删除的版本（撤销软删除）。恢复本身产生新版本 → 200 Memory / 202。agent 的限制见下文 |
 | POST | `/v1/memories/{id}/promote` | **仅用户**（agent 403；MCP 不提供）。`{"project_id","archive_source?":false,"reason?"}` → 201 `{"memory":新记忆,"source":原记忆}`。见下文"提升" |
 | POST | `/v1/memories/{id}/confirm` | 仅用户，需 update。`{"reason?"}`（可无请求体）→ Memory：`trust` 变为 `human` 并记一个 `confirm` 版本；已是 human 时不变。`status=pending` 的记忆返回 409（请走审核） |
 
+- 新建尚在审核中或已被驳回的记忆，只有人的决定（批准审核，或用户自己 `unarchive` / `restore`）能让它生效。agent 归档、删除后再 `unarchive` / `restore` 这样的记忆：审核仍待处理时，本应变为 `active` 的结果保持 `status=pending`（200，审核项不变）；没有待处理的 `add` 审核（如已驳回）时，让它生效或从删除中恢复返回 403。
 - reason 一律放在请求体 `{"reason"}`（archive、delete、unarchive、confirm、硬删除）；为兼容也接受 `?reason=`，请求体优先。
 - Memory 新增只读字段：`promoted_from?: {"memory_id","project_id","at","actor"}`（这条记忆是从别处提升来的），`promoted_to?: [同形状]`（这条记忆被提升出的副本）。
 - 版本操作 `op`：`create`、`update`、`archive`、`restore`、`delete`、`approve`（审核通过的新增）、`confirm`、`reject`（审核驳回的新增）。
@@ -150,8 +151,8 @@ CLI：`quipu init` 在管理员没有密码时交互询问（可留空跳过）�
 | GET | `/v1/reviews` | `?status=pending|approved|rejected|superseded|all`（默认 pending）`&project_id=&memory_id=&session_id=&limit=&cursor=`，新的在前 → `{"items":[ReviewView],"next_cursor?"}`。`session_id` 是 hooks 会话 id（`sessions.id`，提炼产生的审核项带它） |
 | GET | `/v1/reviews/count` | `?project_id=`（可选）→ `{"pending":N,"by_project":{"<project_id>":n}}`，只统计调用者能审核的 project。导航栏角标用它，不要拉列表计数 |
 | GET | `/v1/reviews/{id}` | ReviewView |
-| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?","supersede?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。`action=add` 且提议了关系（`proposed.supersedes` / `proposed.related`）时，批准即记录这些关系（`created_by` 为审核人，note `approved in review <id>`）；`"supersede":false` 把提议的 supersedes 改记为 related（旧记忆继续使用）。这个选择记在 ReviewView 的 `supersede` 上（`true` 记为 supersedes，`false` 记为 related；只有提议了 supersedes 的已批准 `add` 审核项才有，此前批准的没有）。已处理的审核 409 |
-| POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该待审核记忆被软删除（`op=reject`，属主可恢复）；其他动作记忆不变 |
+| POST | `/v1/reviews/{id}/approve` | `{"note?","edited_content?","supersede?"}`（可无请求体）→ `{"review":ReviewView,"memory":Memory}`。应用提议，记忆变为 `trust=human`，版本 +1，执行者记为审核人。`edited_content` 只适用于 `add`、`update`，替换提议的正文。待审核记忆在此期间被归档时仍可批准 `add`（批准后为 `active`）；已删除时 409，先恢复再批准。`action=add` 且提议了关系（`proposed.supersedes` / `proposed.related`）时，批准即记录这些关系（`created_by` 为审核人，note `approved in review <id>`）；`"supersede":false` 把提议的 supersedes 改记为 related（旧记忆继续使用）。这个选择记在 ReviewView 的 `supersede` 上（`true` 记为 supersedes，`false` 记为 related；只有提议了 supersedes 的已批准 `add` 审核项才有，此前批准的没有）。已处理的审核 409 |
+| POST | `/v1/reviews/{id}/reject` | `{"note?"}` → `{"review","memory"}`。驳回 `add` 时该记忆被软删除（`op=reject`，用户可恢复），即使它在审核期间已被归档、删除或生效；其他动作记忆不变 |
 
 - **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|unarchive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_by_name?","decided_at?","decision_note?","created_at"}`。
   - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`，并可能带 v0.3 的 `supersedes`、`related`（id 数组）：提炼时 LLM 标出 `conflicts_with` 的已有记忆进 `supersedes`，只是相似度高的疑似冲突进 `related`；agent 用 `memory_add` 的 `supersedes` 也在这里。

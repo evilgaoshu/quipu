@@ -120,6 +120,15 @@ func (q *Q) DecideReview(ctx context.Context, id string, status domain.ReviewSta
 	return nil
 }
 
+// HasPendingAddReview reports whether the creation of a memory is waiting
+// for a decision.
+func (q *Q) HasPendingAddReview(ctx context.Context, memoryID string) (bool, error) {
+	var n int
+	err := q.db.QueryRowContext(ctx, `SELECT count(*) FROM reviews
+		WHERE memory_id = ? AND op = 'add' AND status = 'pending'`, memoryID).Scan(&n)
+	return n > 0, mapErr(err, "review")
+}
+
 // SupersedeReviews marks the other pending reviews of a memory superseded.
 func (q *Q) SupersedeReviews(ctx context.Context, memoryID, exceptID string, at time.Time) error {
 	_, err := q.db.ExecContext(ctx, `UPDATE reviews SET status = 'superseded', decided_at = ?

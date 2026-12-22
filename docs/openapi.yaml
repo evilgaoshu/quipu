@@ -783,7 +783,7 @@ paths:
       tags: [memories]
       operationId: unarchiveMemory
       summary: Unarchive a memory
-      description: Needs `update`. Records a `restore` version; not archived is 409.
+      description: Needs `update`. Records a `restore` version; not archived is 409. For an agent, a memory whose creation is still awaiting review comes back as `pending`; one that was never approved otherwise is 403.
       parameters: [{$ref: "#/components/parameters/ReasonQuery"}]
       requestBody: {$ref: "#/components/requestBodies/OptionalReason"}
       responses:
@@ -809,7 +809,7 @@ paths:
       tags: [memories]
       operationId: restoreMemory
       summary: Restore an earlier version
-      description: Needs `update` (and `delete` to undo a soft delete). `version` 0 restores the latest version that was not deleted. The restore is itself a new version.
+      description: Needs `update` (and `delete` to undo a soft delete). `version` 0 restores the latest version that was not deleted. The restore is itself a new version. An agent cannot activate a memory whose creation is awaiting review (it stays `pending`) or was rejected (403).
       requestBody:
         required: true
         content:
@@ -1007,7 +1007,7 @@ paths:
       tags: [reviews]
       operationId: approveReview
       summary: Approve a proposal
-      description: Applies the proposal; the memory becomes `trust=human` with a new version by the reviewer. `edited_content` replaces the proposed content (add and update only). Decided reviews are 409. The body is optional.
+      description: Applies the proposal; the memory becomes `trust=human` with a new version by the reviewer. `edited_content` replaces the proposed content (add and update only). An `add` can be approved after its memory was archived; if it was deleted, restore it first (409). Decided reviews are 409. The body is optional.
       requestBody:
         required: false
         content:
@@ -1022,7 +1022,7 @@ paths:
       tags: [reviews]
       operationId: rejectReview
       summary: Reject a proposal
-      description: Rejecting an `add` soft-deletes the pending memory (`op=reject`; the owner can restore it); other proposals leave the memory unchanged.
+      description: Rejecting an `add` soft-deletes the memory (`op=reject`; a user can restore it), even if it was archived, deleted or activated meanwhile; other proposals leave the memory unchanged.
       requestBody:
         required: false
         content:
