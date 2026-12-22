@@ -291,13 +291,13 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 
 **只接受 Agent API Key**（用户主体 403）。当 `[capture] extractor = "client"` 或 `extractor = "auto"` 且服务端未配置平台 LLM 时，供本地 `quipu extract-worker` 领取一份待提炼的会话分块（非上述模式返回 409）。请求体可选：`{"session_id?": "…", "harness?": "claude-code|codex"}`。
 
-服务端在事务内加租约（默认 5 分钟，`[capture] client_lease`），使用现有 prompt v2 渲染完整系统提示词与用户提示词（含相关已有记忆与会话上下文），返回 `{"work": {"lease_id", "lease_token", "session_id", "from_seq", "to_seq", "system_prompt", "user_prompt", "expires_at", "more_chunks"}}`；无可领取任务时返回 `{"work": null}`。
+服务端在事务内加租约（默认 5 分钟，`[capture] client_lease`），使用现有 prompt v2 渲染完整系统提示词与用户提示词（含相关已有记忆与会话上下文），返回 `{"work": {"lease_id", "lease_token", "session_id", "from_seq", "to_seq", "system_prompt", "user_prompt", "expires_at", "more_chunks", "summary_system_prompt?", "summary_user_prompt?"}}`；无可领取任务时返回 `{"work": null}`。后两个字段是会话总结的提示词，供客户端另外调用一次 LLM；`[capture] summaries` 关闭（默认）或总结不应更新时（人工编辑过、待确认、项目关闭提炼等）不返回。
 
 ### `POST /v1/extract/leases/{id}/submit`（Experimental）
 
 > **Experimental (may change in 1.x)**
 
-**只接受 Agent API Key**，且必须与租约所属 agent 及 `lease_token` 匹配（否则 404/403，过期或已处理 409）。请求体：`{"lease_token", "raw_output?", "harness?", "model?", "input_tokens?", "output_tokens?", "duration_ms?", "error?"}`。
+**只接受 Agent API Key**，且必须与租约所属 agent 及 `lease_token` 匹配（否则 404/403，过期或已处理 409）。请求体：`{"lease_token", "raw_output?", "harness?", "model?", "input_tokens?", "output_tokens?", "duration_ms?", "error?", "summary_output?", "summary_error?"}`。`summary_output` 是总结那次调用的原始回复，由服务端解析、脱敏和投毒检测；缺失或无效时保留旧总结并记入 `run.error`，不影响记忆。`[capture] summaries` 关闭时忽略这两个字段（包括开关在领取之后才关闭的情况），记忆照常应用。
 
 服务端不信任客户端回传的策略或来源字段：仅把 `raw_output` 交给 `ParseProposals` 与现有 `apply()` 执行全套服务端策略（秘钥扫描脱敏、精确/近重复去重、冲突检测、投毒检测、审核策略、来源信息），将 `extraction_runs.model` 记为 `client:<harness>/<model>`，成功后推进 `sessions.extracted_seq`。返回 `{"run": ExtractionRun, "advanced": bool}`。
 

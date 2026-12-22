@@ -672,3 +672,40 @@ func TestCaptureToolsConfig(t *testing.T) {
 		t.Fatalf("env QUIPU_CAPTURE_TOOLS = %q, want %q", loaded.Capture.Tools, CaptureToolsEssential)
 	}
 }
+
+func TestCaptureSummariesConfig(t *testing.T) {
+	if Default("").Capture.Summaries {
+		t.Fatal("capture.summaries must be off by default")
+	}
+	load := func(file string, env map[string]string) (*Config, error) {
+		home := t.TempDir()
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(home, FileName), []byte(file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return Load(Options{Home: home, Getenv: envMap(env)})
+	}
+	for name, tc := range map[string]struct {
+		file string
+		env  map[string]string
+		want bool
+	}{
+		"unset":          {},
+		"file":           {file: "[capture]\nsummaries = true\n", want: true},
+		"env":            {env: map[string]string{"QUIPU_CAPTURE_SUMMARIES": "true"}, want: true},
+		"env over file":  {file: "[capture]\nsummaries = true\n", env: map[string]string{"QUIPU_CAPTURE_SUMMARIES": "false"}},
+		"other keys set": {file: "[capture]\nretain_days = 3\n"},
+	} {
+		cfg, err := load(tc.file, tc.env)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if cfg.Capture.Summaries != tc.want {
+			t.Errorf("%s: capture.summaries = %v, want %v", name, cfg.Capture.Summaries, tc.want)
+		}
+	}
+	if _, err := load("", map[string]string{"QUIPU_CAPTURE_SUMMARIES": "maybe"}); err == nil {
+		t.Error("invalid QUIPU_CAPTURE_SUMMARIES accepted")
+	}
+}

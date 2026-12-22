@@ -3437,6 +3437,8 @@ components:
         user_prompt: {type: string}
         expires_at: {$ref: "#/components/schemas/Timestamp"}
         more_chunks: {type: boolean}
+        summary_system_prompt: {type: string, description: "System prompt of the session summary, a separate LLM call. Absent when capture.summaries is off (the default) or the summary must not be updated."}
+        summary_user_prompt: {type: string, description: "User prompt of the session summary call."}
     ExtractClaimResponse:
       type: object
       description: "Experimental (may change in 1.x)."
@@ -3459,6 +3461,8 @@ components:
         output_tokens: {type: integer}
         duration_ms: {type: integer}
         error: {type: string, description: "Client execution error if the local harness failed."}
+        summary_output: {type: string, description: "Raw LLM JSON reply to the summary prompt; parsed, redacted and scanned server-side. A bad one never affects the memories. Ignored when capture.summaries is off."}
+        summary_error: {type: string, description: "Why the client has no summary reply."}
     ExtractSubmitResponse:
       type: object
       description: "Experimental (may change in 1.x)."

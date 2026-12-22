@@ -58,7 +58,7 @@ func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
 	}
 
 	for _, table := range []string{"users", "teams", "team_members", "projects", "project_bindings", "agents",
-		"api_keys", "grants", "sessions", "session_events", "injection_log", "memories", "memory_versions",
+		"api_keys", "grants", "sessions", "session_events", "session_summaries", "session_summaries_fts", "injection_log", "memories", "memory_versions",
 		"memories_fts", "reviews", "audit_log", "jobs", "provider_configs", "extraction_leases", "local_login_tickets", "session_skills", "context_snapshots", "session_context", "schema_migrations"} {
 		var n int
 		if err := st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = ?`, table).Scan(&n); err != nil || n != 1 {

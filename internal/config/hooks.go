@@ -41,6 +41,10 @@ type CaptureConfig struct {
 	// results), or "none" (drop all tool messages). Experimental (may change
 	// in 1.x).
 	Tools string `toml:"tools" env:"QUIPU_CAPTURE_TOOLS"`
+	// Summaries keeps a rolling summary of each session, updated by a second
+	// LLM call per extracted chunk. Off by default until its quality
+	// evaluation passes. Experimental (may change in 1.x).
+	Summaries bool `toml:"summaries" env:"QUIPU_CAPTURE_SUMMARIES"`
 	// Extractor selects where extraction LLM calls run: "server" (default),
 	// "auto" (server if a platform LLM is configured, otherwise client), or
 	// "client" (always local harness worker). Experimental (may change in 1.x).
@@ -91,6 +95,7 @@ func defaultCapture() CaptureConfig {
 		Retain:            RetainDays,
 		RetainDays:        7,
 		Tools:             CaptureToolsTruncated,
+		Summaries:         false,
 		Extractor:         ExtractorServer,
 		ClientLease:       Duration(5 * time.Minute),
 		ExtractTokens:     8000,

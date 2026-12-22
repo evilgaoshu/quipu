@@ -36,6 +36,8 @@ type ReplayOptions struct {
 	OutDir         string
 	TruncationMode harness.ToolTruncation
 	MaxSessions    int
+	// Summaries turns on [capture] summaries, which is off by default.
+	Summaries bool
 	// ConfigMutate optionally overrides the Quipu config (used by tests to wire
 	// an evalkit fake provider; when nil, provider.LoadTestEnv() is used).
 	ConfigMutate func(*config.Config)
@@ -202,6 +204,7 @@ func Replay(ctx context.Context, sessions []SessionFile, opts ReplayOptions) (*R
 	cfg := config.Default(dbHome)
 	cfg.Capture.ExtractTokens = 1 << 30 // extract cleanly at SessionEnd with real chunking
 	cfg.Capture.Retain = config.RetainDays
+	cfg.Capture.Summaries = opts.Summaries
 	if opts.ConfigMutate != nil {
 		opts.ConfigMutate(cfg)
 	} else {

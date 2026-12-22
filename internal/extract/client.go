@@ -53,6 +53,10 @@ type ClaimResult struct {
 	UserPrompt   string    `json:"user_prompt"`
 	ExpiresAt    time.Time `json:"expires_at"`
 	MoreChunks   bool      `json:"more_chunks"`
+	// The summary prompts are for a second, separate LLM call. They are empty
+	// when summaries are off or the session's summary must not be updated.
+	SummarySystemPrompt string `json:"summary_system_prompt,omitempty"`
+	SummaryUserPrompt   string `json:"summary_user_prompt,omitempty"`
 }
 
 // SubmitInput carries the untrusted raw output from a local headless harness
@@ -67,6 +71,10 @@ type SubmitInput struct {
 	OutputTokens int    `json:"output_tokens,omitempty"`
 	DurationMS   int64  `json:"duration_ms,omitempty"`
 	Error        string `json:"error,omitempty"`
+	// SummaryOutput is the raw reply to the summary prompt, SummaryError why
+	// there is none. Neither affects the memories in RawOutput.
+	SummaryOutput string `json:"summary_output,omitempty"`
+	SummaryError  string `json:"summary_error,omitempty"`
 }
 
 // SubmitResult reports the recorded extraction run and whether the session's
@@ -98,7 +106,8 @@ func (x *Extractor) clientLease() time.Duration {
 
 // ClaimClient leases the next unextracted chunk of one of the calling agent's
 // sessions and renders the server-controlled prompt v2 (including related
-// existing memories). Returns (nil, nil) when no claimable work exists.
+// existing memories) and, with [capture] summaries, the summary prompt. Returns
+// (nil, nil) when no claimable work exists.
 func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in ClaimInput) (*ClaimResult, error) {
 	if p == nil || !p.IsAgent() {
 		return nil, domain.Forbiddenf("client extraction requires an agent API key")
@@ -231,7 +240,7 @@ func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in Cla
 		transcript := renderEvents(chunk)
 		existing := x.existing(ctx, targets, chunk)
 		user := renderUser(template, sessionContext(freshSess), existing, transcript)
-		return &ClaimResult{
+		work := &ClaimResult{
 			LeaseID:      claimed.ID,
 			LeaseToken:   rawToken,
 			SessionID:    claimed.SessionID,
@@ -241,14 +250,22 @@ func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in Cla
 			UserPrompt:   user,
 			ExpiresAt:    claimed.ExpiresAt,
 			MoreChunks:   moreChunks,
-		}, nil
+		}
+		cur, writable, _, err := x.loadSummary(ctx, freshSess, targets)
+		if err != nil {
+			x.log.Warn("load session summary for client claim", "session", freshSess.ID, "err", err)
+		} else if writable {
+			work.SummarySystemPrompt, work.SummaryUserPrompt = summaryRequest(freshSess, cur, transcript)
+		}
+		return work, nil
 	}
 	return nil, nil
 }
 
 // SubmitClient verifies a lease, parses raw client output with ParseProposals,
 // runs every proposal through the server-side policy engine (apply), records
-// extraction_runs, and advances the session cursor.
+// extraction_runs, stores the session summary if there is a usable one, and
+// advances the session cursor.
 func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, leaseID string, in SubmitInput) (*SubmitResult, error) {
 	if p == nil || !p.IsAgent() {
 		return nil, domain.Forbiddenf("client extraction requires an agent API key")
@@ -396,6 +413,16 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 	for _, pr := range props {
 		outcomes = append(outcomes, x.apply(ctx, ap, sess, targets, pr, lease.ChunkAt))
 	}
+	newSummary, note, err := x.clientSummary(ctx, in, sess, targets, ap.UserID, modelLabel, lease)
+	if err != nil {
+		return nil, err
+	}
+	if note != "" {
+		run.Error = formatSummaryNotes([]string{note})
+	}
+	if in.SummaryOutput != "" {
+		run.LLMCalls++
+	}
 	run.Status = RunOK
 	run.Proposed = len(props)
 	run.Results, _ = json.Marshal(outcomes)
@@ -407,6 +434,11 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 		}
 		if !ok {
 			return domain.Conflictf("extraction lease is no longer active")
+		}
+		if newSummary != nil {
+			if _, err := q.UpsertSessionSummary(ctx, newSummary); err != nil {
+				return err
+			}
 		}
 		if err := q.InsertExtractionRun(ctx, run); err != nil {
 			return err
@@ -424,6 +456,40 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 	x.log.Info("client extraction finished", "session", sess.ID, "lease", lease.ID, "model", run.Model,
 		"proposed", run.Proposed, "input_tokens", run.InputTokens, "output_tokens", run.OutputTokens, "ms", run.DurationMS)
 	return &SubmitResult{Run: run, Advanced: true}, nil
+}
+
+// clientSummary turns the client's summary reply into a storable summary. note
+// says why there is none.
+func (x *Extractor) clientSummary(ctx context.Context, in SubmitInput, sess *store.HarnessSession, targets map[string]*target,
+	userID, model string, lease *store.ExtractionLease) (sum *store.SessionSummary, note string, err error) {
+	cur, writable, note, err := x.loadSummary(ctx, sess, targets)
+	if err != nil || !writable {
+		return nil, note, err
+	}
+	if strings.TrimSpace(in.SummaryOutput) == "" {
+		if msg := strings.TrimSpace(in.SummaryError); msg != "" {
+			return nil, "client: " + msg, nil
+		}
+		return nil, "the client sent none (an older quipu version does not support it)", nil
+	}
+	draft, err := ParseSummary(in.SummaryOutput)
+	if err != nil {
+		return nil, err.Error(), nil
+	}
+	var fromSeq int64
+	if cur == nil {
+		// The first event of the leased chunk. lease.FromSeq is the cursor
+		// before it, which would hide events retention removed unprocessed.
+		events, err := x.st.ListSessionEvents(ctx, sess.ID, lease.FromSeq, 1)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(events) > 0 && events[0].Seq <= lease.ToSeq {
+			fromSeq = events[0].Seq
+		}
+	}
+	sum, note = x.acceptSummary(draft, sess, userID, model, cur, fromSeq, lease.ToSeq)
+	return sum, note, nil
 }
 
 func randomLeaseToken() (string, error) {

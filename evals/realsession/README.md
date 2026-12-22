@@ -70,6 +70,9 @@ per repo, and supports resuming an interrupted run against the same `--out-dir`:
   --min-claude-bytes 51200
 ```
 
+Session summaries are off by default, as in a real instance. Add `--summaries` to replay
+with them (one more LLM call per chunk) when comparing extraction with and without them.
+
 Each replay automatically runs unmodified `internal/poison.Scan` on both replayed
 segments and extracted memories and writes:
 - `summary.json` (aggregate metrics, safe to report)

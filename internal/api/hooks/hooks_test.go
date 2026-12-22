@@ -77,7 +77,7 @@ func additional(t *testing.T, r *apitest.Response) string {
 }
 
 func TestHookFlow(t *testing.T) {
-	f := setup(t)
+	f := setup(t, func(c *config.Config) { c.Capture.Summaries = true })
 	pinned := f.memory(f.Alice, "Never push to main directly; open a pull request.", domain.ModePinned, domain.Scope{})
 	auto := f.memory(f.Alice, "Widgets builds with make widget-build and Go 1.25.", domain.ModeAuto, domain.Scope{Repos: []string{"github.com/acme/widgets"}})
 	other := f.memory(f.Alice, "Gadgets uses pnpm.", domain.ModeAuto, domain.Scope{Repos: []string{"github.com/acme/gadgets"}})
@@ -153,7 +153,7 @@ func TestHookFlow(t *testing.T) {
 	  {"op":"add","target_id":null,"kind":"procedure","content":"In widgets, run make lint before pushing.","mode":"pinned","target":"project","confidence":0.95,"evidence":"we always run make lint before pushing; key AKIAFAKEEXAMPLE12345","conflicts_with":[],"reason":"stated by the user"},
 	  {"op":"add","target_id":null,"kind":"fact","content":"Never push to main directly; open a pull request.","mode":"auto","target":"project","confidence":0.9,"evidence":"","conflicts_with":[],"reason":"dup"},
 	  {"op":"update","target_id":"%s","kind":"fact","content":"Widgets builds with make build and Go 1.26.","mode":"auto","target":"project","confidence":0.8,"evidence":"","conflicts_with":["%s"],"reason":"Go version changed"}
-	]}`, auto.ID, auto.ID)
+	], "title":"Lint before pushing","goal":"Set the push rules","status":"done"}`, auto.ID, auto.ID) // also answers the summary call
 	r = f.hook("SessionEnd", map[string]any{"reason": "other", "quipu": map[string]any{"transcript": true}}).Want(http.StatusOK)
 	var cr hooks.ClientResponse
 	r.JSON(&cr)
@@ -164,8 +164,11 @@ func TestHookFlow(t *testing.T) {
 
 	runs, err := f.App.Store.ListExtractionRuns(f.Ctx, sess.ID, 10)
 	f.Must(err)
-	if len(runs) != 1 || runs[0].Status != "ok" || runs[0].Proposed != 3 || runs[0].LLMCalls != 1 {
+	if len(runs) != 1 || runs[0].Status != "ok" || runs[0].Proposed != 3 || runs[0].LLMCalls != 2 || runs[0].Error != "" {
 		t.Fatalf("runs: %+v", runs)
+	}
+	if sum, err := f.App.Store.GetSessionSummary(f.Ctx, sess.ID); err != nil || sum.Title != "Lint before pushing" {
+		t.Fatalf("summary: %+v err=%v", sum, err)
 	}
 	var outcomes []map[string]any
 	json.Unmarshal(runs[0].Results, &outcomes)
