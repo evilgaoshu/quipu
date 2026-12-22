@@ -37,7 +37,7 @@
 
 <br>
 
-Quipu remembers what your AI agents learn (conventions, decisions, procedures, gotchas) and returns it at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. For team servers, [Qdrant](docs/deploy.md#qdrant) is the recommended vector backend.
+Quipu remembers what your AI agents learn (conventions, decisions, procedures, gotchas) and returns it at the right moment through harness hooks and MCP. Every memory is traceable to the session that produced it and versioned. Every agent has its own permissions, and what an agent writes is trusted less than what a person confirmed. Every injection is logged with the reason it was chosen and its token cost. Teams get roles, a review queue and an audit log. Vectors live in SQLite by default; [Qdrant](docs/deploy.md#qdrant) is an option for large instances.
 
 > A *quipu* is the Inca knotted-string record. In Quipu, a **project** is a cord, each **memory** is a knot, and every **agent** is a record keeper with explicit permissions.
 
@@ -119,7 +119,7 @@ Explore the live console at [demo.quipumem.com](https://demo.quipumem.com) (sign
 
 ### Retrieval, Extraction & Safety
 
-- **Scalable hybrid retrieval.** Stopword-filtered OR+BM25 keyword search (with CJK bigrams and compound identifier phrases) plus dense vector search, fused with score-aware RRF. Vectors are kept in SQLite and searched in process by default (sized for ~100,000 memories); for team and server deployments, [Qdrant](docs/deploy.md#qdrant) is the recommended backend (native dense + BM25-IDF sparse vectors in a single batch call, with automatic FTS5 fallback for legacy v1.0 collections), while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction — nothing breaks.
+- **Scalable hybrid retrieval.** Stopword-filtered OR+BM25 keyword search (with CJK bigrams and compound identifier phrases) plus dense vector search, fused with score-aware RRF. Vectors are kept in SQLite and searched in process by default (sized for ~100,000 memories); beyond roughly 50,000 memories, [Qdrant](docs/deploy.md#qdrant) is an optional backend (native dense + BM25-IDF sparse vectors in a single batch call, with automatic FTS5 fallback for legacy v1.0 collections), while SQLite stays the source of truth and every result is re-checked against it. Works without any model: no embedding provider means keyword search, no LLM means no automatic extraction — nothing breaks.
 - **Bring your own model.** Any OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, gateways) or Gemini, for chat and embeddings — or zero-key local extraction using your existing `claude` / `codex` subscription.
 - **Multi-layer secret redaction.** Detected secrets are redacted in the hook client before anything leaves your machine, again on the server, before text reaches an LLM, and on every write and import.
 
@@ -145,7 +145,7 @@ Quipu ships as a single binary with **SQLite built in** (always the source of tr
 | Setup | Best for | Required components | Optional (add when needed) |
 |---|---|---|---|
 | **1. Personal local** | Single machine, fastest start, zero extra API keys | Local `quipu` binary (built-in SQLite + Web UI) + `quipu install <harness>` | Background service (`--service`), local subscription extraction (`--extractor auto`) or platform LLM, Embedding model. *Skip Docker, Qdrant, TLS proxy, OAuth, Web password.* |
-| **2. Shared server** | Personal multi-machine **or** team | **1 server:** Docker Compose + TLS proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password.<br>**Clients:** `quipu` CLI + `quipu login` for Hooks + MCP *(MCP-only clients connect directly to `/mcp` — no CLI needed)* | Platform LLM (recommended for central extraction), Embedding model (recommended for semantic search), **Qdrant** (only useful with Embedding; recommended for teams or >100k memories; otherwise keep vectors in SQLite), MCP OAuth, scheduled backups. |
+| **2. Shared server** | Personal multi-machine **or** team | **1 server:** Docker Compose + TLS proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password.<br>**Clients:** `quipu` CLI + `quipu login` for Hooks + MCP *(MCP-only clients connect directly to `/mcp` — no CLI needed)* | Platform LLM (recommended for central extraction), Embedding model (recommended for semantic search), **Qdrant** (only useful with Embedding; an option beyond ~50k memories; otherwise keep vectors in SQLite), MCP OAuth, scheduled backups. |
 
 > **Graceful degradation:** No LLM → automatic extraction is off (manual/MCP writes & search still work). No Embedding → SQLite FTS5 keyword search (CJK bigrams & identifiers). On remote client machines, **do not run `quipu init` or `quipu serve`**.
 
@@ -188,8 +188,8 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive
 Run **one** Quipu server behind HTTPS; every machine (or teammate) connects as its own revocable agent.
 
 1. **Server (deploy once):** Use Docker Compose behind Caddy or nginx TLS ([docs/deploy.md](docs/deploy.md)):
-   - **Personal multi-machine / <100k memories (or no Embedding):** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build` (SQLite only, no Qdrant).
-   - **Team server (with Embedding):** `docker compose -f deploy/docker-compose.yml up -d --build` (Quipu + Qdrant).
+   - **Most setups (personal multi-machine, small teams, or no Embedding):** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build` (SQLite only, no Qdrant).
+   - **Beyond ~50k memories, with Embedding:** `docker compose -f deploy/docker-compose.yml up -d --build` (Quipu + Qdrant).
    - Set a platform LLM & Embedding in `.env` or Web Settings, set `QUIPU_PUBLIC_URL`, and enable `[backup].schedule = "daily"`.
 2. **Each client machine** *(do not run `quipu init` or `quipu serve`)*:
    - **Full Hooks + MCP** (`claude-code`, `codex`, `gemini-cli`, `antigravity`):
@@ -261,7 +261,7 @@ Quipu focuses on AI agents and on accountability. The table summarises how each 
 
 | Dimension | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
-| **Deployment** | Go server + SQLite; vectors in SQLite or Qdrant (recommended for teams); LLM & embeddings optional | Vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | One Go binary + SQLite | Python + SQLite (optional Postgres) | Server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
+| **Deployment** | Go server + SQLite; vectors in SQLite or Qdrant (option at scale); LLM & embeddings optional | Vector store + LLM + embeddings; self-hosted REST also Postgres | Node/Bun worker + SQLite + Chroma sidecar | One Go binary + SQLite | Python + SQLite (optional Postgres) | Server + Postgres (pgvector) | Neo4j, FalkorDB or Neptune + LLM + embeddings |
 | **Writes & silent LLM rewrites** | LLM only proposes from transcripts; policy engine stores, deduplicates or sends to review; edits to human-confirmed memories go to review; every change is versioned | LLM extracts facts on `add()` by default; older versions updated/deleted (v3 adds only) | Observer LLM summarises tool activity into append-only observations | Agent calls `mem_save`; same `topic_key` updates topic | Agent writes/edits notes; people edit files | Agent edits memory blocks; last write wins | LLM extracts entities & facts; outdated facts invalidated |
 | **Version history & audit** | Every change is a version (diff, restore) + audit log | Per-memory history endpoint | Append-only, no edit history | None documented | Your own git | None documented for blocks | Invalidation times and episodes |
 | **Provenance** | Agent, session, harness, repo, branch & evidence excerpt | Custom metadata | Linked to sessions & tool calls | Session and project | The file itself | Message history | Traces to source episode |

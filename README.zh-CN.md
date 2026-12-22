@@ -37,7 +37,7 @@
 
 <br>
 
-Quipu 会记住你的 AI Agent 在日常工作中学到的知识（规范约定、架构决策、操作步骤与避坑经验），并通过宿主工具的 Hooks 与 MCP 在恰当的时机交还给它。每条记忆都有完整版本历史，且能追溯到产生它的会话；每个 Agent 持有独立权限，且 Agent 写入的内容信任度低于人工确认的记忆；每次注入都会记录选中原因与 Token 开销。团队场景下还提供角色权限、审核队列与审计日志；团队服务器推荐使用 [Qdrant](docs/deploy.md#qdrant) 作为向量后端。
+Quipu 会记住你的 AI Agent 在日常工作中学到的知识（规范约定、架构决策、操作步骤与避坑经验），并通过宿主工具的 Hooks 与 MCP 在恰当的时机交还给它。每条记忆都有完整版本历史，且能追溯到产生它的会话；每个 Agent 持有独立权限，且 Agent 写入的内容信任度低于人工确认的记忆；每次注入都会记录选中原因与 Token 开销。团队场景下还提供角色权限、审核队列与审计日志；向量默认存在 SQLite；规模较大时可选用 [Qdrant](docs/deploy.md#qdrant)。
 
 > *奇普（quipu）* 是印加人用打结的绳子记事的工具。在 Quipu 中，一个 **Project** 是一根主绳，每条 **记忆** 是一个绳结，每个 **Agent** 都是一位持有明确授权的记录官。
 
@@ -119,7 +119,7 @@ Quipu 会记住你的 AI Agent 在日常工作中学到的知识（规范约定�
 
 ### 检索、提炼与安全防护
 
-- **可扩展的混合检索：** 停用词过滤的 OR+BM25 关键词检索（支持中文 bigram 分词与复合标识符短语）+ 稠密向量检索，通过分数感知 RRF 融合。默认向量存在 SQLite 中进程内检索（可承载约 10 万条记忆）；团队与服务端部署推荐使用 [Qdrant](docs/deploy.md#qdrant)（单次批量请求完成原生稠密 + BM25-IDF 稀疏检索，旧版 v1.0 集合自动回退 FTS5），SQLite 始终作为唯一可信来源并对每条命中结果复核权限。
+- **可扩展的混合检索：** 停用词过滤的 OR+BM25 关键词检索（支持中文 bigram 分词与复合标识符短语）+ 稠密向量检索，通过分数感知 RRF 融合。默认向量存在 SQLite 中进程内检索（可承载约 10 万条记忆）；超过约 5 万条记忆时可选用 [Qdrant](docs/deploy.md#qdrant)（单次批量请求完成原生稠密 + BM25-IDF 稀疏检索，旧版 v1.0 集合自动回退 FTS5），SQLite 始终作为唯一可信来源并对每条命中结果复核权限。
 - **自带模型或零 Key 运行：** 支持任意 OpenAI 兼容接口（OpenAI、DeepSeek、OpenRouter、Ollama、vLLM 及各类网关）或 Gemini 原生接口用于对话与向量化；也支持零额外 API Key，直接复用本机已登录的 `claude` / `codex` 订阅进行后台提炼。
 - **全链路秘钥脱敏：** 在 Hook 客户端离开本机前、服务端接收时、送往 LLM 前以及每次写入与导入时，多层扫描并将秘钥替换为 `[REDACTED:<type>]`。
 
@@ -145,7 +145,7 @@ Quipu 是单个二进制文件、**内置 SQLite**（始终为唯一事实来源
 | 推荐配置 | 适用场景 | 必须组件 | 可选组件（按需叠加） |
 |---|---|---|---|
 | **方案 1：个人本地** | 单机使用，最快上手，零额外 API Key | 本机 `quipu` 二进制（内置 SQLite + Web UI）+ `quipu install <harness>` | 后台服务（`--service`）、本地订阅提炼（`--extractor auto`）或平台 LLM、Embedding 模型。*不需要 Docker、Qdrant、反向代理、OAuth 与 Web 密码。* |
-| **方案 2：共享服务** | 个人多端（VPS）**或**小团队共享 | **1 台服务端：** Docker Compose + TLS 反向代理（Caddy/nginx）+ `QUIPU_PUBLIC_URL` + 管理员强密码。<br>**客户端机器：** 需 Hooks + MCP 则装 `quipu` CLI 并 `quipu login`；*纯 MCP 客户端直连 `/mcp`，无需装 CLI* | 平台 LLM（推荐，服务端统一提炼）、Embedding 模型（推荐，语义检索）、**Qdrant**（仅配了 Embedding 时生效；团队或 >10 万条记忆推荐，否则向量留 SQLite 即可）、MCP OAuth、定时备份。 |
+| **方案 2：共享服务** | 个人多端（VPS）**或**小团队共享 | **1 台服务端：** Docker Compose + TLS 反向代理（Caddy/nginx）+ `QUIPU_PUBLIC_URL` + 管理员强密码。<br>**客户端机器：** 需 Hooks + MCP 则装 `quipu` CLI 并 `quipu login`；*纯 MCP 客户端直连 `/mcp`，无需装 CLI* | 平台 LLM（推荐，服务端统一提炼）、Embedding 模型（推荐，语义检索）、**Qdrant**（仅配了 Embedding 时生效；超过约 5 万条记忆时可选，否则向量留 SQLite 即可）、MCP OAuth、定时备份。 |
 
 > **优雅降级：** 不配 LLM → 仅关闭自动提炼（手动/MCP 读写与检索照常）；不配 Embedding → 自动使用 SQLite FTS5 关键词检索（支持中文 bigram 与标识符）。连远端服务的客户端机器**不要运行 `quipu init` 或 `quipu serve`**。
 
@@ -188,8 +188,8 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' quipu init --non-interactive
 部署 **1 台**带 HTTPS 的中心服务，每台设备（或每位成员）作为独立可吊销的 Agent 接入：
 
 1. **服务端（部署一次）：** 用 Docker Compose 配合 Caddy / nginx TLS 启动（详见 [docs/deploy.md](docs/deploy.md)）：
-   - **个人多端 / 10 万条以内（或未配 Embedding）：** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build`（仅 SQLite，无需 Qdrant）。
-   - **团队共享（配合 Embedding）：** `docker compose -f deploy/docker-compose.yml up -d --build`（Quipu + Qdrant）。
+   - **多数情况（个人多端、小团队，或未配 Embedding）：** `docker compose -f deploy/docker-compose.sqlite.yml up -d --build`（仅 SQLite，无需 Qdrant）。
+   - **超过约 5 万条记忆且配了 Embedding：** `docker compose -f deploy/docker-compose.yml up -d --build`（Quipu + Qdrant）。
    - 在 `.env` 或 Web 控制台配置平台 LLM 与 Embedding，设置 `QUIPU_PUBLIC_URL`，并开启 `[backup].schedule = "daily"`。
 2. **每台客户端机器** *（不要执行 `quipu init` 或 `quipu serve`）*：
    - **完整 Hooks + MCP**（`claude-code`、`codex`、`gemini-cli`、`antigravity`）：
@@ -261,7 +261,7 @@ Quipu 聚焦 AI Agent 场景与记忆可审计性。下表依据各项目截至 
 
 | 对比维度 | Quipu | Mem0 / OpenMemory | claude-mem | engram | basic-memory | Letta | Zep / Graphiti |
 |---|---|---|---|---|---|---|---|
-| **部署架构** | Go 服务 + SQLite；向量可选 SQLite 或 Qdrant（团队推荐）；LLM 与 Embedding 均可选 | 向量库 + LLM + Embedding；自托管 REST 另需 Postgres | Node/Bun Worker + SQLite + Chroma Sidecar | 单个 Go 二进制 + SQLite | Python + SQLite（可选 Postgres） | 服务端 + Postgres（pgvector） | Neo4j / FalkorDB / Neptune + LLM + Embedding |
+| **部署架构** | Go 服务 + SQLite；向量可选 SQLite 或 Qdrant（规模大时）；LLM 与 Embedding 均可选 | 向量库 + LLM + Embedding；自托管 REST 另需 Postgres | Node/Bun Worker + SQLite + Chroma Sidecar | 单个 Go 二进制 + SQLite | Python + SQLite（可选 Postgres） | 服务端 + Postgres（pgvector） | Neo4j / FalkorDB / Neptune + LLM + Embedding |
 | **写入机制与静默改写** | LLM 仅基于会话提议；策略引擎落库、去重或送审；改动人工确认记忆必进审核队列；每次变更留版本 | `add()` 默认由 LLM 提炼事实并更新/删除旧记忆（v3 改为仅新增） | 观察者 LLM 将工具活动总结为仅追加观察记录 | Agent 调用 `mem_save`；同 `topic_key` 覆盖更新 | Agent 读写笔记；人可直接编辑文件 | Agent 编辑记忆块；后写覆盖前写 | LLM 抽取实体与事实；过期事实标记失效而非删除 |
 | **版本历史与审计** | 每次变更均为版本（支持 Diff 与回滚）+ 审计日志 | 单条记忆历史接口 | 仅追加，无编辑历史 | 无公开文档 | 依赖用户自行 Git 管理 | 记忆块无公开历史文档 | 失效时间戳与事件记录 |
 | **来源溯源** | Agent、会话、Harness、仓库、分支及证据摘录 | 自定义元数据 | 关联至会话与工具调用 | 会话与项目 | 文件本身 | 消息历史 | 每条事实溯源至来源 Episode |
