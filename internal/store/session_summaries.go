@@ -304,6 +304,116 @@ func (q *Q) DeleteSessionSummary(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// ConfirmSessionSummary marks a session summary as confirmed by its owner
+// without modifying edited_at (so subsequent automatic rolling updates may
+// still proceed unless the summary was also human-edited).
+func (q *Q) ConfirmSessionSummary(ctx context.Context, sessionID string, at time.Time) error {
+	if at.IsZero() {
+		at = domain.Now()
+	}
+	res, err := q.db.ExecContext(ctx,
+		`UPDATE session_summaries SET confirmed_at = ?, updated_at = ? WHERE session_id = ?`,
+		ts(at), ts(at), sessionID)
+	if err != nil {
+		return mapErr(err, "session summary")
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.NotFoundf("session summary not found")
+	}
+	return nil
+}
+
+// SessionSummaryRecord pairs a session summary with its owning session's
+// metadata (agent, owner user, repo, branch, harness, and timestamps).
+type SessionSummaryRecord struct {
+	Summary     *SessionSummary
+	AgentID     string
+	OwnerUserID string
+	Harness     string
+	Repo        string
+	Branch      string
+	StartedAt   time.Time
+	LastSeenAt  time.Time
+}
+
+// GetSessionSummaryRecords returns session_id -> record for existing summaries
+// in sessionIDs in a single batched query (no N+1).
+func (q *Q) GetSessionSummaryRecords(ctx context.Context, sessionIDs []string) (map[string]*SessionSummaryRecord, error) {
+	out := make(map[string]*SessionSummaryRecord, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	seen := make(map[string]bool, len(sessionIDs))
+	unique := make([]string, 0, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	for start := 0; start < len(unique); start += 500 {
+		chunk := unique[start:min(start+500, len(unique))]
+		rows, err := q.db.QueryContext(ctx, `SELECT
+				ss.seq, ss.session_id, ss.user_id, COALESCE(ss.project_id, ''), ss.title, ss.status, ss.body,
+				ss.through_seq, ss.model, ss.prompt_version, ss.shared, ss.poison_flags,
+				ss.confirmed_at, ss.edited_at, ss.created_at, ss.updated_at,
+				s.agent_id, a.user_id, s.harness, s.repo, s.branch, s.started_at, s.last_seen_at
+			FROM session_summaries ss
+			JOIN sessions s ON s.id = ss.session_id
+			JOIN agents a ON a.id = s.agent_id
+			WHERE ss.session_id IN (`+placeholders(len(chunk))+`)`, anySlice(chunk)...)
+		if err != nil {
+			return nil, mapErr(err, "session summary")
+		}
+		for rows.Next() {
+			var (
+				sum               SessionSummary
+				body, flags       string
+				confirmed, edited sql.NullString
+				created, updated  string
+				rec               SessionSummaryRecord
+				started, seenAt   string
+			)
+			if err := rows.Scan(
+				&sum.Seq, &sum.SessionID, &sum.UserID, &sum.ProjectID, &sum.Title, &sum.Status, &body,
+				&sum.ThroughSeq, &sum.Model, &sum.PromptVersion, &sum.Shared, &flags,
+				&confirmed, &edited, &created, &updated,
+				&rec.AgentID, &rec.OwnerUserID, &rec.Harness, &rec.Repo, &rec.Branch, &started, &seenAt,
+			); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if err := json.Unmarshal([]byte(body), &sum.Body); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if err := json.Unmarshal([]byte(flags), &sum.PoisonFlags); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if len(sum.PoisonFlags) == 0 {
+				sum.PoisonFlags = nil
+			}
+			sum.ConfirmedAt = parseNullTS(confirmed)
+			sum.EditedAt = parseNullTS(edited)
+			sum.CreatedAt = parseTS(created)
+			sum.UpdatedAt = parseTS(updated)
+			rec.Summary = &sum
+			rec.StartedAt = parseTS(started)
+			rec.LastSeenAt = parseTS(seenAt)
+			out[sum.SessionID] = &rec
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // SessionSummaryHit is one FTS5 match over session_summaries.
 // Score is FTS5 bm25 (lower is better).
 type SessionSummaryHit struct {
@@ -314,14 +424,22 @@ type SessionSummaryHit struct {
 // SessionSummarySearchFilter restricts SearchSessionSummaries.
 // Callers enforce agent/project authorization by passing UserID and ProjectIDs
 // (shared summaries of granted projects) and OwnAgentID (everything that agent
-// produced itself).
+// produced itself), or AllUserSummaries for an owning human user.
 type SessionSummarySearchFilter struct {
 	UserID             string
 	ProjectIDs         []string
 	OwnAgentID         string
+	AllUserSummaries   bool
 	IncludeUnconfirmed bool
+	Repo               string
+	Since              *time.Time
+	Until              *time.Time
 	Any                bool
 	Limit              int
+}
+
+func escapeLikePattern(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 // SearchSessionSummaries runs an FTS5 query over session_summaries, mirroring
@@ -339,24 +457,42 @@ func (q *Q) SearchSessionSummaries(ctx context.Context, query string, f SessionS
 	var vis []string
 	var args []any
 	args = append(args, match, f.UserID)
+	if f.AllUserSummaries {
+		vis = append(vis, "1 = 1")
+	}
 	if len(f.ProjectIDs) > 0 {
 		vis = append(vis, "(ss.shared = 1 AND ss.project_id IN ("+placeholders(len(f.ProjectIDs))+"))")
 		args = append(args, anySlice(f.ProjectIDs)...)
 	}
 	if f.OwnAgentID != "" {
-		vis = append(vis, "EXISTS (SELECT 1 FROM sessions s WHERE s.id = ss.session_id AND s.agent_id = ?)")
+		vis = append(vis, "s.agent_id = ?")
 		args = append(args, f.OwnAgentID)
 	}
 	if len(vis) == 0 {
 		return nil, nil
 	}
 	sqlStr := `SELECT ss.session_id, bm25(session_summaries_fts) AS score
-		FROM session_summaries_fts JOIN session_summaries ss ON ss.seq = session_summaries_fts.rowid
+		FROM session_summaries_fts
+		JOIN session_summaries ss ON ss.seq = session_summaries_fts.rowid
+		JOIN sessions s ON s.id = ss.session_id
 		WHERE session_summaries_fts MATCH ?
 		  AND ss.user_id = ?
 		  AND (` + strings.Join(vis, " OR ") + `)`
 	if !f.IncludeUnconfirmed {
 		sqlStr += ` AND (json_array_length(ss.poison_flags) = 0 OR ss.confirmed_at IS NOT NULL)`
+	}
+	if repo := strings.TrimSpace(f.Repo); repo != "" {
+		norm := domain.NormalizeGitRemote(repo)
+		sqlStr += ` AND (LOWER(s.repo) = LOWER(?) OR LOWER(s.repo) LIKE ? ESCAPE '\')`
+		args = append(args, norm, "%/"+escapeLikePattern(strings.ToLower(norm)))
+	}
+	if f.Since != nil {
+		sqlStr += ` AND s.started_at >= ?`
+		args = append(args, ts(*f.Since))
+	}
+	if f.Until != nil {
+		sqlStr += ` AND s.started_at <= ?`
+		args = append(args, ts(*f.Until))
 	}
 	limit := f.Limit
 	if limit <= 0 {
