@@ -160,6 +160,11 @@ func (s *Service) bindContext(ctx context.Context, p *domain.Principal, sess, pr
 		}
 		unmatched = !ok
 	}
+	if tracked && prev != nil && prev.Repo+"\n"+prev.Cwd != last {
+		// The previous hook stored a context but failed before checking it. A
+		// stale repo may hide where it was, so do not share the session.
+		unmatched = true
+	}
 	rebind := pid != sess.ProjectID || personal != sess.PersonalProjectID
 	if !rebind && !unmatched && prev != nil && last == bound {
 		return nil

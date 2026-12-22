@@ -676,10 +676,14 @@ func TestSummaryUnsharedWhenTouchFailsOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		dropPersonal bool
 		repo, cwd    string
+		returns      bool // the next hook comes from the first directory again
 	}{
-		"move to another project":     {false, "github.com/acme/gadgets", "/g"},
-		"move out of the only repo":   {true, "", "/elsewhere"},
-		"move to an unrelated remote": {true, "github.com/else/where", "/x"},
+		"move to another project":     {false, "github.com/acme/gadgets", "/g", false},
+		"move out of the only repo":   {true, "", "/elsewhere", false},
+		"move to an unrelated remote": {true, "github.com/else/where", "/x", false},
+		"other project and back":      {false, "github.com/acme/gadgets", "/g", true},
+		"outside and back":            {true, "", "/elsewhere", true},
+		"unrelated remote and back":   {true, "github.com/else/where", "/x", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newSummaryEnv(t)
@@ -713,7 +717,11 @@ func TestSummaryUnsharedWhenTouchFailsOnce(t *testing.T) {
 			if _, err := env.st.Exec(env.ctx, `DROP TRIGGER fail_unshare`); err != nil {
 				t.Fatal(err)
 			}
-			env.touch(t, "x", tc.repo, tc.cwd)
+			if tc.returns {
+				env.touch(t, "x", "github.com/acme/widgets", "/w")
+			} else {
+				env.touch(t, "x", tc.repo, tc.cwd)
+			}
 			if sum := env.summarize(t, ext, llm, s.ID, "outside"); sum.Shared {
 				t.Fatalf("shared after the retried move: %+v", sum)
 			}
