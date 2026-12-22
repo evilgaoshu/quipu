@@ -43,7 +43,15 @@ trap cleanup EXIT
 VERSION="$("$BIN" version --json | jq -r .version)"
 echo "seeding with quipu $VERSION" >&2
 
-QUIPU_ADMIN_PASSWORD="$PASSWORD" "$BIN" --home "$H" init --non-interactive --provider none --username alice >/dev/null
+# Since 1.0.1 a password set by init or by an administrator is temporary by
+# default: the session gets 403 until it is changed. Both users keep the
+# password above, so opt out (earlier releases ignore the variable).
+QUIPU_ADMIN_PASSWORD="$PASSWORD" QUIPU_ADMIN_PASSWORD_TEMPORARY=false \
+  "$BIN" --home "$H" init --non-interactive --provider none --username alice >/dev/null
+# Earlier releases reject unknown request fields, so send the opt-out for bob
+# only to a binary that has the feature.
+PERMANENT=""
+if [[ "$("$BIN" init --help)" == *--temporary-password* ]]; then PERMANENT=',"must_change_password":false'; fi
 "$BIN" --home "$H" agent create upgrade-agent --harness claude-code \
   --description "upgrade test agent" --perms read,inject,write,update,delete --json >"$WORK/agent.json"
 KEY="$(jq -r .api_key "$WORK/agent.json")"
@@ -83,7 +91,7 @@ REPO="$(user POST /v1/projects '{"name":"upgrade-repo","description":"bound to a
 user PUT "/v1/projects/$REPO/settings" '{"inject_budget_tokens":2000,"extraction":"review","inject_trust":"human"}' >/dev/null
 
 # A second user, a team with both, an open invitation and a team project.
-BOB="$(user POST /v1/users "{\"username\":\"bob\",\"display_name\":\"Bob\",\"email\":\"bob@example.com\",\"password\":\"$PASSWORD\"}" | jq -r .id)"
+BOB="$(user POST /v1/users "{\"username\":\"bob\",\"display_name\":\"Bob\",\"email\":\"bob@example.com\",\"password\":\"$PASSWORD\"$PERMANENT}" | jq -r .id)"
 TEAM="$(user POST /v1/teams '{"name":"core","description":"upgrade test team"}' | jq -r .id)"
 user POST "/v1/teams/$TEAM/members" '{"user":"bob","role":"member"}' >/dev/null
 user POST "/v1/teams/$TEAM/invites" '{"role":"viewer","expires_in_hours":720,"note":"for carol"}' >/dev/null
