@@ -297,6 +297,12 @@ type Message struct {
 	Content string `json:"content"`
 	// At is the message time as given by the transcript (optional).
 	At string `json:"at,omitempty"`
+	// ToolKind distinguishes tool invocations ("call") from tool results
+	// ("result") when known. Experimental (may change in 1.x).
+	ToolKind string `json:"tool_kind,omitempty"`
+	// ToolError reports whether a tool result failed (true), succeeded
+	// (false), or is unknown (nil). Experimental (may change in 1.x).
+	ToolError *bool `json:"tool_error,omitempty"`
 }
 
 // antigravityFields maps Antigravity's camelCase hook input fields to the

@@ -19,6 +19,13 @@ const (
 	ExtractorAuto   = "auto"   // use server when a platform LLM is configured, otherwise client
 )
 
+// Tool capture modes of [capture] tools.
+const (
+	CaptureToolsTruncated = "truncated" // keep truncated tool calls and results (default)
+	CaptureToolsEssential = "essential" // keep calls and failed results; drop successful results
+	CaptureToolsNone      = "none"      // do not record tool messages
+)
+
 // CaptureConfig controls session capture and automatic extraction
 // (internal/capture, internal/extract).
 type CaptureConfig struct {
@@ -29,6 +36,11 @@ type CaptureConfig struct {
 	Retain string `toml:"retain" env:"QUIPU_CAPTURE_RETAIN"`
 	// RetainDays is how long raw (redacted) session fragments are kept.
 	RetainDays int `toml:"retain_days" env:"QUIPU_CAPTURE_RETAIN_DAYS"`
+	// Tools controls how tool messages are recorded: "truncated" (default),
+	// "essential" (keep calls and failed/unknown results, drop successful
+	// results), or "none" (drop all tool messages). Experimental (may change
+	// in 1.x).
+	Tools string `toml:"tools" env:"QUIPU_CAPTURE_TOOLS"`
 	// Extractor selects where extraction LLM calls run: "server" (default),
 	// "auto" (server if a platform LLM is configured, otherwise client), or
 	// "client" (always local harness worker). Experimental (may change in 1.x).
@@ -78,6 +90,7 @@ func defaultCapture() CaptureConfig {
 	return CaptureConfig{
 		Retain:            RetainDays,
 		RetainDays:        7,
+		Tools:             CaptureToolsTruncated,
 		Extractor:         ExtractorServer,
 		ClientLease:       Duration(5 * time.Minute),
 		ExtractTokens:     8000,
@@ -104,6 +117,11 @@ func (c CaptureConfig) validate() error {
 	case RetainDays, RetainNone:
 	default:
 		errs = append(errs, fmt.Errorf("capture.retain %q: want days|none", c.Retain))
+	}
+	switch c.Tools {
+	case "", CaptureToolsTruncated, CaptureToolsEssential, CaptureToolsNone:
+	default:
+		errs = append(errs, fmt.Errorf("capture.tools %q: want truncated|essential|none", c.Tools))
 	}
 	switch c.Extractor {
 	case "", ExtractorServer, ExtractorAuto, ExtractorClient:

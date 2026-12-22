@@ -645,3 +645,30 @@ func TestLoopbackAndProxyHelpers(t *testing.T) {
 		t.Error("expected TrustedProxyMatchesLoopback false for 10.0.0.0/8")
 	}
 }
+
+func TestCaptureToolsConfig(t *testing.T) {
+	cfg := Default("")
+	if cfg.Capture.Tools != CaptureToolsTruncated {
+		t.Fatalf("default capture.tools = %q, want %q", cfg.Capture.Tools, CaptureToolsTruncated)
+	}
+	for _, mode := range []string{CaptureToolsTruncated, CaptureToolsEssential, CaptureToolsNone} {
+		c := Default("")
+		c.Capture.Tools = mode
+		if err := c.Validate(); err != nil {
+			t.Errorf("valid capture.tools %q rejected: %v", mode, err)
+		}
+	}
+	bad := Default("")
+	bad.Capture.Tools = "full"
+	if err := bad.Validate(); err == nil {
+		t.Fatalf("invalid capture.tools accepted")
+	}
+	t.Setenv("QUIPU_CAPTURE_TOOLS", CaptureToolsEssential)
+	loaded, err := Load(Options{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Capture.Tools != CaptureToolsEssential {
+		t.Fatalf("env QUIPU_CAPTURE_TOOLS = %q, want %q", loaded.Capture.Tools, CaptureToolsEssential)
+	}
+}
