@@ -73,7 +73,10 @@ Defaults are conservative:
     so personal memories are not written into shared repository files (pass
     --allow-personal to include a personal project).
   - Memories: active, non-superseded, non-expired memories with trust=human or
-    mode=pinned (--include human,pinned). Adjust with --include.
+    mode=pinned (--include human,pinned). In a team project whose inject_trust
+    is human (the default), or cannot be read, only trust=human memories are
+    selected: pinned memories nobody has confirmed are left out and reported.
+    An --include you pass is used as given.
   - Secrets: scanned with internal/secrets before writing; any match refuses
     to write and reports the affected memory ID and secret type.
 
@@ -82,13 +85,16 @@ rewritten (mtime is preserved). Use --check in CI or pre-commit hooks to fail
 with a non-zero exit code when rule files are out of date.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("include") {
+				f.include = "" // the default depends on the project
+			}
 			return runSyncRules(cmd.Context(), g, cmd.OutOrStdout(), f)
 		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.dir, "dir", "", "repository or project directory (default: current directory)")
 	fl.StringSliceVar(&f.files, "file", nil, "target rule file(s) relative to repo root, e.g. CLAUDE.md, AGENTS.md, .cursor/rules/quipu.mdc (repeatable)")
-	fl.StringVar(&f.include, "include", rulesync.DefaultInclude, "active memories to include: comma-separated human, pinned, agent, all")
+	fl.StringVar(&f.include, "include", rulesync.DefaultInclude, "active memories to include: comma-separated human, pinned, agent, all (without this flag, team projects with inject_trust=human include only human)")
 	fl.StringVar(&f.project, "project", "", "explicit project ID or name (overrides binding resolution)")
 	fl.BoolVar(&f.allowPersonal, "allow-personal", false, "allow syncing a personal project into repository rule files")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "preview changes without writing files")
@@ -140,6 +146,14 @@ func runSyncRules(ctx context.Context, g *globalFlags, out io.Writer, f syncRule
 		if f.dryRun && fr.Changed && fr.Block != "" {
 			fmt.Fprintf(out, "\n%s\n\n", fr.Block)
 		}
+	}
+	if rep.SettingsError != "" {
+		fmt.Fprintf(out, "note: could not read the project's inject_trust setting, assumed human: %s\n", rep.SettingsError)
+	}
+	if n := rep.ExcludedUnconfirmedPinned; n > 0 {
+		fmt.Fprintf(out, "note: left out %d pinned memor%s nobody has confirmed: %s\n"+
+			"      Mark as verified in the Web UI to include, or pass --include human,pinned to write unconfirmed ones.\n",
+			n, pluralY(n), strings.Join(rep.ExcludedUnconfirmedPinnedIDs, ", "))
 	}
 	if f.check && rep.Outdated {
 		return &exitError{code: 1, msg: "rule files are out of date; run `quipu sync rules` to update"}

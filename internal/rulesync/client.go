@@ -118,6 +118,21 @@ func (c *Client) ListActiveMemories(ctx context.Context, projectID string) ([]*d
 	return all, nil
 }
 
+// InjectTrust returns a project's effective inject_trust setting from
+// GET /v1/projects/{id}/settings.
+func (c *Client) InjectTrust(ctx context.Context, projectID string) (string, error) {
+	var resp struct {
+		InjectTrust string `json:"inject_trust"`
+	}
+	if err := c.getJSON(ctx, "/v1/projects/"+url.PathEscape(projectID)+"/settings", &resp); err != nil {
+		return "", err
+	}
+	if resp.InjectTrust == "" {
+		return "", errors.New("the server did not report inject_trust")
+	}
+	return resp.InjectTrust, nil
+}
+
 // SecretError is returned when internal/secrets detects a secret in memory
 // content or the rendered managed block. No files are written.
 type SecretError struct {
@@ -138,10 +153,12 @@ func (e *SecretError) Error() string {
 
 // Options configures Sync.
 type Options struct {
-	Dir           string
-	Files         []string // explicit targets; when empty, existing DefaultFiles are updated
-	ProjectRef    string   // optional explicit project ID or name
-	Include       string   // default DefaultInclude ("human,pinned")
+	Dir        string
+	Files      []string // explicit targets; when empty, existing DefaultFiles are updated
+	ProjectRef string   // optional explicit project ID or name
+	// Include is an --include specification, honoured as given. Empty selects
+	// the default for the project (see defaultSelection).
+	Include       string
 	AllowPersonal bool
 	DryRun        bool
 	Check         bool
@@ -185,26 +202,47 @@ type Report struct {
 	Outdated      bool         `json:"outdated"`
 	DryRun        bool         `json:"dry_run,omitempty"`
 	Check         bool         `json:"check,omitempty"`
+	// ExcludedUnconfirmedPinned counts the pinned memories nobody has
+	// confirmed that the default selection left out, and
+	// ExcludedUnconfirmedPinnedIDs lists them.
+	ExcludedUnconfirmedPinned    int      `json:"excluded_unconfirmed_pinned,omitempty"`
+	ExcludedUnconfirmedPinnedIDs []string `json:"excluded_unconfirmed_pinned_ids,omitempty"`
+	// SettingsError says why the project's inject_trust could not be read, in
+	// which case only human-confirmed memories were selected.
+	SettingsError string `json:"settings_error,omitempty"`
+}
+
+// defaultSelection is the selection used when no --include is given:
+// DefaultInclude, except that a team project injects unconfirmed memories
+// only with inject_trust=any, and rule files follow it. A setting that
+// cannot be read counts as human; the error is returned for reporting.
+func defaultSelection(ctx context.Context, client *Client, p *domain.Project) (spec string, settingsErr error) {
+	if p.Kind == domain.ProjectPersonal {
+		return DefaultInclude, nil
+	}
+	trust, err := client.InjectTrust(ctx, p.ID)
+	if err == nil && trust == "any" {
+		return DefaultInclude, nil
+	}
+	return "human", err
 }
 
 // Sync resolves the project for opts.Dir against client, fetches its active
 // memories, filters and renders the managed block, scans for secrets, and
 // updates (or checks / dry-runs) the target rule files.
 func Sync(ctx context.Context, client *Client, opts Options) (*Report, error) {
-	inc, err := ParseInclude(opts.Include)
-	if err != nil {
-		return nil, err
-	}
+	// An invalid --include fails before anything else happens.
 	incLabel := strings.TrimSpace(opts.Include)
-	if incLabel == "" {
-		incLabel = DefaultInclude
+	if _, err := ParseInclude(incLabel); err != nil {
+		return nil, err
 	}
 	dir := opts.Dir
 	if dir == "" {
-		dir, err = os.Getwd()
+		wd, err := os.Getwd()
 		if err != nil {
 			return nil, err
 		}
+		dir = wd
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
@@ -248,7 +286,26 @@ func Sync(ctx context.Context, client *Client, opts Options) (*Report, error) {
 	if nowFn == nil {
 		nowFn = domain.Now
 	}
-	selected := SelectMemories(rawMems, inc, repo, nowFn())
+	now := nowFn()
+
+	var settingsErr error
+	explicit := incLabel != ""
+	if !explicit {
+		incLabel, settingsErr = defaultSelection(ctx, client, pa.Project)
+	}
+	inc, err := ParseInclude(incLabel)
+	if err != nil {
+		return nil, err
+	}
+	selected := SelectMemories(rawMems, inc, repo, now)
+	var leftOut []string
+	if !explicit && !inc.Pinned {
+		for _, m := range SelectMemories(rawMems, IncludeFilter{Pinned: true}, repo, now) {
+			if !inc.Match(m) {
+				leftOut = append(leftOut, m.ID)
+			}
+		}
+	}
 	block, err := RenderBlock(pa.Project.ID, selected)
 	if err != nil {
 		return nil, err
@@ -273,6 +330,12 @@ func Sync(ctx context.Context, client *Client, opts Options) (*Report, error) {
 		MemoryIDs:     memIDs,
 		DryRun:        opts.DryRun,
 		Check:         opts.Check,
+
+		ExcludedUnconfirmedPinned:    len(leftOut),
+		ExcludedUnconfirmedPinnedIDs: leftOut,
+	}
+	if settingsErr != nil {
+		rep.SettingsError = settingsErr.Error()
 	}
 
 	type plannedWrite struct {
