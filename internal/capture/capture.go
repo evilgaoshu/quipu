@@ -243,6 +243,15 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 		default:
 			role = "assistant"
 		}
+		if role == "tool" {
+			var keep bool
+			content, keep = applyToolCapturePolicy(s.cfg.Tools, m, content)
+			if !keep {
+				continue
+			}
+		} else {
+			content = capMessageTokens(content, s.cfg.ChunkTokens)
+		}
 		evs = append(evs, store.SessionEvent{Role: role, Content: content, Tokens: tokens.Estimate(content), CreatedAt: now})
 	}
 	skills := sanitizeSkills(f.Skills, now, s.cfg.Retain != config.RetainNone)
@@ -369,6 +378,49 @@ func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, 
 		msgs = append(msgs, harness.Message{Role: "assistant", Content: domain.TruncateRunes(r, harness.MaxMessageChars)})
 	}
 	return Fragment{Messages: msgs}
+}
+
+// capMessageTokens shortens a message that would not fit one extraction call.
+// MaxMessageChars is about 4k tokens of English but 16k of CJK, more than the
+// default chunk, and an oversized call fails for good on small-context models.
+// The floor keeps everything the former 4000-character cap kept.
+func capMessageTokens(content string, chunkTokens int) string {
+	if chunkTokens <= 0 {
+		chunkTokens = 12000
+	}
+	limit := max(chunkTokens, 4000)
+	if tokens.Estimate(content) <= limit {
+		return content
+	}
+	cjk, other := 0, 0
+	for i, r := range content {
+		if tokens.IsCJK(r) {
+			cjk++
+		} else {
+			other++
+		}
+		if cjk+(other+3)/4 > limit {
+			return content[:i] + " …[truncated]"
+		}
+	}
+	return content
+}
+
+func applyToolCapturePolicy(mode string, m harness.Message, content string) (string, bool) {
+	switch mode {
+	case config.CaptureToolsNone:
+		return "", false
+	case config.CaptureToolsEssential:
+		isResult := m.ToolKind == "result" || (m.ToolKind == "" && strings.HasPrefix(content, "[tool result]"))
+		if isResult && m.ToolError != nil && !*m.ToolError {
+			return "", false
+		}
+		// Keep tool calls, failed results, and unknown-outcome results
+		// (falling back to truncated head+tail when outcome is unknown).
+		return harness.TruncateTool(content), true
+	default: // CaptureToolsTruncated or empty
+		return harness.TruncateTool(content), true
+	}
 }
 
 // sanitizeSkills validates and redacts skill events. Arguments are user text
