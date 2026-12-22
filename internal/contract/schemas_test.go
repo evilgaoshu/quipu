@@ -17,6 +17,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/api/projects"
 	"github.com/evilgaoshu/quipu/internal/api/reviews"
 	searchapi "github.com/evilgaoshu/quipu/internal/api/search"
+	sessionsapi "github.com/evilgaoshu/quipu/internal/api/sessions"
 	"github.com/evilgaoshu/quipu/internal/api/settings"
 	"github.com/evilgaoshu/quipu/internal/api/teams"
 	"github.com/evilgaoshu/quipu/internal/api/users"
@@ -29,6 +30,7 @@ import (
 	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/search"
 	"github.com/evilgaoshu/quipu/internal/service"
+	"github.com/evilgaoshu/quipu/internal/sessions"
 	"github.com/evilgaoshu/quipu/internal/store"
 )
 
@@ -132,23 +134,34 @@ var schemaTypes = map[string]any{
 	"ProviderTest":   settings.TestRequest{},
 
 	// hooks and sessions
-	"TranscriptStats":       harness.TranscriptStats{},
-	"HookClientResponse":    hooks.ClientResponse{},
-	"ExtractClaimRequest":   extract.ClaimInput{},
-	"ExtractClaimWork":      extract.ClaimResult{},
-	"ExtractClaimResponse":  hooks.ExtractClaimResponse{},
-	"ExtractSubmitRequest":  extract.SubmitInput{},
-	"ExtractSubmitResponse": extract.SubmitResult{},
-	"Session":               hooks.SessionView{},
-	"SessionDetail":         hooks.SessionDetail{},
-	"SessionEventStats":     store.SessionEventStats{},
-	"SessionEvent":          store.SessionEvent{},
-	"Injection":             hooks.InjectionView{},
-	"InjectedMemory":        hooks.InjectedMemoryView{},
-	"InjectionHit":          store.InjectionHit{},
-	"LastExtraction":        store.LastExtraction{},
-	"ExtractionRun":         store.ExtractionRun{},
-	"ExtractionOutcome":     extract.Outcome{},
+	"TranscriptStats":           harness.TranscriptStats{},
+	"HookClientResponse":        hooks.ClientResponse{},
+	"ExtractClaimRequest":       extract.ClaimInput{},
+	"ExtractClaimWork":          extract.ClaimResult{},
+	"ExtractClaimResponse":      hooks.ExtractClaimResponse{},
+	"ExtractSubmitRequest":      extract.SubmitInput{},
+	"ExtractSubmitResponse":     extract.SubmitResult{},
+	"Session":                   hooks.SessionView{},
+	"SessionDetail":             hooks.SessionDetail{},
+	"SessionSearchRequest":      sessionsapi.SearchRequest{},
+	"SessionSearchResponse":     sessions.SearchResult{},
+	"SessionSearchHit":          sessions.SearchHit{},
+	"SessionSummary":            sessions.Summary{},
+	"SessionSummaryDecision":    store.SessionSummaryDecision{},
+	"SessionSummaryPitfall":     store.SessionSummaryPitfall{},
+	"SessionSkillSummary":       sessions.Skill{},
+	"SessionSummaryUpdate":      sessions.UpdateSummaryInput{},
+	"SessionTranscriptResponse": sessions.TranscriptSearchResult{},
+	"SessionTranscriptMatch":    sessions.TranscriptMatch{},
+	"SessionTranscriptEntry":    sessions.TranscriptEntry{},
+	"SessionEventStats":         store.SessionEventStats{},
+	"SessionEvent":              store.SessionEvent{},
+	"Injection":                 hooks.InjectionView{},
+	"InjectedMemory":            hooks.InjectedMemoryView{},
+	"InjectionHit":              store.InjectionHit{},
+	"LastExtraction":            store.LastExtraction{},
+	"ExtractionRun":             store.ExtractionRun{},
+	"ExtractionOutcome":         extract.Outcome{},
 
 	// relations
 	"Relation":       service.RelationView{},

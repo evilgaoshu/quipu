@@ -356,3 +356,125 @@ func TestSessionSummarySharingAndGuards(t *testing.T) {
 		t.Fatalf("summary updated after a project change: %+v", get())
 	}
 }
+
+func TestSessionSummaryHelpersConfirmRecordsAndFilters(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	user, proj, ag, sess := seedSummaryFixture(t, st)
+	markShareable(t, st, sess.ID, proj.ID)
+
+	t1 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	if _, err := st.DB().ExecContext(ctx, `UPDATE sessions SET repo = ?, branch = ?, started_at = ? WHERE id = ?`,
+		"github.com/evilgaoshu/quipu", "main", ts(t1), sess.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := st.UpsertSessionSummary(ctx, &SessionSummary{
+		SessionID:   sess.ID,
+		UserID:      user.ID,
+		ProjectID:   proj.ID,
+		Title:       "Investigate FTS5 ranking",
+		Status:      SummaryStatusDone,
+		Body:        SessionSummaryBody{Goal: "Tune BM25"},
+		ThroughSeq:  4,
+		PoisonFlags: []string{"override_ignore_previous"},
+		CreatedAt:   t1,
+		UpdatedAt:   t1,
+	})
+	if err != nil || !ok {
+		t.Fatalf("upsert: ok=%v err=%v", ok, err)
+	}
+
+	// ConfirmSessionSummary sets confirmed_at without touching edited_at.
+	confirmAt := t1.Add(time.Hour)
+	if err := st.ConfirmSessionSummary(ctx, sess.ID, confirmAt); err != nil {
+		t.Fatalf("ConfirmSessionSummary: %v", err)
+	}
+	got, err := st.GetSessionSummary(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfirmedAt == nil || !got.ConfirmedAt.Equal(confirmAt) {
+		t.Fatalf("ConfirmedAt = %v, want %v", got.ConfirmedAt, confirmAt)
+	}
+	if got.EditedAt != nil {
+		t.Fatalf("ConfirmSessionSummary must not set EditedAt, got %v", got.EditedAt)
+	}
+	if err := st.ConfirmSessionSummary(ctx, "missing-session", confirmAt); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("ConfirmSessionSummary missing = %v, want ErrNotFound", err)
+	}
+
+	// GetSessionSummaryRecords returns joined session + agent owner metadata.
+	recs, err := st.GetSessionSummaryRecords(ctx, []string{sess.ID, "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := recs[sess.ID]
+	if rec == nil || rec.AgentID != ag.ID || rec.OwnerUserID != user.ID || rec.Repo != "github.com/evilgaoshu/quipu" || rec.Branch != "main" {
+		t.Fatalf("unexpected record: %+v", rec)
+	}
+	if !rec.StartedAt.Equal(t1) {
+		t.Fatalf("StartedAt = %v, want %v", rec.StartedAt, t1)
+	}
+
+	// Search filters: AllUserSummaries, Repo (full URL, org/repo, suffix), Since, Until.
+	sinceOK := t1.Add(-time.Minute)
+	untilOK := t1.Add(time.Minute)
+	sinceLate := t1.Add(time.Minute)
+	untilEarly := t1.Add(-time.Minute)
+
+	for _, repo := range []string{"https://github.com/evilgaoshu/quipu.git", "evilgaoshu/quipu", "quipu"} {
+		hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+			UserID:           user.ID,
+			AllUserSummaries: true,
+			Repo:             repo,
+			Since:            &sinceOK,
+			Until:            &untilOK,
+		})
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("SearchSessionSummaries(repo=%q) = %+v, err=%v", repo, hits, err)
+		}
+	}
+	for _, badRepo := range []string{"other-quipu", "ipu", "github.com/other/repo"} {
+		hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+			UserID:           user.ID,
+			AllUserSummaries: true,
+			Repo:             badRepo,
+		})
+		if err != nil || len(hits) != 0 {
+			t.Fatalf("SearchSessionSummaries(badRepo=%q) = %+v, err=%v", badRepo, hits, err)
+		}
+	}
+	if hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+		UserID: user.ID, AllUserSummaries: true, Since: &sinceLate,
+	}); err != nil || len(hits) != 0 {
+		t.Fatalf("Since filter failed: %+v err=%v", hits, err)
+	}
+	if hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+		UserID: user.ID, AllUserSummaries: true, Until: &untilEarly,
+	}); err != nil || len(hits) != 0 {
+		t.Fatalf("Until filter failed: %+v err=%v", hits, err)
+	}
+
+	// Non-empty repo filters that normalize to "" must not match repo-less sessions.
+	emptyRepoSess, err := st.UpsertHarnessSession(ctx, &HarnessSession{
+		ID: domain.NewID(), AgentID: ag.ID, Harness: "claude-code", ExternalID: "ext-empty-repo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.UpsertSessionSummary(ctx, &SessionSummary{
+		SessionID: emptyRepoSess.ID, UserID: user.ID, ProjectID: proj.ID,
+		Title: "FTS5 repo-less note", Status: SummaryStatusDone, ThroughSeq: 1, CreatedAt: t1, UpdatedAt: t1,
+	}); err != nil || !ok {
+		t.Fatalf("upsert empty-repo summary: ok=%v err=%v", ok, err)
+	}
+	for _, junkRepo := range []string{"/", ".git", "https://"} {
+		hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+			UserID: user.ID, AllUserSummaries: true, Repo: junkRepo,
+		})
+		if err != nil || len(hits) != 0 {
+			t.Fatalf("junk repo filter %q matched %+v, err=%v", junkRepo, hits, err)
+		}
+	}
+}
