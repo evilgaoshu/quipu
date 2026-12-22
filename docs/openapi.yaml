@@ -3412,6 +3412,9 @@ components:
         extract_client_pending:
           type: boolean
           description: "Experimental (may change in 1.x). True when the server expects the client's local harness worker to extract pending fragments."
+        context_stored:
+          type: boolean
+          description: "Experimental (may change in 1.x). True when the rule file snapshots in this request were stored."
         injected: {type: integer}
         server_ms: {type: integer}
     ExtractClaimRequest:
