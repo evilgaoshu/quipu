@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../api/client'
 import { agents as api } from '../api/endpoints'
 import { qk, useDemo } from '../api/queries'
-import { PERMS, type Agent, type APIKey, type CreatedKey, type GrantEntry, type Perm } from '../api/types'
+import { OPT_IN_PERMS, PERMS, type Agent, type APIKey, type CreatedKey, type GrantEntry, type Perm } from '../api/types'
 import { ConfirmDialog, Modal } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { Badge, CopyButton, Empty, ErrorState, Field, Loading, PageHeader, Section, Time } from '../components/ui'
@@ -321,8 +321,10 @@ function KeysSection({ agent }: { agent: Agent }) {
 
 type Matrix = Record<string, Set<string>>
 
+const COLUMNS: readonly Perm[] = [...PERMS, ...OPT_IN_PERMS]
+
 function isKnownPerm(p: string): p is Perm {
-  return (PERMS as readonly string[]).includes(p)
+  return (COLUMNS as readonly string[]).includes(p)
 }
 
 function toMatrix(grants: GrantEntry[]): Matrix {
@@ -364,7 +366,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
         .map(([project_id, perms]) => ({
           project_id,
           perms: [
-            ...PERMS.filter((p) => perms.has(p)),
+            ...COLUMNS.filter((p) => perms.has(p)),
             ...[...perms].filter((p) => !isKnownPerm(p)).sort(),
           ] as Perm[],
         }))
@@ -389,8 +391,8 @@ function GrantsSection({ agent }: { agent: Agent }) {
   }
   function toggleAll(projectId: string, on: boolean) {
     setMatrix((m) => {
-      const extra = [...(m[projectId] ?? [])].filter((p) => !isKnownPerm(p))
-      return { ...m, [projectId]: new Set(on ? [...PERMS, ...extra] : extra) }
+      // "All" never adds opt-in permissions, but clearing it revokes everything.
+      return { ...m, [projectId]: new Set(on ? [...(m[projectId] ?? []), ...PERMS] : []) }
     })
   }
 
@@ -423,7 +425,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
             <thead>
               <tr>
                 <th scope="col">{t('grants.project')}</th>
-                {PERMS.map((p) => (
+                {COLUMNS.map((p) => (
                   <th scope="col" key={p} className="center" title={t(`perm.${p}.help`)}>
                     <span>{t(`perm.${p}`)}</span>
                     <span className="th-help">{t(`perm.${p}.help`)}</span>
@@ -454,7 +456,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
                         )
                       })()}
                     </th>
-                    {PERMS.map((p) => (
+                    {COLUMNS.map((p) => (
                       <td key={p} className="center">
                         <input
                           type="checkbox"
@@ -471,7 +473,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
                         className="matrix-check"
                         checked={all}
                         ref={(el) => {
-                          if (el) el.indeterminate = !all && PERMS.some((p) => set.has(p))
+                          if (el) el.indeterminate = !all && set.size > 0
                         }}
                         onChange={(e) => toggleAll(proj.id, e.target.checked)}
                         aria-label={t('grants.allInProject', { project: proj.name })}

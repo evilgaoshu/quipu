@@ -401,3 +401,13 @@ func TestReadRepoRuleMemoryIDs(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestProjectAccessIgnoresUnknownPerms(t *testing.T) {
+	var pa ProjectAccess
+	if err := json.Unmarshal([]byte(`{"project":{"id":"01P","name":"p"},"perms":["read","teleport","write"],"can_manage":true}`), &pa); err != nil {
+		t.Fatal(err)
+	}
+	if pa.Perms != domain.PermRead|domain.PermWrite || !pa.CanManage || pa.Project == nil || pa.Project.ID != "01P" {
+		t.Fatalf("decoded = %+v", pa)
+	}
+}

@@ -183,7 +183,9 @@ export interface ErrorBody {
 // ---- permissions & projects ----------------------------------------------
 
 export const PERMS = ['read', 'inject', 'write', 'update', 'delete'] as const
-export type Perm = (typeof PERMS)[number]
+/** Opt-in permissions: never part of "all", granted one by one. */
+export const OPT_IN_PERMS = ['sessions'] as const
+export type Perm = (typeof PERMS)[number] | (typeof OPT_IN_PERMS)[number]
 
 export type ProjectKind = 'personal' | 'team'
 

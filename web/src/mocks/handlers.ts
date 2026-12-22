@@ -649,7 +649,7 @@ export function createHandlers(ctx: Ctx) {
         .filter((g) => g.perms.length > 0)
         .map((g): Grant => {
           const role = project(g.project_id)!.perms
-          return { agent_id: id, project_id: g.project_id, perms: g.perms, effective: g.perms.filter((p) => role.includes(p)), created_at: now, updated_at: now }
+          return { agent_id: id, project_id: g.project_id, perms: g.perms, effective: g.perms.filter((p) => p === 'sessions' || role.includes(p)), created_at: now, updated_at: now }
         })
       return HttpResponse.json({ items: db.grants[id] })
     })),

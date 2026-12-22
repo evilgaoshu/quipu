@@ -96,6 +96,19 @@ func ParsePerms(names []string) (Perm, error) {
 	return p, nil
 }
 
+// KnownPerms is the lenient counterpart of ParsePerms for clients decoding
+// server responses: names this version does not know (added by a newer
+// server) are ignored instead of failing the whole response.
+func KnownPerms(names []string) Perm {
+	var p Perm
+	for _, n := range names {
+		if b, err := ParsePerms([]string{n}); err == nil {
+			p |= b
+		}
+	}
+	return p
+}
+
 // ParsePermList parses a comma-separated list such as "read,inject".
 func ParsePermList(s string) (Perm, error) { return ParsePerms(strings.Split(s, ",")) }
 

@@ -2598,7 +2598,7 @@ components:
       description: RFC 3339, UTC, millisecond precision.
     Perms:
       type: array
-      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete, `sessions` (Experimental; no effect until session search is available) read session summaries of the same user's other agents in the same project.
+      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete, `sessions` (Experimental; no effect until session search is available) read session summaries of the same user's other agents in the same project. `sessions` appears in grants only; project responses never list it.
       items: {type: string, enum: [read, inject, write, update, delete, sessions]}
     MemoryKind: {type: string, enum: [fact, preference, decision, procedure, note]}
     MemoryMode:

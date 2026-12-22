@@ -72,7 +72,7 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}` |
+| GET | `/v1/projects` | 当前主体可见的 project（含已归档）：`{"items":[ProjectAccess]}`。`perms` 不列出 `sessions`（旧客户端不认识它会解析失败），是否授予看 `/v1/agents/{id}/grants` |
 | POST | `/v1/projects` | 仅用户。`{"name","kind?":"personal","team_id?","description?","bindings?":[Binding 请求]}` → 201 ProjectAccess。同一属主下未归档项目名唯一（不区分大小写），重名 409。`kind=team` 需要 `team_id` 且调用者是该团队 owner/admin（否则 403；看不到的团队 404） |
 | GET | `/v1/projects/{id}` | ProjectAccess |
 | PATCH | `/v1/projects/{id}` | 需管理权。`{"name?","description?"}` → ProjectAccess。**归档的 project 也可以 PATCH**（名称、描述属于元数据） |
