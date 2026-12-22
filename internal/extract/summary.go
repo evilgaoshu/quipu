@@ -3,6 +3,7 @@ package extract
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -74,25 +75,26 @@ func ParseExtraction(s string) (*ParseOutput, error) {
 		return nil, &parseError{msg: "empty reply", body: s}
 	}
 	if !strings.HasPrefix(t, "{") {
-		i, j := strings.Index(t, "{"), strings.LastIndex(t, "}")
-		if i < 0 || j <= i {
+		i := strings.Index(t, "{")
+		if i < 0 {
 			return nil, &parseError{msg: "no JSON object", body: s}
 		}
-		t = t[i : j+1]
+		t = t[i:]
 	}
-	var raw struct {
-		Memories *[]Proposal     `json:"memories"`
-		Session  json.RawMessage `json:"session"`
-	}
-	if err := json.Unmarshal([]byte(t), &raw); err != nil {
+	memories, session, err := decodeEnvelope(t)
+	if memories == nil {
+		if err == nil {
+			err = errors.New(`missing "memories"`)
+		}
 		return nil, &parseError{msg: err.Error(), body: s}
 	}
-	if raw.Memories == nil {
-		return nil, &parseError{msg: `missing "memories"`, body: s}
+	out := &ParseOutput{Memories: *memories}
+	if err != nil {
+		out.SessionErr = "invalid session summary: " + domain.TruncateRunes(err.Error(), 160)
+		return out, nil
 	}
-	out := &ParseOutput{Memories: *raw.Memories}
 
-	sraw := bytes.TrimSpace(raw.Session)
+	sraw := bytes.TrimSpace(session)
 	if len(sraw) == 0 || bytes.Equal(sraw, []byte("null")) {
 		out.SessionErr = "missing session summary"
 		return out, nil
@@ -108,6 +110,63 @@ func ParseExtraction(s string) (*ParseOutput, error) {
 	}
 	out.Session = &draft
 	return out, nil
+}
+
+// decodeEnvelope reads the reply key by key, so that a syntax error or a cut in
+// "session", which follows "memories", does not discard complete memories. A
+// non-nil err together with non-nil memories means only what followed is lost.
+func decodeEnvelope(t string) (memories *[]Proposal, session json.RawMessage, err error) {
+	dec := json.NewDecoder(strings.NewReader(t))
+	if _, err := dec.Token(); err != nil {
+		return nil, nil, err
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return memories, nil, err
+		}
+		switch key {
+		case "memories":
+			var m *[]Proposal
+			if err := dec.Decode(&m); err != nil {
+				return nil, nil, err
+			}
+			memories = m
+		case "session":
+			if err := dec.Decode(&session); err != nil {
+				return memories, nil, err
+			}
+		default:
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return memories, nil, err
+			}
+		}
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return memories, nil, err
+	}
+	return memories, session, nil
+}
+
+// summaryWritable reports whether automatic extraction may replace s: not after
+// a human edit, nor while a flagged summary waits for its owner, whose content
+// the model has not seen and would drop.
+func summaryWritable(s *store.SessionSummary) bool {
+	return s == nil || (s.EditedAt == nil && (!s.Poisoned() || s.ConfirmedAt != nil))
+}
+
+// dropsContent reports whether a reply with nothing but a title or status would
+// replace a summary that has content.
+func dropsContent(d *SessionSummaryDraft, cur *store.SessionSummary) bool {
+	if cur == nil {
+		return false
+	}
+	bare := *d
+	bare.Title = ""
+	b := cur.Body
+	return isDraftEmpty(&bare) && (b.Goal != "" || b.Outcome != "" ||
+		len(b.Decisions)+len(b.Pitfalls)+len(b.Files)+len(b.OpenItems) > 0)
 }
 
 func isDraftEmpty(d *SessionSummaryDraft) bool {
@@ -126,7 +185,7 @@ func isDraftEmpty(d *SessionSummaryDraft) bool {
 // summaries are omitted so edits are untouched and flagged text is never
 // re-injected into the LLM prompt.
 func renderCurrentSummary(s *store.SessionSummary) string {
-	if s == nil || s.EditedAt != nil || (s.Poisoned() && s.ConfirmedAt == nil) {
+	if s == nil || !summaryWritable(s) {
 		return "(none)"
 	}
 	payload := SessionSummaryDraft{

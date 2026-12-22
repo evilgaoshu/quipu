@@ -228,7 +228,7 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			return nil, err
 		}
 	}
-	summaryEditable := summaryAllowed && (existingSummary == nil || existingSummary.EditedAt == nil)
+	summaryEditable := summaryAllowed && summaryWritable(existingSummary)
 	currentSummary := existingSummary
 
 	system, template := Prompt()
@@ -261,6 +261,9 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			outcomes = append(outcomes, x.apply(ctx, p, sess, targets, pr, chunkAt))
 		}
 		if summaryEditable {
+			if parsed.SessionErr == "" && dropsContent(parsed.Session, currentSummary) {
+				parsed.SessionErr = "session summary has no content; kept the previous one"
+			}
 			if parsed.SessionErr != "" {
 				summaryNotes = append(summaryNotes, fmt.Sprintf("chunk %d: %s", run.Chunks, parsed.SessionErr))
 				x.log.Warn("session summary skipped", "session", sess.ID, "chunk", run.Chunks, "reason", parsed.SessionErr)
@@ -279,6 +282,8 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 					}
 					pendingSummary = sum
 					currentSummary = sum
+					// Keep a flagged summary as it is for its owner to judge.
+					summaryEditable = summaryWritable(sum)
 				}
 			}
 		}

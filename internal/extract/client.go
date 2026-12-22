@@ -418,7 +418,10 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 		} else if err != nil {
 			return nil, err
 		}
-		if existingSummary == nil || existingSummary.EditedAt == nil {
+		if summaryWritable(existingSummary) {
+			if parsed.SessionErr == "" && dropsContent(parsed.Session, existingSummary) {
+				parsed.SessionErr = "session summary has no content; kept the previous one"
+			}
 			if parsed.SessionErr != "" {
 				run.Error = formatSummaryNotes([]string{parsed.SessionErr})
 				x.log.Warn("client session summary skipped", "session", sess.ID, "lease", lease.ID, "reason", parsed.SessionErr)

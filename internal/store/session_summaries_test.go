@@ -34,11 +34,35 @@ func seedSummaryFixture(t *testing.T, st *Store) (user *domain.User, proj *domai
 	return user, proj, ag, sess
 }
 
+// markShareable gives sess the project and the meta of a session whose context
+// matched the project's bindings.
+func markShareable(t *testing.T, st *Store, sessID, projID string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.SetSessionProjects(ctx, sessID, projID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PatchSessionMeta(ctx, sessID, map[string]any{MetaContextChecked: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ftsRows counts index rows directly: SearchSessionSummaries joins the table
+// and would hide rows a broken delete trigger left behind.
+func ftsRows(t *testing.T, st *Store, match string) (n int) {
+	t.Helper()
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM session_summaries_fts WHERE session_summaries_fts MATCH ?`, match).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestSessionSummaryCRUDAndFTS(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	user, proj, ag, sess := seedSummaryFixture(t, st)
 	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	markShareable(t, st, sess.ID, proj.ID)
 
 	s := &SessionSummary{
 		SessionID: sess.ID,
@@ -185,6 +209,9 @@ func TestSessionSummaryCRUDAndFTS(t *testing.T) {
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("deleted summary remained in FTS: %+v err=%v", hits, err)
 	}
+	if n := ftsRows(t, st, "sqlite"); n != 0 {
+		t.Fatalf("delete left %d index rows", n)
+	}
 }
 
 func TestSessionSummaryCascadeOnSessionDelete(t *testing.T) {
@@ -198,6 +225,9 @@ func TestSessionSummaryCascadeOnSessionDelete(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("insert: ok=%v err=%v", ok, err)
 	}
+	if n := ftsRows(t, st, "cascade"); n != 1 {
+		t.Fatalf("index rows before delete = %d, want 1", n)
+	}
 	if _, err := st.DB().ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sess.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +239,70 @@ func TestSessionSummaryCascadeOnSessionDelete(t *testing.T) {
 	})
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("expected FTS delete trigger on cascade, got %+v err=%v", hits, err)
+	}
+	if n := ftsRows(t, st, "cascade"); n != 0 {
+		t.Fatalf("cascade left %d index rows", n)
+	}
+}
+
+func TestSessionSummarySharingAndGuards(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	user, proj, _, sess := seedSummaryFixture(t, st)
+	put := func(title string, seq int64, flags ...string) bool {
+		t.Helper()
+		ok, err := st.UpsertSessionSummary(ctx, &SessionSummary{SessionID: sess.ID, UserID: user.ID, ProjectID: proj.ID,
+			Title: title, ThroughSeq: seq, PoisonFlags: flags, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	get := func() *SessionSummary {
+		t.Helper()
+		s, err := st.GetSessionSummary(ctx, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	visible := func() bool {
+		t.Helper()
+		hits, err := st.SearchSessionSummaries(ctx, "migration", SessionSummarySearchFilter{UserID: user.ID, ProjectIDs: []string{proj.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(hits) > 0
+	}
+
+	// Without the context check the caller cannot make a summary shared.
+	if !put("migration one", 1) || get().Shared || visible() {
+		t.Fatalf("unchecked session was shared: %+v", get())
+	}
+	markShareable(t, st, sess.ID, proj.ID)
+	if !put("migration two", 2) || !get().Shared || !visible() {
+		t.Fatalf("matching session is not shared: %+v", get())
+	}
+	if err := st.UnshareSessionSummary(ctx, sess.ID); err != nil || visible() {
+		t.Fatalf("still visible after unshare: %v", err)
+	}
+
+	// A flagged summary is kept until its owner confirms it.
+	if !put("migration flagged", 3, "auth_disable_security") || put("migration later", 4) || get().Title != "migration flagged" {
+		t.Fatalf("flagged summary was overwritten: %+v", get())
+	}
+	if _, err := st.DB().ExecContext(ctx, `UPDATE session_summaries SET confirmed_at = ? WHERE session_id = ?`, ts(domain.Now()), sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !put("migration later", 4) {
+		t.Fatal("confirmed summary cannot be updated")
+	}
+
+	// After a project change nothing is written, whatever the current project.
+	if err := st.PatchSessionMeta(ctx, sess.ID, map[string]any{MetaProjectChanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if put("migration mixed", 5) || get().Title != "migration later" {
+		t.Fatalf("summary updated after a project change: %+v", get())
 	}
 }

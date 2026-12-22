@@ -150,8 +150,23 @@ func TestParseExtraction(t *testing.T) {
 		}
 	}
 
+	// So must a syntax error or a cut after complete memories.
+	for _, raw := range []string{
+		`{"memories":[{"op":"add","content":"x"}],"session":{"title":"t",}}`,
+		`{"memories":[{"op":"add","content":"x"}],"session":{"title":"cut he`,
+		`{"memories":[{"op":"add","content":"x"}],"session":`,
+		`{"memories":[{"op":"add","content":"x"}],`,
+		`{"memories":[{"op":"add","content":"x"}]`,
+		"Here it is: " + `{"memories":[{"op":"add","content":"x"}],"session":{"title":"cut`,
+	} {
+		res, err := ParseExtraction(raw)
+		if err != nil || len(res.Memories) != 1 || res.Session != nil || res.SessionErr == "" {
+			t.Errorf("ParseExtraction(%q) = %+v, %v; want the memory and a SessionErr", raw, res, err)
+		}
+	}
+
 	// Missing memories / invalid JSON still fails.
-	for _, fatal := range []string{"", "not json", `{"session":{"title":"only summary"}}`, `{"memories":[}`} {
+	for _, fatal := range []string{"", "not json", `{"session":{"title":"only summary"}}`, `{"memories":[}`, `{"memories":[{"op":"add","content":"cut`, `{"memories":null}`, `{"memories":"x"}`} {
 		if _, err := ParseExtraction(fatal); err == nil {
 			t.Errorf("ParseExtraction(%q) should fail", fatal)
 		}
@@ -373,6 +388,9 @@ func TestExtractSummarySecurityBoundsAndEditedGuard(t *testing.T) {
 	if !strings.Contains(llm.calls[1].Messages[0].Content, "<current_summary>\n(none)\n</current_summary>") {
 		t.Fatalf("unconfirmed poisoned summary was fed back into LLM prompt")
 	}
+	if kept, err := env.st.GetSessionSummary(env.ctx, sess.ID); err != nil || !kept.Poisoned() || kept.Title != sum.Title {
+		t.Fatalf("flagged summary was not kept for its owner: %+v err=%v", kept, err)
+	}
 
 	// Human edit blocks subsequent automatic overwrite.
 	edited, err := env.st.GetSessionSummary(env.ctx, sess.ID)
@@ -517,5 +535,128 @@ func TestClientExtractionSummary(t *testing.T) {
 	sum2, err := env.st.GetSessionSummary(env.ctx, sess.ID)
 	if err != nil || sum2.Title != "Client summary v1" {
 		t.Fatalf("existing client summary lost: %+v err=%v", sum2, err)
+	}
+}
+
+// touch simulates a hook call from repo/cwd.
+func (e *summaryEnv) touch(t *testing.T, ext, repo, cwd string) *store.HarnessSession {
+	t.Helper()
+	sess, err := e.cs.Touch(e.ctx, e.agentP, capture.TouchInput{Harness: "claude-code", ExternalID: ext, Repo: repo, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+func (e *summaryEnv) summarize(t *testing.T, ext *Extractor, llm *seqLLM, sessID, title string) *store.SessionSummary {
+	t.Helper()
+	if _, err := e.st.AppendSessionEvents(e.ctx, sessID, []store.SessionEvent{{Role: "user", Content: "work on " + title, Tokens: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	llm.replies = append(llm.replies, `{"memories":[],"session":{"title":"`+title+`","goal":"goal of `+title+`","status":"done"}}`)
+	if _, err := ext.Extract(e.ctx, sessID); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := e.st.GetSessionSummary(e.ctx, sessID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sum
+}
+
+func TestSummarySharingFollowsSessionContext(t *testing.T) {
+	env := newSummaryEnv(t)
+	other, err := env.svc.Projects.Create(env.ctx, env.alice, service.CreateProjectInput{
+		Kind: domain.ProjectPersonal, Name: "gadgets",
+		Bindings: []service.BindingInput{{Type: domain.BindingGitRemote, Pattern: "github.com/acme/gadgets"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.Grants.Put(env.ctx, env.alice, env.agent.ID, other.ID, domain.PermAll); err != nil {
+		t.Fatal(err)
+	}
+	llm := &seqLLM{}
+	ext := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm }, config.CaptureConfig{}, slog.New(slog.DiscardHandler))
+	const a, b, unrelated = "github.com/acme/widgets", "github.com/acme/gadgets", "github.com/else/where"
+
+	// Bound by a matching repository: shared. Subdirectories keep it shared.
+	s := env.touch(t, "match", a, "/w")
+	env.touch(t, "match", a, "/w/sub")
+	if sum := env.summarize(t, ext, llm, s.ID, "first"); sum == nil || !sum.Shared || sum.ProjectID != env.repoProj.ID {
+		t.Fatalf("matching session: %+v", sum)
+	}
+	// Moving to another project freezes the summary and withdraws it, also
+	// after moving back.
+	env.touch(t, "match", b, "/g")
+	if sum := env.summarize(t, ext, llm, s.ID, "second"); sum.Title != "first" || sum.Shared || sum.ProjectID != env.repoProj.ID {
+		t.Fatalf("after a project change: %+v", sum)
+	}
+	env.touch(t, "match", a, "/w")
+	if sum := env.summarize(t, ext, llm, s.ID, "third"); sum.Title != "first" || sum.Shared {
+		t.Fatalf("after moving back: %+v", sum)
+	}
+
+	// A change before the first summary: no summary at all.
+	s = env.touch(t, "early", a, "/w")
+	env.touch(t, "early", b, "/g")
+	if sum := env.summarize(t, ext, llm, s.ID, "early"); sum != nil {
+		t.Fatalf("changed before the first summary: %+v", sum)
+	}
+
+	// The fallback project takes in unrelated repositories: never shared.
+	s = env.touch(t, "fallback", unrelated, "/x")
+	if s.ProjectID != env.persProj.ID {
+		t.Fatalf("fallback project = %s", s.ProjectID)
+	}
+	if sum := env.summarize(t, ext, llm, s.ID, "fallback"); sum == nil || sum.Shared {
+		t.Fatalf("fallback session: %+v", sum)
+	}
+}
+
+// With a single writable project, leaving its repository does not change the
+// project, but the summary must stop being shared.
+func TestSummaryUnsharedWhenLeavingBoundRepo(t *testing.T) {
+	env := newSummaryEnv(t)
+	if err := env.svc.Grants.Delete(env.ctx, env.alice, env.agent.ID, env.persProj.ID); err != nil {
+		t.Fatal(err)
+	}
+	llm := &seqLLM{}
+	ext := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm }, config.CaptureConfig{}, slog.New(slog.DiscardHandler))
+	s := env.touch(t, "one", "github.com/acme/widgets", "/w")
+	if sum := env.summarize(t, ext, llm, s.ID, "inside"); sum == nil || !sum.Shared {
+		t.Fatalf("inside: %+v", sum)
+	}
+	// Outside any repository the hook reports only cwd; the stored repo is stale.
+	if s = env.touch(t, "one", "", "/elsewhere"); s.ProjectID != env.repoProj.ID {
+		t.Fatalf("project = %s", s.ProjectID)
+	}
+	if sum, err := env.st.GetSessionSummary(env.ctx, s.ID); err != nil || sum.Shared {
+		t.Fatalf("still shared after leaving: %+v err=%v", sum, err)
+	}
+	env.touch(t, "one", "github.com/acme/widgets", "/w")
+	if sum := env.summarize(t, ext, llm, s.ID, "back"); sum.Title != "back" || sum.Shared {
+		t.Fatalf("back inside: %+v", sum)
+	}
+}
+
+func TestSummaryKeepsContentOnTitleOnlyReply(t *testing.T) {
+	env := newSummaryEnv(t)
+	llm := &seqLLM{}
+	ext := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm }, config.CaptureConfig{}, slog.New(slog.DiscardHandler))
+	s := env.touch(t, "thin", "github.com/acme/widgets", "/w")
+	env.summarize(t, ext, llm, s.ID, "rich")
+	if _, err := env.st.AppendSessionEvents(env.ctx, s.ID, []store.SessionEvent{{Role: "user", Content: "ok", Tokens: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	llm.replies = append(llm.replies, `{"memories":[],"session":{"title":"ok","status":"done"}}`)
+	if _, err := ext.Extract(env.ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := env.st.GetSessionSummary(env.ctx, s.ID); err != nil || sum.Title != "rich" || sum.Body.Goal == "" {
+		t.Fatalf("summary = %+v err=%v", sum, err)
 	}
 }

@@ -127,13 +127,59 @@ func (s *Service) Touch(ctx context.Context, p *domain.Principal, in TouchInput)
 	if rebind {
 		pid, personal := s.Bind(ctx, p, service.WorkContext{Repo: sess.Repo, Cwd: sess.Cwd})
 		if pid != sess.ProjectID || personal != sess.PersonalProjectID {
-			if err := s.st.SetSessionProjects(ctx, sess.ID, pid, personal); err != nil {
+			if err := s.st.InTx(ctx, func(q *store.Q) error {
+				if prev != nil && prev.ProjectID != "" && pid != prev.ProjectID {
+					if err := markUnshared(ctx, q, sess, store.MetaProjectChanged); err != nil {
+						return err
+					}
+				}
+				return q.SetSessionProjects(ctx, sess.ID, pid, personal)
+			}); err != nil {
 				return nil, err
 			}
 			sess.ProjectID, sess.PersonalProjectID = pid, personal
 		}
 	}
+	if err := s.trackMatch(ctx, sess, prev, service.WorkContext{Repo: repo, Cwd: strings.TrimSpace(in.Cwd)}); err != nil {
+		return nil, err
+	}
 	return sess, nil
+}
+
+// trackMatch records whether the session may be shared: every repository and
+// directory it was seen in has to match a binding of its project. Fallback
+// targets (the only writable or global project) take in unrelated work.
+func (s *Service) trackMatch(ctx context.Context, sess, prev *store.HarnessSession, wc service.WorkContext) error {
+	if prev == nil {
+		if err := s.st.PatchSessionMeta(ctx, sess.ID, map[string]any{store.MetaContextChecked: true}); err != nil {
+			return err
+		}
+	} else if wc.IsZero() || (wc.Repo == prev.Repo && wc.Cwd == prev.Cwd && sess.ProjectID == prev.ProjectID) {
+		return nil // nothing new to check
+	}
+	if _, done := sess.Meta[store.MetaContextUnmatched]; done {
+		return nil
+	}
+	if sess.ProjectID != "" {
+		proj, err := s.st.GetProject(ctx, sess.ProjectID)
+		if err != nil {
+			return err
+		}
+		for _, b := range proj.Bindings {
+			if service.BindingMatches(b, wc) {
+				return nil
+			}
+		}
+	}
+	return s.st.InTx(ctx, func(q *store.Q) error { return markUnshared(ctx, q, sess, store.MetaContextUnmatched) })
+}
+
+// markUnshared sets a sticky meta key and withdraws an existing summary.
+func markUnshared(ctx context.Context, q *store.Q, sess *store.HarnessSession, key string) error {
+	if err := q.PatchSessionMeta(ctx, sess.ID, map[string]any{key: true}); err != nil {
+		return err
+	}
+	return q.UnshareSessionSummary(ctx, sess.ID)
 }
 
 func (s *Service) lookup(ctx context.Context, agentID, h, ext string) (*store.HarnessSession, bool, error) {

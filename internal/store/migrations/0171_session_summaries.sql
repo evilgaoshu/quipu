@@ -18,6 +18,10 @@ CREATE TABLE session_summaries (
     through_seq    INTEGER NOT NULL DEFAULT 0,
     model          TEXT NOT NULL DEFAULT '',
     prompt_version TEXT NOT NULL DEFAULT '',
+    -- 1 when other agents of the same user may read this summary if granted the
+    -- project's sessions permission. Only sessions whose every repository and
+    -- directory matched a binding of their one project qualify.
+    shared         INTEGER NOT NULL DEFAULT 0 CHECK (shared IN (0, 1)),
     -- JSON array of internal/poison rule IDs triggered by this summary.
     poison_flags   TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(poison_flags) AND json_type(poison_flags) = 'array'),
     -- Timestamp when the owning user confirmed a flagged summary. Always left
