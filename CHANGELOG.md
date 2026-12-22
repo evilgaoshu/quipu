@@ -25,8 +25,9 @@ Thanks to everyone who contributed to this release: @alice (bug reports, docs), 
 
 ## [1.0.2] - 2026-12-22
 
-Security release. It contains only the three fixes below on top of 1.0.1, with
-no database migrations and no changes to REST routes, MCP tools or CLI flags.
+Security release. On top of 1.0.1 it contains only the three fixes below and a
+Go toolchain update, with no database migrations and no changes to REST routes,
+MCP tools or CLI flags.
 **Upgrading is recommended, especially for instances with team projects.**
 Upgrade the server, and the CLI on every workstation and CI runner that runs
 `quipu sync rules`: that fix is in the CLI.
@@ -51,6 +52,11 @@ none lets anyone without one in.
   team projects that inject only human-confirmed memories (1.0.1). Rule files
   are read by coding agents as instructions. The default selection now follows
   the project's `inject_trust`.
+
+Release binaries are now built with Go 1.26.12 (was 1.26.11), which fixes five
+vulnerabilities in the standard library's HTTP and MIME code that `govulncheck`
+reported as reachable: GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051
+and GO-2026-7052.
 
 ### Changed
 
