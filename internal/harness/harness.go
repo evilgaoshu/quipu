@@ -262,6 +262,24 @@ type ClientInfo struct {
 	// messages parsed, skipped lines and their JSON types) so the server can
 	// detect silent format drift. Experimental (may change in 1.x).
 	TranscriptStats *TranscriptStats `json:"transcript_stats,omitempty"`
+	// Skills are skill invocations extracted from the transcript increment
+	// since OffsetFrom, with args redacted locally and snapshot_hash populated
+	// when the local skill/command file is found. Experimental (may change in 1.x).
+	Skills []SkillEvent `json:"skills,omitempty"`
+	// ContextSnapshots are redacted rule file snapshots captured at Stop time
+	// (unchanged files are omitted), sent in a request of their own after the
+	// messages. Experimental (may change in 1.x).
+	ContextSnapshots []ContextSnapshot `json:"context_snapshots,omitempty"`
+}
+
+// SkillEvent is a skill or slash-command invocation parsed from a transcript.
+// Experimental (may change in 1.x).
+type SkillEvent struct {
+	Name         string `json:"name"`
+	Trigger      string `json:"trigger"` // user | agent
+	Args         string `json:"args,omitempty"`
+	SnapshotHash string `json:"snapshot_hash,omitempty"`
+	At           string `json:"at,omitempty"`
 }
 
 // TranscriptStats summarizes one incremental transcript read by the hook
@@ -283,6 +301,12 @@ type Message struct {
 	Content string `json:"content"`
 	// At is the message time as given by the transcript (optional).
 	At string `json:"at,omitempty"`
+	// ToolKind distinguishes tool invocations ("call") from tool results
+	// ("result") when known. Experimental (may change in 1.x).
+	ToolKind string `json:"tool_kind,omitempty"`
+	// ToolError reports whether a tool result failed (true), succeeded
+	// (false), or is unknown (nil). Experimental (may change in 1.x).
+	ToolError *bool `json:"tool_error,omitempty"`
 }
 
 // antigravityFields maps Antigravity's camelCase hook input fields to the

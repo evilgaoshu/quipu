@@ -434,6 +434,11 @@
         "default": "false"
       },
       {
+        "name": "grant-sessions",
+        "type": "bool",
+        "default": "false"
+      },
+      {
         "name": "hook-mode",
         "type": "string",
         "default": "auto"

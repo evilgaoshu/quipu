@@ -456,11 +456,13 @@ export const en = {
   'perm.write': 'Write',
   'perm.update': 'Update',
   'perm.delete': 'Delete',
+  'perm.sessions': 'Sessions',
   'perm.read.help': 'Search and read on demand',
   'perm.inject.help': 'Injected automatically by hooks',
   'perm.write.help': 'Create memories',
   'perm.update.help': 'Edit, archive and restore',
   'perm.delete.help': 'Soft-delete memories',
+  'perm.sessions.help': "Read summaries of your other agents' sessions here (experimental, not in All)",
 
   'projects.title': 'Projects',
   'projects.new': 'New project',

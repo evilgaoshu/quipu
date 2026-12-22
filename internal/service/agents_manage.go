@@ -131,7 +131,7 @@ func (s *GrantService) Replace(ctx context.Context, p *domain.Principal, agentID
 			return nil, domain.Invalidf("project %s is listed twice", g.ProjectID)
 		}
 		seen[g.ProjectID] = true
-		if g.Perms&^domain.PermAll != 0 {
+		if g.Perms&^domain.PermValid != 0 {
 			return nil, domain.Invalidf("unknown permission bits")
 		}
 	}

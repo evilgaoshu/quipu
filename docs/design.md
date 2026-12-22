@@ -77,8 +77,9 @@ Instance（一次部署）
 | `write` | 新建记忆（含自动提炼产生的记忆） |
 | `update` | 修改、归档已有记忆 |
 | `delete` | 软删除记忆（硬删除只能由人在 Web 上执行） |
+| `sessions` | **Experimental**：查看同一用户其他 agent 在该 Project 的会话总结（会话搜索上线前暂无实际效果）。`all` 与默认授权**不包含**它，必须单独显式授予，并且要同时有 `read` 才生效；会话原文可见范围不受它影响（仍仅属主本人与产生该会话的 agent 可见） |
 
-`inject` 和 `read` 刻意分开：能搜到，不等于应该在每次会话里自动塞进上下文。
+`inject` 和 `read` 刻意分开：能搜到，不等于应该在每次会话里自动塞进上下文。`sessions` 与 `all` 刻意分开：避免已有授权或写 `all` 的调用方静默获得跨 agent 会话总结权限。
 
 ### 3.2 有效权限
 
@@ -94,9 +95,9 @@ Instance（一次部署）
 
   | 角色 | 上限 |
   |---|---|
-  | `viewer` | read, inject |
-  | `member` | read, inject, write, update |
-  | `admin` / `owner` | 全部，另可管理成员和项目设置 |
+  | `viewer` | read, inject, sessions |
+  | `member` | read, inject, write, update, sessions |
+  | `admin` / `owner` | 全部（含 sessions），另可管理成员和项目设置 |
 
 - User 被移出 Team 时，其名下所有 Agent 对该 Team 的 Project 立即失去权限（取交集，不依赖清理）；同时删除这些 Grant，避免重新加入时旧授权悄悄恢复。
 - 成员可以给自己的 Agent 授权到团队 Project；Grant 可以写得比角色宽，但有效权限永远是交集，降级角色立即生效。
@@ -736,6 +737,9 @@ v0.2 实现于 `internal/importexport`（格式解析与生成）和 `service.Me
 | **v0.2** | Team 和成员角色；Team Project 与信任策略；审计日志；导入导出（JSONL / Mem0 / Markdown）；注入日志页面 |
 | **v0.3** | 统计面板；更多 harness 适配器；可选 Qdrant 后端与容器部署示例；评测集与 CI |
 | **v1.0** | 接口稳定；数据迁移保证；MCP OAuth；完整文档 |
+| **v1.2**（规划） | 会话记忆：会话总结、会话搜索、技能记录，见 [分层记忆设计](design-layered-memory.md) |
+| **v1.3**（规划） | 事实归属：机器配置，记忆可限定到机器 |
+| **v1.4**（规划） | 规律归纳与夜间整理，合并原睡眠系统 |
 
 ---
 

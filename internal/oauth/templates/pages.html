@@ -104,7 +104,7 @@
 
     <fieldset class="section">
       <legend>Permissions on these projects</legend>
-      <p class="muted small">Never more than your own role allows. Write access must be chosen explicitly.</p>
+      <p class="muted small">Never more than your own role allows. Write access and cross-agent session summaries must be chosen explicitly.</p>
       {{range .Perms}}<label class="check"><input type="checkbox" name="perm" value="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}{{if .Requested}} <span class="badge">requested</span>{{end}}
         <span class="desc">{{.Desc}}</span></span></label>
       {{end}}

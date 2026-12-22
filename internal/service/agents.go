@@ -346,7 +346,7 @@ func (s *GrantService) Put(ctx context.Context, p *domain.Principal, agentID, pr
 	if err := requireUser(p); err != nil {
 		return nil, err
 	}
-	if perms&^domain.PermAll != 0 {
+	if perms&^domain.PermValid != 0 {
 		return nil, domain.Invalidf("unknown permission bits")
 	}
 	var out *domain.Grant

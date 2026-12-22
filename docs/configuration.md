@@ -138,8 +138,9 @@ Session capture from harness hooks and automatic extraction.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. |
+| `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. Skill arguments follow the same rule: they are not stored under `none` and are cleared after `retain_days`; skill names and use counts are kept. Rule file snapshots (see [Rule file snapshots](#rule-file-snapshots)) are likewise not stored under `none` and are deleted after `retain_days`. |
 | `retain_days` | `QUIPU_CAPTURE_RETAIN_DAYS` | `7` | Retention of raw fragments. |
+| `tools` | `QUIPU_CAPTURE_TOOLS` | `truncated` | **Experimental (may change in 1.x).** Tool message capture policy enforced server-side before storage: `truncated` (keep tool calls and outputs truncated to 200+400 head+tail chars), `essential` (keep tool calls, failed outputs, and outputs whose outcome is unknown; drop successful tool outputs), or `none` (do not record tool messages). |
 | `extractor` | `QUIPU_CAPTURE_EXTRACTOR` | `server` | **Experimental (may change in 1.x).** Where extraction LLM calls run: `server` (configured platform LLM), `auto` (server if a platform LLM is configured, otherwise local client worker), or `client` (always local client worker via `quipu extract-worker`). |
 | `client_lease` | `QUIPU_CAPTURE_CLIENT_LEASE` | `5m` | **Experimental (may change in 1.x).** Lease duration for client extraction claims before another worker may reclaim the chunk. |
 | `extract_tokens` | `QUIPU_CAPTURE_EXTRACT_TOKENS` | `8000` | Extract at the end of a turn once this many unextracted tokens have accumulated (compaction and session end always trigger extraction). |
@@ -301,6 +302,16 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_EXTRACT_WORKER_DISABLE` | hook client | **Experimental (may change in 1.x).** `1` or `true`: do not spawn detached `quipu extract-worker` when the server signals `extract_client_pending`. |
 | `QUIPU_EXTRACT_HARNESS` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override local harness CLI (`claude-code` or `codex`). |
 | `QUIPU_EXTRACT_MODEL` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override model passed to the local harness CLI (default `haiku` for `claude-code`). |
+| `QUIPU_CAPTURE_USER_RULES` | hook client | Opt into snapshotting `~/.claude/CLAUDE.md` at `Stop` time (`1`/`true`/`yes`, default `false`). |
+
+## Rule file snapshots
+
+**Experimental (may change in 1.x).** At `Stop`, the hook client uploads the repository's `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/*.mdc` so that a session can be traced back to the rules in effect. This is on by default for projects with automatic capture enabled.
+
+- Files are redacted on the client and again on the server, and are stored per user. Only changed files are sent, after the messages and in a separate request, so a failed upload never affects the transcript.
+- Limits: 128 KiB per file, 32 files, 256 KiB per `Stop` (the rest follow on later stops).
+- `~/.claude/CLAUDE.md` is never uploaded unless `QUIPU_CAPTURE_USER_RULES` or `capture_user_rules` is set. Nothing is collected when the repository contains your home directory (a dotfiles repository) or lies inside `~/.claude`, `~/.codex`, `~/.cursor` or `~/.gemini`. Links that lead into those directories, files that your user-level instructions link to, and links out of the repository or to anything but a `.md`/`.mdc` file are skipped.
+- To turn it off, disable automatic capture for the project or set `[capture] retain = "none"`; the server then stores no snapshots, and the client retries at most once an hour.
 
 ## `client.toml`
 
@@ -313,6 +324,7 @@ inject_timeout = "2s"         # optional
 report_timeout = "5s"         # optional
 # extract_harness = "claude-code"  # Experimental (may change in 1.x): claude-code | codex
 # extract_model = "haiku"          # Experimental (may change in 1.x)
+# capture_user_rules = false       # opt into snapshotting ~/.claude/CLAUDE.md on Stop
 
 [keys]                        # one key per harness, so each reports as its own agent
 claude-code = "qp_..."

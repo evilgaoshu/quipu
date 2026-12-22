@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -17,7 +19,7 @@ import (
 // (ToolHeadChars + ToolTailChars) to retain both the command/header context and
 // trailing error diagnostics (panic, FAIL, Traceback, etc.).
 const (
-	MaxMessageChars = 4000
+	MaxMessageChars = 16000
 	MaxToolChars    = 600
 	ToolHeadChars   = 200
 	ToolTailChars   = 400
@@ -46,6 +48,8 @@ type ParseOptions struct {
 // ReadResult is the outcome of an incremental transcript read.
 type ReadResult struct {
 	Messages []Message
+	// Skills are skill invocations extracted separately from Messages.
+	Skills []SkillEvent
 	// Offset is where the next read should start (end of the last complete
 	// line consumed).
 	Offset int64
@@ -94,7 +98,13 @@ func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOpti
 			trimmed := bytes.TrimSpace(line)
 			if len(trimmed) > 0 {
 				res.Stats.LinesRead++
-				msgs := ParseLineWithOptions(h, trimmed, opts)
+				msgs, skills := ParseLineEventsWithOptions(h, trimmed, opts)
+				if len(skills) > 0 {
+					for _, sk := range skills {
+						chars += min(utf8.RuneCountInString(sk.Args), MaxSkillArgsChars)
+					}
+					res.Skills = append(res.Skills, skills...)
+				}
 				if len(msgs) > 0 {
 					res.Stats.MessagesParsed += len(msgs)
 					for _, m := range msgs {
@@ -144,18 +154,26 @@ func ParseLine(h Name, line []byte) []Message {
 
 // ParseLineWithOptions behaves like ParseLine with custom ParseOptions.
 func ParseLineWithOptions(h Name, line []byte, opts ParseOptions) []Message {
+	msgs, _ := ParseLineEventsWithOptions(h, line, opts)
+	return msgs
+}
+
+// ParseLineEventsWithOptions parses one transcript JSONL line into messages
+// and separate skill invocation events without altering the message stream.
+func ParseLineEventsWithOptions(h Name, line []byte, opts ParseOptions) ([]Message, []SkillEvent) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
-		return nil
+		return nil, nil
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(line, &raw) != nil {
-		return nil
+		return nil, nil
 	}
 	var msgs []Message
+	var skills []SkillEvent
 	switch h {
 	case ClaudeCode:
-		msgs = parseClaude(raw)
+		msgs, skills = parseClaude(raw)
 	case Codex:
 		msgs = parseCodex(raw)
 	default:
@@ -180,7 +198,14 @@ func ParseLineWithOptions(h Name, line []byte, opts ParseOptions) []Message {
 		}
 		out = append(out, m)
 	}
-	return out
+	skOut := skills[:0]
+	for _, sk := range skills {
+		// Not truncated here: a cut before redaction can split a secret so that
+		// it is no longer recognised. Callers redact, then truncate.
+		sk.Args = StripInjected(sk.Args)
+		skOut = append(skOut, sk)
+	}
+	return out, skOut
 }
 
 func str(raw map[string]json.RawMessage, key string) string {
@@ -208,6 +233,119 @@ func truncateHeadTail(s string, head, tail int) string {
 	return fmt.Sprintf("%s\n…[omitted %d chars]…\n%s", string(r[:head]), omitted, string(r[len(r)-tail:]))
 }
 
+// TruncateTool applies ToolHeadChars+ToolTailChars head+tail truncation. A
+// message a client already shortened is kept: it carries an omission marker and
+// can only have grown a little through redaction. Longer text is cut even if it
+// contains the marker, which tool output may quote.
+func TruncateTool(s string) string {
+	if strings.Contains(s, "\n…[omitted ") && utf8.RuneCountInString(s) <= 2*MaxToolChars {
+		return s
+	}
+	return truncateHeadTail(s, ToolHeadChars, ToolTailChars)
+}
+
+var (
+	reCodexExit = regexp.MustCompile(`^(?:Process exited with code|Exit code:)\s+(-?\d+)\s*$`)
+	// reCodexHeader matches the status lines Codex prints above "Output:".
+	reCodexHeader = regexp.MustCompile(`^(?:Chunk ID:|Wall time\b|Process (?:exited|running)\b|Exit code:|Original token count:|Total output lines:|Script (?:completed|failed|running)\b)`)
+)
+
+func boolPtr(b bool) *bool { return &b }
+
+// parseExitCodeJSON reads the exit code of a Codex exec result object. The
+// object must also carry "output": a command may print JSON of its own.
+func parseExitCodeJSON(b []byte) *bool {
+	var v struct {
+		Output   *json.RawMessage `json:"output"`
+		ExitCode *int             `json:"exit_code"`
+		Metadata struct {
+			ExitCode *int `json:"exit_code"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.Output == nil {
+		return nil
+	}
+	if v.ExitCode != nil {
+		return boolPtr(*v.ExitCode != 0)
+	}
+	if v.Metadata.ExitCode != nil {
+		return boolPtr(*v.Metadata.ExitCode != 0)
+	}
+	return nil
+}
+
+// parseCodexStatus reads the outcome from the status lines Codex puts above
+// the command's own output, never from the output itself, which may contain
+// lines like "Exit code: 0". Success needs a complete header ending in
+// "Output:"; anything doubtful stays unknown (nil) so that it is not dropped.
+func parseCodexStatus(s string) *bool {
+	var exit *bool
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Output:") {
+			return exit
+		}
+		if !reCodexHeader.MatchString(line) {
+			break
+		}
+		if strings.HasPrefix(line, "Script failed") {
+			return boolPtr(true)
+		}
+		if m := reCodexExit.FindStringSubmatch(line); m != nil && exit == nil {
+			if code, err := strconv.Atoi(m[1]); err == nil {
+				exit = boolPtr(code != 0)
+			}
+		}
+	}
+	if exit != nil && *exit {
+		return exit
+	}
+	return nil
+}
+
+func parseCodexOutput(raw json.RawMessage) (string, *bool) {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		// Shell outputs are often JSON {"output": "...", "metadata": {"exit_code": ...}}
+		// or {"exit_code": ..., "output": "..."}.
+		out := s
+		var inner struct {
+			Output string `json:"output"`
+		}
+		if json.Unmarshal([]byte(s), &inner) == nil && inner.Output != "" {
+			out = inner.Output
+		}
+		if isErr := parseExitCodeJSON([]byte(s)); isErr != nil {
+			return out, isErr
+		}
+		return out, parseCodexStatus(s)
+	}
+	if t := blockText(raw); t != "" {
+		// custom_tool_call_output: [{"type":"input_text","text":...}]
+		out := strings.TrimSpace(t)
+		isErr := parseCodexStatus(out)
+		if strings.HasPrefix(out, "Script completed") {
+			if i := strings.Index(out, "Output:"); i >= 0 {
+				out = strings.TrimSpace(out[i+len("Output:"):])
+			}
+			// "Script completed" says nothing about the commands it ran; a
+			// single exec result object does.
+			if isErr == nil {
+				isErr = parseExitCodeJSON([]byte(out))
+			}
+		}
+		return out, isErr
+	}
+	var inner struct {
+		Output  string `json:"output"`
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(raw, &inner) == nil {
+		return inner.Output + inner.Content, parseExitCodeJSON(raw)
+	}
+	return "", nil
+}
+
 // contentBlock is an Anthropic-style content block.
 type contentBlock struct {
 	Type    string          `json:"type"`
@@ -215,61 +353,79 @@ type contentBlock struct {
 	Name    string          `json:"name"`
 	Input   json.RawMessage `json:"input"`
 	Content json.RawMessage `json:"content"`
+	IsError *bool           `json:"is_error"`
 }
 
 // parseClaude reads Claude Code's ~/.claude/projects/<slug>/<session>.jsonl:
 // {"type":"user"|"assistant","message":{"role","content":string|[blocks]},
 // "isMeta":bool,"timestamp":...}. Attachments (hook output, i.e. our own
 // injections), summaries and meta messages are skipped.
-func parseClaude(raw map[string]json.RawMessage) []Message {
+func parseClaude(raw map[string]json.RawMessage) ([]Message, []SkillEvent) {
 	typ := str(raw, "type")
 	if typ != "user" && typ != "assistant" {
-		return nil
+		return nil, nil
 	}
 	var meta bool
 	if v, ok := raw["isMeta"]; ok {
 		_ = json.Unmarshal(v, &meta)
 	}
 	if meta {
-		return nil
+		return nil, nil
 	}
 	var msg struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw["message"], &msg) != nil {
-		return nil
+		return nil, nil
 	}
 	at := str(raw, "timestamp")
 	var s string
 	if json.Unmarshal(msg.Content, &s) == nil {
 		if isCommandEcho(s) {
-			return nil
+			if typ == "user" {
+				if sk, ok := parseCommandEchoSkill(s, at); ok {
+					return nil, []SkillEvent{sk}
+				}
+			}
+			return nil, nil
 		}
-		return []Message{{Role: typ, Content: s, At: at}}
+		return []Message{{Role: typ, Content: s, At: at}}, nil
 	}
 	var blocks []contentBlock
 	if json.Unmarshal(msg.Content, &blocks) != nil {
-		return nil
+		return nil, nil
 	}
 	var out []Message
+	var skills []SkillEvent
 	var text []string
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if !isCommandEcho(b.Text) {
+			if isCommandEcho(b.Text) {
+				if typ == "user" {
+					if sk, ok := parseCommandEchoSkill(b.Text, at); ok {
+						skills = append(skills, sk)
+					}
+				}
+			} else {
 				text = append(text, b.Text)
 			}
 		case "tool_use":
-			out = append(out, Message{Role: "tool", Content: toolCall(b.Name, b.Input), At: at})
+			out = append(out, Message{Role: "tool", Content: toolCall(b.Name, b.Input), At: at, ToolKind: "call"})
+			if typ == "assistant" {
+				if sk, ok := parseAgentSkillCall(b.Name, b.Input, at); ok {
+					skills = append(skills, sk)
+				}
+			}
 		case "tool_result":
-			out = append(out, Message{Role: "tool", Content: "[tool result] " + blockText(b.Content), At: at})
+			out = append(out, Message{Role: "tool", Content: "[tool result] " + blockText(b.Content), At: at, ToolKind: "result", ToolError: b.IsError})
 		}
 	}
 	if len(text) > 0 {
 		out = append([]Message{{Role: typ, Content: strings.Join(text, "\n"), At: at}}, out...)
 	}
-	return out
+	return out, skills
 }
 
 // isCommandEcho reports local slash-command plumbing in Claude Code
@@ -370,35 +526,8 @@ func parseCodex(raw map[string]json.RawMessage) []Message {
 		}
 		return []Message{{Role: p.Role, Content: text, At: at}}
 	case strings.HasSuffix(p.Type, "_output"):
-		out := ""
-		var s string
-		if json.Unmarshal(p.Output, &s) == nil {
-			out = s
-			// shell outputs are often JSON {"output": "...", "metadata": ...}
-			var inner struct {
-				Output string `json:"output"`
-			}
-			if json.Unmarshal([]byte(s), &inner) == nil && inner.Output != "" {
-				out = inner.Output
-			}
-		} else if t := blockText(p.Output); t != "" {
-			// custom_tool_call_output: [{"type":"input_text","text":...}]
-			out = strings.TrimSpace(t)
-			if strings.HasPrefix(out, "Script completed") {
-				if i := strings.Index(out, "Output:"); i >= 0 {
-					out = strings.TrimSpace(out[i+len("Output:"):])
-				}
-			}
-		} else {
-			var inner struct {
-				Output  string `json:"output"`
-				Content string `json:"content"`
-			}
-			if json.Unmarshal(p.Output, &inner) == nil {
-				out = inner.Output + inner.Content
-			}
-		}
-		return []Message{{Role: "tool", Content: "[tool result] " + out, At: at}}
+		out, isErr := parseCodexOutput(p.Output)
+		return []Message{{Role: "tool", Content: "[tool result] " + out, At: at, ToolKind: "result", ToolError: isErr}}
 	case strings.HasSuffix(p.Type, "_call"):
 		input := p.Input
 		if p.Arguments != "" {
@@ -408,7 +537,7 @@ func parseCodex(raw map[string]json.RawMessage) []Message {
 		if name == "" {
 			name = strings.TrimSuffix(p.Type, "_call")
 		}
-		return []Message{{Role: "tool", Content: toolCall(name, input), At: at}}
+		return []Message{{Role: "tool", Content: toolCall(name, input), At: at, ToolKind: "call"}}
 	}
 	return nil
 }

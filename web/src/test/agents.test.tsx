@@ -97,6 +97,28 @@ describe('agents', () => {
     }
   })
 
+  it('grants sessions only explicitly and revokes it with the row toggle', async () => {
+    const a = testDB.agents[1]!
+    const { user } = renderApp(`/agents/${a.id}`)
+    const all = await screen.findByRole('checkbox', { name: 'All permissions in dotfiles' })
+    const sessions = screen.getByRole('checkbox', { name: 'Sessions in dotfiles' })
+    if (!(all as HTMLInputElement).checked) await user.click(all)
+    expect(all).toBeChecked()
+    expect(sessions).not.toBeChecked()
+
+    await user.click(sessions)
+    await user.click(screen.getByRole('button', { name: 'Save access' }))
+    expect(await screen.findByText('Access saved')).toBeInTheDocument()
+    const dotfiles = testDB.projects.find((p) => p.name === 'dotfiles')!
+    const saved = () => testDB.grants[a.id]!.find((g) => g.project_id === dotfiles.id)?.perms
+    expect(saved()).toEqual(['read', 'inject', 'write', 'update', 'delete', 'sessions'])
+
+    await user.click(screen.getByRole('checkbox', { name: 'All permissions in dotfiles' }))
+    expect(screen.getByRole('checkbox', { name: 'Sessions in dotfiles' })).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save access' }))
+    await waitFor(() => expect(saved()).toBeUndefined())
+  })
+
   it('disables and re-enables an agent', async () => {
     const a = testDB.agents[0]!
     const { user } = renderApp(`/agents/${a.id}`)

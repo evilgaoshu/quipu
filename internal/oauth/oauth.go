@@ -67,7 +67,7 @@ const (
 )
 
 // PermScopes are the scopes that correspond to permission bits, in order.
-var PermScopes = []string{"read", "inject", "write", "update", "delete"}
+var PermScopes = []string{"read", "inject", "write", "update", "delete", "sessions"}
 
 // DefaultScope is granted when a client asks for no scope, and is what the
 // consent page pre-selects: read and inject, never write.
@@ -221,9 +221,11 @@ func ParseScope(scope string) (perms domain.Perm, agentKey bool) {
 			agentKey = true
 			continue
 		}
-		for i, name := range PermScopes { // scope tokens are case-sensitive
+		for _, name := range PermScopes { // scope tokens are case-sensitive
 			if s == name {
-				perms |= domain.AllPerms[i]
+				if bit, err := domain.ParsePerm(name); err == nil {
+					perms |= bit
+				}
 			}
 		}
 	}

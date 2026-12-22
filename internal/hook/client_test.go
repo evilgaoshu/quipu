@@ -23,6 +23,8 @@ type fakeServer struct {
 	bodies []map[string]json.RawMessage
 	output string
 	delay  time.Duration
+	// contextNotStored makes the server report that it kept no rule files.
+	contextNotStored bool
 }
 
 func newFake(t *testing.T) *fakeServer {
@@ -44,6 +46,9 @@ func newFake(t *testing.T) *fakeServer {
 		out := f.output
 		f.mu.Unlock()
 		resp := map[string]any{"output": nil, "session_id": "S"}
+		if strings.Contains(string(m["quipu"]), `"context_snapshots"`) {
+			resp["context_stored"] = !f.contextNotStored
+		}
 		if out != "" {
 			resp["output"] = json.RawMessage(out)
 		}
@@ -63,6 +68,12 @@ func (f *fakeServer) body(i int) map[string]json.RawMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.bodies[i]
+}
+
+func (f *fakeServer) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.bodies)
 }
 
 func env(vals map[string]string) func(string) string {

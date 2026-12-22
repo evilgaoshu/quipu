@@ -60,6 +60,9 @@ const (
 	EnvExtractHarness = "QUIPU_EXTRACT_HARNESS"
 	// EnvExtractModel overrides client.toml's extract_model (Experimental).
 	EnvExtractModel = "QUIPU_EXTRACT_MODEL"
+	// EnvCaptureUserRules opts into capturing ~/.claude/CLAUDE.md at Stop time
+	// (default false).
+	EnvCaptureUserRules = "QUIPU_CAPTURE_USER_RULES"
 )
 
 // ClientConfig is ~/.quipu/client.toml.
@@ -76,6 +79,9 @@ type ClientConfig struct {
 	// client-side extraction (default "haiku" for claude-code). Experimental
 	// (may change in 1.x).
 	ExtractModel string `toml:"extract_model,omitempty"`
+	// CaptureUserRules opts into capturing ~/.claude/CLAUDE.md at Stop time
+	// (default false).
+	CaptureUserRules bool `toml:"capture_user_rules,omitempty"`
 	// Keys holds per-harness keys ([keys] codex = "qp_..."), so each
 	// harness reports as its own agent; api_key is the fallback.
 	Keys map[string]string `toml:"keys,omitempty"`
@@ -118,11 +124,12 @@ type Settings struct {
 	URL string
 	Key string
 	// Profile is the client.toml profile in use ("" for the top level).
-	Profile        string
-	InjectTimeout  time.Duration
-	ReportTimeout  time.Duration
-	ExtractHarness string
-	ExtractModel   string
+	Profile          string
+	InjectTimeout    time.Duration
+	ReportTimeout    time.Duration
+	ExtractHarness   string
+	ExtractModel     string
+	CaptureUserRules bool
 }
 
 // ResolveHome returns the Quipu home of the client.
@@ -181,6 +188,7 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 	}
 	s.ExtractHarness = strings.TrimSpace(cc.ExtractHarness)
 	s.ExtractModel = strings.TrimSpace(cc.ExtractModel)
+	s.CaptureUserRules = cc.CaptureUserRules
 	for _, k := range []string{"QUIPU_URL", "QUIPU_SERVER_URL"} {
 		if v := strings.TrimSpace(getenv(k)); v != "" {
 			s.URL = v
@@ -195,6 +203,9 @@ func LoadSettingsFor(home string, getenv func(string) string, h harness.Name) (S
 	}
 	if v := strings.TrimSpace(getenv(EnvExtractModel)); v != "" {
 		s.ExtractModel = v
+	}
+	if v := strings.TrimSpace(getenv(EnvCaptureUserRules)); v != "" {
+		s.CaptureUserRules = envTruthy(v)
 	}
 	if v, err := time.ParseDuration(getenv("QUIPU_HOOK_TIMEOUT")); err == nil && v > 0 {
 		s.InjectTimeout, s.ReportTimeout = v, v
@@ -211,6 +222,7 @@ type serverReply struct {
 	Appended             int             `json:"appended"`
 	ExtractQueued        bool            `json:"extract_queued"`
 	ExtractClientPending bool            `json:"extract_client_pending"`
+	ContextStored        bool            `json:"context_stored"`
 	Injected             int             `json:"injected"`
 	ServerMS             int64           `json:"server_ms"`
 }
@@ -313,7 +325,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				tpath = ""
 			}
 		}
-		if tpath != "" {
+		if tpath != "" || (kind == harness.TurnEnd && in.SessionID != "") {
 			state = loadState(home, o.Harness, in.SessionID)
 		}
 	}
@@ -324,7 +336,9 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 	for round := 0; ; round++ {
 		var more bool
 		info.TranscriptStats = nil
-		if state != nil {
+		info.Skills = nil
+		var red []string
+		if state != nil && tpath != "" {
 			rr, err := harness.ReadTranscript(o.Harness, tpath, state.Offset)
 			if err != nil {
 				lg.errorf("read transcript %s: %v", tpath, err)
@@ -333,14 +347,17 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				if rr.Reset {
 					from = 0
 				}
-				var red []string
 				for i := range rr.Messages {
 					var types []string
 					rr.Messages[i].Content, types = secrets.Redact(rr.Messages[i].Content)
 					red = append(red, types...)
 				}
+				var skills []harness.SkillEvent
+				if len(rr.Skills) > 0 {
+					skills, red = resolveSkills(o.Harness, info.Root, in.Cwd, hookUserHome(o.Getenv), rr.Skills, red)
+				}
 				info.Messages, info.OffsetFrom, info.OffsetTo, info.Transcript = rr.Messages, from, rr.Offset, true
-				info.Redactions = dedupe(red)
+				info.Skills = skills
 				if rr.Stats.LinesRead > 0 {
 					stats := rr.Stats
 					info.TranscriptStats = &stats
@@ -348,6 +365,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 				more = rr.More
 			}
 		}
+		info.Redactions = dedupe(red)
 		b, _ := json.Marshal(info)
 		fields["quipu"] = b
 		body, _ := json.Marshal(fields)
@@ -394,6 +412,13 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 			lg.errorf("spawn extract-worker: %v", err)
 		}
 	}
+	if kind == harness.TurnEnd && state != nil && ctx.Err() == nil {
+		// Last and in a request of its own: rule files must never cost the
+		// session its messages, by size, by time or by an error.
+		if err := uploadContext(ctx, client, st, o, in, event, info, state); err != nil {
+			lg.errorf("upload rule files: %v", err)
+		}
+	}
 	if kind == harness.SessionEnd {
 		cleanupStates(home, 30*24*time.Hour)
 	}
@@ -435,6 +460,123 @@ func post(ctx context.Context, client *http.Client, st Settings, h harness.Name,
 		return nil, fmt.Errorf("unexpected server reply: %w", err)
 	}
 	return &rep, nil
+}
+
+func hookUserHome(getenv func(string) string) string {
+	if h := getenv("HOME"); h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+// contextRetryDelay is how long the client waits after the server did not
+// store an upload.
+const contextRetryDelay = time.Hour
+
+// uploadContext sends the rule files that changed since the session's last
+// upload, up to harness.MaxContextUploadBytes per Stop.
+func uploadContext(ctx context.Context, client *http.Client, st Settings, o Options, in *harness.Input, event string, info *harness.ClientInfo, state *sessionState) error {
+	now := time.Now().UTC()
+	if now.Before(state.ContextRetryAt) {
+		return nil
+	}
+	snaps, hashes, red := collectContextSnapshots(info.Root, harness.ContextReadOptions{
+		UserHome:          hookUserHome(o.Getenv),
+		ClaudeConfigDir:   o.Getenv("CLAUDE_CONFIG_DIR"),
+		IncludeUserClaude: st.CaptureUserRules,
+	}, state.ContextHashes)
+	if len(snaps) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(map[string]any{
+		"session_id": in.SessionID, "cwd": in.Cwd, "hook_event_name": event,
+		"quipu": &harness.ClientInfo{
+			Client: info.Client, Root: info.Root, Repo: info.Repo, Branch: info.Branch, Commit: info.Commit,
+			Transcript: true, ContextSnapshots: snaps, Redactions: dedupe(red),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	rep, err := post(ctx, client, st, o.Harness, body)
+	if err != nil {
+		// Do not spend the time budget of every Stop on a failing upload.
+		state.ContextRetryAt = now.Add(contextRetryDelay)
+		return errors.Join(err, state.save())
+	}
+	if rep.ContextStored {
+		if state.ContextHashes == nil {
+			state.ContextHashes = map[string]string{}
+		}
+		for p, h := range hashes {
+			state.ContextHashes[p] = h
+		}
+		state.ContextRetryAt = time.Time{}
+	} else {
+		state.ContextRetryAt = now.Add(contextRetryDelay)
+	}
+	return state.save()
+}
+
+// collectContextSnapshots returns the redacted rule files whose raw content
+// differs from sent, with the raw hashes to remember once they are stored.
+func collectContextSnapshots(repoRoot string, opts harness.ContextReadOptions, sent map[string]string) ([]harness.ContextSnapshot, map[string]string, []string) {
+	var out []harness.ContextSnapshot
+	var red []string
+	hashes := map[string]string{}
+	total := 0
+	for _, s := range harness.ReadContextSnapshots(repoRoot, opts) {
+		raw := harness.SHA256Hex(s.Content)
+		if sent[s.Path] == raw || total+len(s.Content) > harness.MaxContextUploadBytes {
+			continue
+		}
+		total += len(s.Content)
+		content, types := secrets.Redact(s.Content)
+		red = append(red, types...)
+		hashes[s.Path] = raw
+		out = append(out, harness.ContextSnapshot{Path: s.Path, Kind: s.Kind, Hash: harness.SHA256Hex(content), Content: content})
+	}
+	return out, hashes, red
+}
+
+func resolveSkills(h harness.Name, repoRoot, cwd, userHome string, raw []harness.SkillEvent, red []string) ([]harness.SkillEvent, []string) {
+	type lookupResult struct {
+		hash  string
+		found bool
+	}
+	cache := map[string]lookupResult{}
+	var out []harness.SkillEvent
+	for _, sk := range raw {
+		name := harness.NormalizeSkillName(sk.Name)
+		if !harness.ValidateSkillName(name) {
+			continue
+		}
+		res, ok := cache[name]
+		if !ok {
+			res.hash, res.found = harness.LookupSkillFile(h, repoRoot, cwd, userHome, name)
+			cache[name] = res
+		}
+		// Built-in slash commands (/clear, /model, ...) share the same
+		// <command-name> wrapper; only record user commands that match a local
+		// skill or command file.
+		if sk.Trigger == "user" && !res.found {
+			continue
+		}
+		if sk.Trigger != "user" && sk.Trigger != "agent" {
+			continue
+		}
+		args, types := harness.CleanSkillArgs(sk.Args, secrets.Redact)
+		red = append(red, types...)
+		out = append(out, harness.SkillEvent{
+			Name:         name,
+			Trigger:      sk.Trigger,
+			Args:         args,
+			SnapshotHash: res.hash,
+			At:           sk.At,
+		})
+	}
+	return out, red
 }
 
 func dedupe(in []string) []string {

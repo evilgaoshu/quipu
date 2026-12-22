@@ -293,6 +293,9 @@ func (s *Service) CaptureEnabled(ctx context.Context, sess *store.HarnessSession
 // Fragment is a batch of transcript messages from one hook call.
 type Fragment struct {
 	Messages []harness.Message
+	// Skills carries skill invocation events parsed from the same transcript
+	// byte range as Messages.
+	Skills []harness.SkillEvent
 	// OffsetFrom/OffsetTo: transcript byte range covered (0 when the
 	// messages came from hook fields rather than the transcript file).
 	OffsetFrom, OffsetTo int64
@@ -307,7 +310,7 @@ type Fragment struct {
 // skipped.
 func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Fragment) (int, error) {
 	hasStats := f.TranscriptStats != nil && (f.TranscriptStats.LinesRead > 0 || f.TranscriptStats.MessagesParsed > 0 || f.TranscriptStats.LinesSkipped > 0)
-	if len(f.Messages) == 0 && f.OffsetTo == 0 && !hasStats {
+	if len(f.Messages) == 0 && len(f.Skills) == 0 && f.OffsetTo == 0 && !hasStats {
 		return 0, nil
 	}
 	if f.OffsetTo > 0 && f.OffsetTo <= sess.LastEventOffset {
@@ -330,8 +333,18 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 		default:
 			role = "assistant"
 		}
+		if role == "tool" {
+			var keep bool
+			content, keep = applyToolCapturePolicy(s.cfg.Tools, m, content)
+			if !keep {
+				continue
+			}
+		} else {
+			content = capMessageTokens(content, s.cfg.ChunkTokens)
+		}
 		evs = append(evs, store.SessionEvent{Role: role, Content: content, Tokens: tokens.Estimate(content), CreatedAt: now})
 	}
+	skills := sanitizeSkills(f.Skills, now, s.cfg.Retain != config.RetainNone)
 	var mergedStats map[string]any
 	if hasStats {
 		mergedStats = mergeTranscriptStats(sess.Meta, f.TranscriptStats)
@@ -339,6 +352,11 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 	err := s.st.InTx(ctx, func(q *store.Q) error {
 		if len(evs) > 0 {
 			if _, err := q.AppendSessionEvents(ctx, sess.ID, evs); err != nil {
+				return err
+			}
+		}
+		if len(skills) > 0 {
+			if err := q.UpsertSessionSkills(ctx, sess.ID, skills); err != nil {
 				return err
 			}
 		}
@@ -435,6 +453,7 @@ func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, 
 		}
 		return Fragment{
 			Messages:        in.Quipu.Messages,
+			Skills:          in.Quipu.Skills,
 			OffsetFrom:      in.Quipu.OffsetFrom,
 			OffsetTo:        in.Quipu.OffsetTo,
 			TranscriptStats: in.Quipu.TranscriptStats,
@@ -449,6 +468,151 @@ func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, 
 		msgs = append(msgs, harness.Message{Role: "assistant", Content: domain.TruncateRunes(r, harness.MaxMessageChars)})
 	}
 	return Fragment{Messages: msgs}
+}
+
+// capMessageTokens shortens a message that would not fit one extraction call.
+// MaxMessageChars is about 4k tokens of English but 16k of CJK, more than the
+// default chunk, and an oversized call fails for good on small-context models.
+// The floor keeps everything the former 4000-character cap kept.
+func capMessageTokens(content string, chunkTokens int) string {
+	if chunkTokens <= 0 {
+		chunkTokens = 12000
+	}
+	limit := max(chunkTokens, 4000)
+	if tokens.Estimate(content) <= limit {
+		return content
+	}
+	cjk, other := 0, 0
+	for i, r := range content {
+		if tokens.IsCJK(r) {
+			cjk++
+		} else {
+			other++
+		}
+		if cjk+(other+3)/4 > limit {
+			return content[:i] + " …[truncated]"
+		}
+	}
+	return content
+}
+
+func applyToolCapturePolicy(mode string, m harness.Message, content string) (string, bool) {
+	switch mode {
+	case config.CaptureToolsNone:
+		return "", false
+	case config.CaptureToolsEssential:
+		isResult := m.ToolKind == "result" || (m.ToolKind == "" && strings.HasPrefix(content, "[tool result]"))
+		if isResult && m.ToolError != nil && !*m.ToolError {
+			return "", false
+		}
+		// Keep tool calls, failed results, and unknown-outcome results
+		// (falling back to truncated head+tail when outcome is unknown).
+		return harness.TruncateTool(content), true
+	default: // CaptureToolsTruncated or empty
+		return harness.TruncateTool(content), true
+	}
+}
+
+// sanitizeSkills validates and redacts skill events. Arguments are user text
+// with the same retention as raw fragments, so keepArgs is false under
+// retain = "none".
+func sanitizeSkills(in []harness.SkillEvent, now time.Time, keepArgs bool) []store.SessionSkill {
+	if len(in) > harness.MaxSkillEvents {
+		in = in[:harness.MaxSkillEvents]
+	}
+	var out []store.SessionSkill
+	for _, sk := range in {
+		name := harness.NormalizeSkillName(sk.Name)
+		if !harness.ValidateSkillName(name) {
+			continue
+		}
+		if sk.Trigger != "user" && sk.Trigger != "agent" {
+			continue
+		}
+		args := ""
+		if keepArgs {
+			args, _ = harness.CleanSkillArgs(harness.StripInjected(sk.Args), secrets.Redact)
+		}
+		hash := ""
+		if harness.IsSHA256Hex(sk.SnapshotHash) {
+			hash = sk.SnapshotHash
+		}
+		at := now
+		if sk.At != "" {
+			if parsed, err := time.Parse(time.RFC3339Nano, sk.At); err == nil && parsed.Before(now) {
+				at = parsed.UTC()
+			}
+		}
+		out = append(out, store.SessionSkill{
+			Name:         name,
+			Trigger:      sk.Trigger,
+			ArgsRedacted: args,
+			SnapshotHash: hash,
+			Uses:         1,
+			FirstAt:      at,
+			LastAt:       at,
+		})
+	}
+	return out
+}
+
+// RecordContext stores redacted rule file snapshots scoped strictly to userID
+// and attaches them to sess. Deduplication never crosses users, and hash-only
+// references are linked only when the snapshot already exists for userID.
+// Snapshots follow the retention of raw fragments, so nothing is stored under
+// retain = "none". It reports whether the snapshots were stored.
+func (s *Service) RecordContext(ctx context.Context, userID string, sess *store.HarnessSession, snaps []harness.ContextSnapshot) (bool, error) {
+	if userID == "" || len(snaps) == 0 || s.cfg.Retain == config.RetainNone || !s.CaptureEnabled(ctx, sess) {
+		return false, nil
+	}
+	now := s.now()
+	items := sanitizeContextSnapshots(snaps, now)
+	if len(items) == 0 {
+		return false, nil
+	}
+	err := s.st.InTx(ctx, func(q *store.Q) error {
+		return q.SaveSessionContext(ctx, userID, sess.ID, items)
+	})
+	return err == nil, err
+}
+
+func sanitizeContextSnapshots(in []harness.ContextSnapshot, now time.Time) []store.ContextSnapshotInput {
+	// Allow headroom for redaction marker expansion over the raw client limit.
+	const maxStoredBytes = harness.MaxContextFileBytes + (64 << 10)
+	var out []store.ContextSnapshotInput
+	for _, sn := range in {
+		if len(out) >= harness.MaxContextFiles+1 {
+			break
+		}
+		kind, ok := harness.ValidateContextPath(sn.Path)
+		if !ok {
+			continue
+		}
+		if sn.Content == "" {
+			if !harness.IsSHA256Hex(sn.Hash) {
+				continue
+			}
+			out = append(out, store.ContextSnapshotInput{
+				Path:   sn.Path,
+				Kind:   kind,
+				Hash:   sn.Hash,
+				SeenAt: now,
+			})
+			continue
+		}
+		if len(sn.Content) > maxStoredBytes {
+			continue
+		}
+		redacted, _ := secrets.Redact(sn.Content)
+		out = append(out, store.ContextSnapshotInput{
+			Path:            sn.Path,
+			Kind:            kind,
+			Hash:            harness.SHA256Hex(redacted),
+			ContentRedacted: redacted,
+			SeenAt:          now,
+		})
+	}
+	return out
 }
 
 // End marks the session ended.
@@ -561,10 +725,23 @@ func (s *Service) Sweep(ctx context.Context) error {
 			s.log.Info("retention: deleted session fragments", "count", n, "retain_days", s.cfg.RetainDays)
 		}
 	}
+	if n, err := s.st.ClearSessionSkillArgs(ctx, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
+		return err
+	} else if n > 0 {
+		s.log.Info("retention: cleared skill arguments", "count", n, "retain", s.cfg.Retain, "retain_days", s.cfg.RetainDays)
+	}
 	if n, err := s.st.ClearExpiredMemoryExcerpts(ctx, now, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
 		return err
 	} else if n > 0 {
 		s.log.Info("retention: cleared expired memory excerpts", "count", n, "retain", s.cfg.Retain, "retain_days", s.cfg.RetainDays)
+	}
+	if _, err := s.st.DeleteSessionContext(ctx, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
+		return err
+	}
+	if n, err := s.st.DeleteOrphanContextSnapshots(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		s.log.Info("retention: deleted orphan context snapshots", "count", n)
 	}
 	return nil
 }
