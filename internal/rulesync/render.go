@@ -32,9 +32,10 @@ var KindTitles = map[domain.MemoryKind]string{
 	domain.KindNote:       "Notes",
 }
 
-// DefaultInclude is the conservative default for `quipu sync rules --include`:
-// active memories that are either human-confirmed (trust=human) or pinned
-// (mode=pinned).
+// DefaultInclude is the default for `quipu sync rules --include`: active
+// memories that are either human-confirmed (trust=human) or pinned
+// (mode=pinned). Without an explicit --include, team projects with
+// inject_trust=human are narrowed to the human-confirmed ones.
 const DefaultInclude = "human,pinned"
 
 // IncludeFilter controls which active memories are selected for rule syncing.

@@ -254,7 +254,7 @@ If the server answers with another name than the one you typed (`server.public_u
 
 ## What gets injected
 
-At session start: every **pinned** memory of the projects that apply to the session (projects without bindings, plus projects bound to the repository or directory), and the most relevant **auto** memories for the repository, within the project's `inject_budget_tokens` (default 1500) and `auto_inject_limit` (default 8). On each prompt: auto memories similar to the prompt that were not injected yet, within `prompt_budget_tokens` (default 800). **manual** memories are never injected. With a project's `inject_trust = human`, only human-confirmed memories are injected (your own agents' memories are always eligible for you).
+At session start: every **pinned** memory of the projects that apply to the session (projects without bindings, plus projects bound to the repository or directory), and the most relevant **auto** memories for the repository, within the project's `inject_budget_tokens` (default 1500) and `auto_inject_limit` (default 8). On each prompt: auto memories similar to the prompt that were not injected yet, within `prompt_budget_tokens` (default 800). **manual** memories are never injected. With a project's `inject_trust = human`, only human-confirmed memories are injected (an unconfirmed memory written by your own agents is also injected for you only if nobody else has ever changed its content, kind, mode, scope repos or paths, or expiry; after such a change it stays out until a person confirms it).
 
 The block looks like this (the agent sees it as reference data):
 
@@ -278,7 +278,7 @@ Repository rule files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/quipu.mdc`) alre
 
 Recommended workflow:
 
-1. **Review in the Web UI**: approve or confirm the memories worth sharing with everyone working on the repository (or pin them).
+1. **Review in the Web UI**: approve or confirm the memories worth sharing with everyone working on the repository.
 2. **Sync into the repository**:
 
    ```sh
@@ -294,6 +294,7 @@ How `quipu sync rules` behaves:
 
 - **Works against a remote server**: reads projects and memories over REST using your active `quipu login` profile (or `QUIPU_API_KEY` / `--server` / `--profile`). No local database is required on your workstation.
 - **Conservative defaults**: resolves the project from the repository's git remote or path bindings (same rules as hooks), excludes personal projects by default so personal memories are not written into shared repositories (pass `--allow-personal` to opt in), and selects active, non-superseded, non-expired memories with `trust=human` or `mode=pinned` (adjust with `--include human,pinned|pinned|human|agent|all`). If neither `CLAUDE.md` nor `AGENTS.md` exists, nothing is created until you pass `--file`.
+- **Unconfirmed pinned memories in team projects**: when the team project's `inject_trust` is `human` (the default for teams), or cannot be read, a run without `--include` writes only `trust=human` memories. Pinned memories nobody has confirmed are left out, removed from an existing managed block, and listed in the output (`excluded_unconfirmed_pinned` and `excluded_unconfirmed_pinned_ids` with `--json`). Confirm them (**Mark as verified** in the Web UI), or pass `--include human,pinned` to write them anyway. An `--include` you pass is used as given. Files you sync with `--file`, such as `.cursor/rules/quipu.mdc`, are only updated when you pass the same `--file` again.
 - **Managed block only**: updates only the section between `<!-- quipu:begin project=<id> ... -->` and `<!-- quipu:end -->` (appending it if absent). Bytes outside the block — including trailing newlines — are left untouched. Output is deterministic with no timestamps; unchanged files are not rewritten and keep their mtime.
 - **Secret check**: scans selected memories and the rendered block before writing; any detected secret aborts the write and reports the memory ID and secret type.
 - **No duplicate injection**: when hooks run in a repository with a synced managed block, `quipu hook` reads the `quipu:id` tags from `CLAUDE.md`, `AGENTS.md`, and `.cursor/rules/quipu.mdc` directly (without running `git`) and sends them to the server so those memories are skipped during injection. Excluded memories appear in the injection log with reason `in_rules_file`.

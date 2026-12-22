@@ -33,8 +33,8 @@ type ProjectSettingsView struct {
 	// AgentWriteReview sends explicit agent writes (memory_add) to review.
 	AgentWriteReview bool `json:"agent_write_review"`
 	// InjectTrust is any | human: the minimum trust for automatic injection
-	// into other people's sessions (an agent's own writes are always eligible
-	// for its owner).
+	// into other people's sessions (an agent's own writes are eligible for
+	// its owner unless somebody else has changed them).
 	InjectTrust string `json:"inject_trust"`
 	// Decay is off | flag | demote: what happens to mode=auto memories not
 	// used for DecayDays (flag: marked stale; demote: also switched to

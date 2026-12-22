@@ -42,6 +42,83 @@ Thanks to everyone who contributed to this release: @alice (bug reports, docs), 
 
 - **Extraction deduplication safety & missing-target update inference** (#87): near-duplicate extracted memories (similarity ≥ `dedupe_threshold` with a different content hash) now compare material tokens (numbers/units, versions, backtick code/commands/paths, CLI flags, EN/ZH negation polarity, explicit paths/URLs, and developer tool names) and route material changes to human review as `update` proposals instead of silently dropping them as duplicates; `op="update"` proposals missing `target_id` now infer the nearest memory at or above `conflict_threshold` as an `update` proposal before falling back to `add`, across both server-side and client-side extraction.
 
+## [1.0.2] - 2026-12-22
+
+Security release. On top of 1.0.1 it contains only the three fixes below and a
+Go toolchain update, with no database migrations and no changes to REST routes,
+MCP tools or CLI flags.
+**Upgrading is recommended, especially for instances with team projects.**
+Upgrade the server, and the CLI on every workstation and CI runner that runs
+`quipu sync rules`: that fix is in the CLI.
+
+### Security
+
+All three let memory text that no person had confirmed reach an agent's context
+or rule files. Each needs a valid credential with write access to the project;
+none lets anyone without one in.
+
+- **Agents could activate a memory that had not passed review** (0.1.0 –
+  1.0.1, personal and team projects). An agent allowed to update memories could
+  make a memory that was still waiting for review, or had been rejected, active
+  without anyone's decision. This includes memories held back by the poisoning
+  defense (1.0.1). Only a person's decision can activate such a memory now.
+- **With `inject_trust = human`, your own agents' memories stayed injectable
+  after other people changed them** (0.1.0 – 1.0.1, team projects). An
+  unconfirmed memory written by you or your agents was still injected into your
+  sessions after someone else had rewritten it. It now is only while nobody
+  else has changed it.
+- **`quipu sync rules` wrote unconfirmed pinned memories into rule files** of
+  team projects that inject only human-confirmed memories (1.0.1). Rule files
+  are read by coding agents as instructions. The default selection now follows
+  the project's `inject_trust`.
+
+Release binaries are now built with Go 1.26.12 (was 1.26.11), which fixes five
+vulnerabilities in the standard library's HTTP and MIME code that `govulncheck`
+reported as reachable: GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051
+and GO-2026-7052.
+
+### Changed
+
+What you may notice after upgrading:
+
+- **Some memories stop being injected until a person confirms them** (**Mark as
+  verified** in the Web UI): in team projects with `inject_trust = human`,
+  unconfirmed memories of yours whose content, kind, mode, scope repos or
+  paths, or expiry someone else has changed, or whose version history is
+  incomplete (possible with some imports).
+- **Agent calls on never-approved memories:** they can no longer make one
+  active. A call that would have done so for a memory still waiting for review
+  leaves it `pending`, and an agent restoring a rejected memory gets 403.
+  People's own actions work as before.
+- **Reviews:** rejecting a new memory now removes it even if it was archived or
+  made active meanwhile, and approving one that was archived works instead of
+  returning 409.
+- **`quipu sync rules` without `--include`**, in a team project whose
+  `inject_trust` is `human` (the default for teams) or cannot be read, writes
+  only human-confirmed memories. The next run removes unconfirmed pinned
+  entries from the managed block and lists them; until then `--check` fails for
+  files that contain them. Files you sync with `--file` (for example
+  `.cursor/rules/quipu.mdc`) need the same flag again. An `--include` you pass
+  is used as before.
+
+### After upgrading
+
+Nothing already stored is changed. Please check:
+
+- **Memories activated without approval** stay active. As a project manager,
+  list `GET /v1/reviews?status=pending` and `?status=rejected` (follow
+  `next_cursor`) and look for reviews of new memories (`action` is `add`) whose
+  memory is `active` (`current.status`). If the review is pending, approve it
+  to keep the memory or reject it to remove it; if it was rejected, delete the
+  memory.
+- **Rule files** that were synced with 1.0.1: run `quipu sync rules` again and
+  review the change. Entries tagged `mode=pinned trust=agent` had not been
+  confirmed when they were written.
+
+### Contributors
+
+Thanks to everyone who contributed to this release: @evilgaoshu (security, code, docs).
+
 ## [1.0.1] - 2026-12-04
 
 Patch and onboarding release following 1.0.0: zero-key local setup, client-side
@@ -190,7 +267,8 @@ First public release: a single binary for one person or a small team.
 - **CLI.** `init` (interactive or fully non-interactive: admin password, model provider), `serve` (prints the Web UI and MCP addresses and next steps), `service install` (systemd user unit or launchd agent), `agent`, `doctor`, `healthcheck`, `version`.
 - **Deployment.** Release archives for Linux, macOS and Windows on amd64 and arm64 with `checksums.txt`, SBOMs and a keyless cosign signature; `install.sh` (`curl -fsSL https://quipumem.com/install.sh | sh`); a Dockerfile, Docker Compose file and reverse proxy examples (`docs/deploy.md`).
 
-[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/evilgaoshu/quipu/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/evilgaoshu/quipu/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/evilgaoshu/quipu/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/evilgaoshu/quipu/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/evilgaoshu/quipu/releases/tag/v0.1.0

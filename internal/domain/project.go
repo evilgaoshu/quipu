@@ -219,7 +219,9 @@ func (p Policy) Demotable(m *Memory, now time.Time) bool {
 // Injectable reports whether automatic injection (hooks) may use memory m
 // under this policy: it must be active and not mode=manual, and its trust
 // must reach InjectMinTrust unless ownWrite is true, i.e. it was written by
-// an agent of the user the injection is for (design §3.3). Permission
+// an agent of the user the injection is for and nobody else has ever changed
+// what is injected (design §3.3; internal/inject checks the history).
+// Permission
 // (inject) and scope matching are checked separately.
 func (p Policy) Injectable(m *Memory, ownWrite bool) bool {
 	if m == nil || m.Status != StatusActive || m.Mode == ModeManual {

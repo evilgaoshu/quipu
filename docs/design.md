@@ -132,6 +132,7 @@ Project 级策略：
 - 自己名下 Agent 写入的记忆，自动注入给自己时不受 `inject_min_trust` 限制；但因 `poison_defense = review` 进入 `status = pending` 的记忆在人工审核通过前**不会**注入给任何人（包括写入者自己）。
 - REST 和 Web 设置里这几项叫 `extraction`（`on` / `review` / `off`，对应 `auto_capture_review` 和是否提炼）、`agent_write_review`、`inject_trust`（`any` / `human`）、`poison_defense`（`review` / `warn` / `off`），见 api.md。
 - Agent 修改 `trust = human` 的记忆时，修改一律进入待审核队列。**Agent 不能静默覆盖人工确认过的记忆。** Agent 修改 `trust = agent` 的记忆若命中投毒检测且 `poison_defense = review`，同样转为待审核修改提议，原活跃记忆保持不变。
+- 新建时需要审核的记忆，只有人的决定能让它生效：agent 的归档、删除、恢复、取消归档都不能代替审核（仍待审核时保持 `pending`，已驳回时拒绝）；驳回新增对该记忆一律生效，无论它当时处于什么状态。是否"尚未经人确认"由版本历史推导，不另存字段。
 - 注入候选的判定集中在 `domain.Policy.Injectable(m, ownWrite)`：`status = active`、`mode ≠ manual`，并且 `trust ≥ inject_min_trust` 或是本人 Agent 写入的；`inject` 权限与 scope 另行检查。
 - 团队 Project 的默认组合（`agent_write_review = on`、`auto_capture_review = on`、`inject_min_trust = human`、`poison_defense = review`）保证：Agent 写入的团队记忆在被人确认之前不会被注入任何人的会话；即使管理员关闭了常规审核，`trust = agent` 的记忆也只会注入给写入者自己，且命中投毒规则的写入仍会被拦进审核队列。个人 Project 同样默认 `poison_defense = review`，防止来自外部仓库/网页的间接提示注入经自动提炼或 Agent 写入直接进入活跃记忆。这组"记忆投毒"场景有专门的测试（`internal/service/teams_test.go`、`internal/poison/`、`evals/poisoning/`）。
 
@@ -416,7 +417,7 @@ SessionEnd ──（结束会话）───────────────
 - 未设置绑定，即全局 Project，比如个人的"通用偏好"。
 - `bindings` 匹配当前会话的 git remote 或 cwd。
 
-**适用记忆**：`status=active`、未过期、`mode` 为 `pinned` 或 `auto`（`manual` 永不自动注入）；scope 匹配（`scope.repos` 非空时必须包含当前仓库，仓库未知则不注入；`scope.paths` 是仓库内的 glob，与 cwd 有交集才注入；tags 不限制）；信任级别满足 Project 的 `inject_trust`：为 `human` 时只注入 `trust=human` 的记忆，但会话属主自己名下 agent 写的记忆不受限。
+**适用记忆**：`status=active`、未过期、`mode` 为 `pinned` 或 `auto`（`manual` 永不自动注入）；scope 匹配（`scope.repos` 非空时必须包含当前仓库，仓库未知则不注入；`scope.paths` 是仓库内的 glob，与 cwd 有交集才注入；tags 不限制）；信任级别满足 Project 的 `inject_trust`：为 `human` 时只注入 `trust=human` 的记忆，但会话属主自己名下 agent 写的记忆不受限。团队 Project 中，只有当别人从未改过它的 `content`、`kind`、`mode`、`scope.repos` / `scope.paths` 和过期时间时（按 `memory_versions` 的操作者判断），本人 agent 写的未确认记忆才享受这项豁免；一旦被别人改过，只有人工确认后才会注入，本人 agent 之后的编辑或恢复不能让豁免回来。只改 tags、归档、取消归档、删除与恢复删除不影响；版本历史缺失或版本号不连续时不豁免。
 
 | 时机 | 注入内容 | 默认预算 |
 |---|---|---|
