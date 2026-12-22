@@ -95,12 +95,12 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
   | `auto_inject_limit` | int | 8 | 8 | 每次注入最多几条 `mode=auto` 记忆（1–100） |
   | `extraction` | `on\|review\|off` | `on` | `review` | 自动提炼：直接入库 / 进审核队列 / 关闭 |
   | `agent_write_review` | bool | false | **true** | agent 显式写入（`memory_add`、POST memories）是否先进审核 |
-  | `inject_trust` | `any\|human` | `any` | `human` | 自动注入给他人的最低信任级别（agent 自己写的记忆注入给自己的属主不受限） |
+  | `inject_trust` | `any\|human` | `any` | `human` | 自动注入给他人的最低信任级别（agent 自己写、且别人从未改过其注入内容的记忆，注入给自己的属主不受限） |
   | `decay` | `off\|flag\|demote` | `flag` | `flag` | v0.3 记忆衰减：`flag` 只把长期未用的 `auto` 记忆标为 `stale`；`demote` 另由每日任务把其中 `trust=agent` 的降为 `manual`（见"记忆衰减"） |
   | `decay_days` | int | 90 | 90 | 多少天未被使用或修改算 stale（1–3650） |
   | `poison_defense` | `review\|warn\|off` | `review` | `review` | 写入侧投毒规则检测（仅作用于 agent 写入与自动提炼，不影响人类直接写入）：`review` 标记并转入审核队列（不静默丢弃），`warn` 仅记入审计与响应头 `X-Quipu-Poison-Flags`，`off` 关闭 |
 
-  存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。注入是否可用某条记忆由 `domain.Policy.Injectable(m, ownWrite)` 判定：`status=active`、`mode≠manual`，且 `trust` 达到 `InjectMinTrust` 或者是本人 agent 写的（`ownWrite`）；`inject` 权限和 scope 另行检查。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
+  存储在 `projects.settings` JSON 列（`domain.ProjectSettings`，只存覆盖项）。注入是否可用某条记忆由 `domain.Policy.Injectable(m, ownWrite)` 判定：`status=active`、`mode≠manual`，且 `trust` 达到 `InjectMinTrust` 或者是本人 agent 写的且别人从未改过其 `content`、`kind`、`mode`、scope 的 repos/paths 或过期时间（`ownWrite`，由 `internal/inject` 按版本历史判定）；`inject` 权限和 scope 另行检查。服务端读取用 `a.Projects.Policy(ctx, p, projectID)` 或 `project.Settings.Policy(project.Kind)` 得到 `domain.Policy`（字段 `AutoCapture`、`AutoCaptureReview`、`AgentWriteReview`、`InjectMinTrust`、`SessionStartBudget`、`PromptBudget`、`AutoInjectLimit`）。
 - **Binding**：`{"id","project_id","type":"git_remote|path","pattern","created_at"}`。请求体 `{"type","pattern"}`：`git_remote` 的 pattern 接受任意 remote 写法并规范化为 `host/org/repo`（`repo` 是 `git_remote` 的别名，`value` 是 `pattern` 的别名）；`path` 是绝对路径前缀（匹配该目录及子目录），可含 glob（`path.Match` 语法，匹配目录或其任一上级）。没有绑定的 project 是全局的。草案中的 `default` 类型取消：MCP `memory_add` 的默认 project 规则见下文。
 
 ## Memory

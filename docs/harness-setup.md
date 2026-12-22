@@ -254,7 +254,7 @@ If the server answers with another name than the one you typed (`server.public_u
 
 ## What gets injected
 
-At session start: every **pinned** memory of the projects that apply to the session (projects without bindings, plus projects bound to the repository or directory), and the most relevant **auto** memories for the repository, within the project's `inject_budget_tokens` (default 1500) and `auto_inject_limit` (default 8). On each prompt: auto memories similar to the prompt that were not injected yet, within `prompt_budget_tokens` (default 800). **manual** memories are never injected. With a project's `inject_trust = human`, only human-confirmed memories are injected (your own agents' memories are always eligible for you).
+At session start: every **pinned** memory of the projects that apply to the session (projects without bindings, plus projects bound to the repository or directory), and the most relevant **auto** memories for the repository, within the project's `inject_budget_tokens` (default 1500) and `auto_inject_limit` (default 8). On each prompt: auto memories similar to the prompt that were not injected yet, within `prompt_budget_tokens` (default 800). **manual** memories are never injected. With a project's `inject_trust = human`, only human-confirmed memories are injected (an unconfirmed memory written by your own agents is also injected for you only if nobody else has ever changed its content, kind, mode, scope repos or paths, or expiry; after such a change it stays out until a person confirms it).
 
 The block looks like this (the agent sees it as reference data):
 
