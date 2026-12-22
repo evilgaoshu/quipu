@@ -413,7 +413,7 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 	for _, pr := range props {
 		outcomes = append(outcomes, x.apply(ctx, ap, sess, targets, pr, lease.ChunkAt))
 	}
-	newSummary, note, err := x.clientSummary(ctx, in, sess, targets, ap.UserID, modelLabel, lease.ToSeq)
+	newSummary, note, err := x.clientSummary(ctx, in, sess, targets, ap.UserID, modelLabel, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +461,7 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 // clientSummary turns the client's summary reply into a storable summary. note
 // says why there is none.
 func (x *Extractor) clientSummary(ctx context.Context, in SubmitInput, sess *store.HarnessSession, targets map[string]*target,
-	userID, model string, throughSeq int64) (sum *store.SessionSummary, note string, err error) {
+	userID, model string, lease *store.ExtractionLease) (sum *store.SessionSummary, note string, err error) {
 	cur, writable, note, err := x.loadSummary(ctx, sess, targets)
 	if err != nil || !writable {
 		return nil, note, err
@@ -476,7 +476,19 @@ func (x *Extractor) clientSummary(ctx context.Context, in SubmitInput, sess *sto
 	if err != nil {
 		return nil, err.Error(), nil
 	}
-	sum, note = x.acceptSummary(draft, sess, userID, model, cur, throughSeq)
+	var fromSeq int64
+	if cur == nil {
+		// The first event of the leased chunk. lease.FromSeq is the cursor
+		// before it, which would hide events retention removed unprocessed.
+		events, err := x.st.ListSessionEvents(ctx, sess.ID, lease.FromSeq, 1)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(events) > 0 && events[0].Seq <= lease.ToSeq {
+			fromSeq = events[0].Seq
+		}
+	}
+	sum, note = x.acceptSummary(draft, sess, userID, model, cur, fromSeq, lease.ToSeq)
 	return sum, note, nil
 }
 

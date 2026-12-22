@@ -258,7 +258,7 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			outcomes = append(outcomes, x.apply(ctx, p, sess, targets, pr, chunkAt))
 		}
 		if summarize {
-			sum, note := x.summarize(ctx, llm, run, sess, p.UserID, summary, chunk[len(chunk)-1].Seq, transcript)
+			sum, note := x.summarize(ctx, llm, run, sess, p.UserID, summary, chunk[0].Seq, chunk[len(chunk)-1].Seq, transcript)
 			if note != "" {
 				summaryNotes = append(summaryNotes, fmt.Sprintf("chunk %d: %s", run.Chunks, note))
 			}

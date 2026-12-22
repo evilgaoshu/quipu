@@ -202,7 +202,7 @@ func TestExtractRollingSummaryAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "Fix flaky SQLite store test" || got.Status != store.SummaryStatusDone || got.ThroughSeq != 4 || got.PromptVersion != SummaryPromptVersion || got.ProjectID != env.repoProj.ID {
+	if got.Title != "Fix flaky SQLite store test" || got.Status != store.SummaryStatusDone || got.FromSeq != 1 || got.ThroughSeq != 4 || got.PromptVersion != SummaryPromptVersion || got.ProjectID != env.repoProj.ID {
 		t.Fatalf("unexpected summary: %+v", got)
 	}
 
@@ -223,7 +223,7 @@ func TestExtractRollingSummaryAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got2.Title != "Fix flaky SQLite store test and add docs" || got2.ThroughSeq != 5 {
+	if got2.Title != "Fix flaky SQLite store test and add docs" || got2.FromSeq != 1 || got2.ThroughSeq != 5 || got2.Repo != "github.com/acme/widgets" {
 		t.Fatalf("resumed summary not updated: %+v", got2)
 	}
 }
@@ -492,7 +492,7 @@ func TestClientExtractionSummary(t *testing.T) {
 		t.Fatalf("SubmitClient: sub=%+v err=%v", sub, err)
 	}
 	sum, err := env.st.GetSessionSummary(env.ctx, sess.ID)
-	if err != nil || sum.Title != "Client summary v1" || sum.ThroughSeq != 2 || sum.Model != "client:claude-code/claude-haiku-4-5" {
+	if err != nil || sum.Title != "Client summary v1" || sum.FromSeq != 1 || sum.ThroughSeq != 2 || sum.Repo != "github.com/acme/widgets" || sum.Model != "client:claude-code/claude-haiku-4-5" {
 		t.Fatalf("unexpected client summary: %+v err=%v", sum, err)
 	}
 	if evs, _ := env.st.ListSessionEvents(env.ctx, sess.ID, 0, 10); len(evs) != 0 {
@@ -546,7 +546,8 @@ func TestClientExtractionSummary(t *testing.T) {
 			t.Fatalf("submit %d: %+v err=%v", seq, res, err)
 		}
 		now, err := env.st.GetSessionSummary(env.ctx, sess.ID)
-		if raw, _ := json.Marshal(now); err != nil || strings.Contains(string(raw)+res.Run.Error, fakeKey) || (tc.want != "") != (now.Title == "Client summary v1") {
+		if raw, _ := json.Marshal(now); err != nil || strings.Contains(string(raw)+res.Run.Error, fakeKey) || (tc.want != "") != (now.Title == "Client summary v1") ||
+			now.FromSeq != 1 || (tc.want == "" && now.ThroughSeq <= 2) {
 			t.Fatalf("submit %d: summary %+v err=%v", seq, now, err)
 		}
 	}
@@ -607,7 +608,7 @@ func TestSummarySharingFollowsSessionContext(t *testing.T) {
 	// after moving back.
 	calls := len(llm.calls)
 	env.touch(t, "match", b, "/g")
-	if sum := env.summarize(t, ext, llm, s.ID, "second"); sum.Title != "first" || sum.Shared || sum.ProjectID != env.repoProj.ID {
+	if sum := env.summarize(t, ext, llm, s.ID, "second"); sum.Title != "first" || sum.Shared || sum.ProjectID != env.repoProj.ID || sum.Repo != a {
 		t.Fatalf("after a project change: %+v", sum)
 	}
 	if len(llm.summaries) != calls || strings.Contains(llm.calls[calls].Messages[0].Content, "goal of first") {
@@ -658,6 +659,13 @@ func TestSummaryUnsharedWhenLeavingBoundRepo(t *testing.T) {
 	env.touch(t, "one", "github.com/acme/widgets", "/w")
 	if sum := env.summarize(t, ext, llm, s.ID, "back"); sum.Title != "back" || sum.Shared {
 		t.Fatalf("back inside: %+v", sum)
+	}
+	// Another repository updates the summary, which keeps naming the first one.
+	if s = env.touch(t, "one", "github.com/else/where", "/x"); s.Repo != "github.com/else/where" || s.ProjectID != env.repoProj.ID {
+		t.Fatalf("session = %+v", s)
+	}
+	if sum := env.summarize(t, ext, llm, s.ID, "elsewhere"); sum.Title != "elsewhere" || sum.Repo != "github.com/acme/widgets" {
+		t.Fatalf("after changing repository: %+v", sum)
 	}
 }
 
@@ -866,6 +874,9 @@ func TestSummariesOffClientPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if before.FromSeq != 2 || before.ThroughSeq != 2 {
+		t.Fatalf("a summary started mid-session must say so: %+v", before)
+	}
 
 	// Turned off between claim and submit: the memories are applied, the
 	// summary is not.
@@ -881,6 +892,85 @@ func TestSummariesOffClientPath(t *testing.T) {
 	after, err := env.st.GetSessionSummary(env.ctx, sess.ID)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("summary changed while off: %+v -> %+v err=%v", before, after, err)
+	}
+}
+
+// from_seq is where the first stored summary starts, not where the run or the
+// session did.
+func TestSummaryFromSeqMarksSkippedStart(t *testing.T) {
+	const good = `{"memories":[],"session":{"title":"t","goal":"g","status":"partial"}}`
+	for name, tc := range map[string]struct {
+		offFirst   bool     // one event is extracted with summaries off
+		replies    []string // one per following event, each its own chunk
+		from, last int64
+	}{
+		"fresh, several chunks in one run": {replies: []string{good, good}, from: 1, last: 2},
+		"first chunk with summaries off":   {offFirst: true, replies: []string{good, good}, from: 2, last: 3},
+		"first summary call failed":        {replies: []string{`{"memories":[],"session":"broken"}`, good}, from: 2, last: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newSummaryEnv(t)
+			sess := env.newSession(t, "from", env.repoProj.ID, env.persProj.ID)
+			llm := &seqLLM{}
+			extract := func(summaries bool, replies ...string) {
+				t.Helper()
+				evs := make([]store.SessionEvent, len(replies))
+				for i := range evs {
+					evs[i] = store.SessionEvent{Role: "user", Content: "work", Tokens: 20}
+				}
+				if _, err := env.st.AppendSessionEvents(env.ctx, sess.ID, evs); err != nil {
+					t.Fatal(err)
+				}
+				llm.replies = append(llm.replies, replies...)
+				x := New(env.st, env.svc.Memories, env.cs, nil, func() provider.LLM { return llm },
+					config.CaptureConfig{Summaries: summaries, ChunkTokens: 20}, slog.New(slog.DiscardHandler))
+				if run, err := x.Extract(env.ctx, sess.ID); err != nil || run.Status != RunOK {
+					t.Fatalf("run = %+v err=%v", run, err)
+				}
+			}
+			if tc.offFirst {
+				extract(false, good)
+			}
+			extract(true, tc.replies...)
+			sum, err := env.st.GetSessionSummary(env.ctx, sess.ID)
+			if err != nil || sum.FromSeq != tc.from || sum.ThroughSeq != tc.last {
+				t.Fatalf("summary = %+v err=%v, want %d..%d", sum, err, tc.from, tc.last)
+			}
+			extract(true, good)
+			sum, err = env.st.GetSessionSummary(env.ctx, sess.ID)
+			if err != nil || sum.FromSeq != tc.from || sum.ThroughSeq != tc.last+1 {
+				t.Fatalf("next run: %+v err=%v, want %d..%d", sum, err, tc.from, tc.last+1)
+			}
+		})
+	}
+}
+
+// The lease only holds the cursor before its chunk. Events retention removed
+// unprocessed must still show as skipped.
+func TestClientSummaryFromSeqAfterRemovedEvents(t *testing.T) {
+	env := newSummaryEnv(t)
+	sess := env.newSession(t, "client-gap", env.repoProj.ID, env.persProj.ID)
+	if _, err := env.st.AppendSessionEvents(env.ctx, sess.ID, []store.SessionEvent{
+		{Role: "user", Content: "expired", Tokens: 10},
+		{Role: "user", Content: "still here", Tokens: 10},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.st.DeleteSessionEventsUpTo(env.ctx, sess.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	x := New(env.st, env.svc.Memories, env.cs, nil, nil,
+		config.CaptureConfig{Summaries: true, Extractor: config.ExtractorClient}, slog.New(slog.DiscardHandler))
+	c, err := x.ClaimClient(env.ctx, env.agentP, ClaimInput{SessionID: sess.ID, Harness: "claude-code"})
+	if err != nil || c == nil || c.FromSeq != 0 {
+		t.Fatalf("claim: %+v err=%v", c, err)
+	}
+	if _, err := x.SubmitClient(env.ctx, env.agentP, c.LeaseID, SubmitInput{LeaseToken: c.LeaseToken,
+		RawOutput: `{"memories":[]}`, SummaryOutput: `{"title":"t","goal":"g"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := env.st.GetSessionSummary(env.ctx, sess.ID); err != nil || sum.FromSeq != 2 || sum.ThroughSeq != 2 {
+		t.Fatalf("summary = %+v err=%v", sum, err)
 	}
 }
 

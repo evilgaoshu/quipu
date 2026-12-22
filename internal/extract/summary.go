@@ -90,10 +90,11 @@ func summaryRequest(sess *store.HarnessSession, cur *store.SessionSummary, trans
 	return system, renderSummaryUser(template, sessionContext(sess), renderCurrentSummary(cur), transcript)
 }
 
-// summarize asks the LLM to update the summary with one chunk. It returns nil
-// and a note when there is nothing to store; the previous summary then stays.
+// summarize asks the LLM to update the summary with one chunk, the events
+// fromSeq..throughSeq. It returns nil and a note when there is nothing to store;
+// the previous summary then stays.
 func (x *Extractor) summarize(ctx context.Context, llm provider.LLM, run *store.ExtractionRun, sess *store.HarnessSession,
-	userID string, cur *store.SessionSummary, throughSeq int64, transcript string) (*store.SessionSummary, string) {
+	userID string, cur *store.SessionSummary, fromSeq, throughSeq int64, transcript string) (*store.SessionSummary, string) {
 	system, user := summaryRequest(sess, cur, transcript)
 	var draft *SessionSummaryDraft
 	err := x.call(ctx, llm, run, system, user, `{"title": ..., "goal": ..., ...}`, func(s string) (err error) {
@@ -104,18 +105,23 @@ func (x *Extractor) summarize(ctx context.Context, llm provider.LLM, run *store.
 		x.log.Warn("session summary skipped", "session", sess.ID, "err", err)
 		return nil, err.Error()
 	}
-	return x.acceptSummary(draft, sess, userID, run.Model, cur, throughSeq)
+	return x.acceptSummary(draft, sess, userID, run.Model, cur, fromSeq, throughSeq)
 }
 
-// acceptSummary cleans a draft from the server's or a client's LLM.
+// acceptSummary cleans a draft from the server's or a client's LLM. fromSeq is
+// where the draft's chunk starts; a summary that continues cur keeps cur's.
 func (x *Extractor) acceptSummary(draft *SessionSummaryDraft, sess *store.HarnessSession, userID, model string,
-	cur *store.SessionSummary, throughSeq int64) (*store.SessionSummary, string) {
+	cur *store.SessionSummary, fromSeq, throughSeq int64) (*store.SessionSummary, string) {
 	if dropsContent(draft, cur) {
 		return nil, "session summary has no content; kept the previous one"
 	}
 	sum, redactions, note := sanitizeSessionSummary(draft, sess, userID, model, throughSeq, x.now())
 	if sum == nil {
 		return nil, note
+	}
+	sum.FromSeq = fromSeq
+	if cur != nil {
+		sum.FromSeq = cur.FromSeq
 	}
 	if len(redactions) > 0 {
 		x.log.Warn("session summary redacted secrets", "session", sess.ID, "types", redactions)

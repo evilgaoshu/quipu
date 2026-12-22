@@ -34,6 +34,56 @@ func seedSummaryFixture(t *testing.T, st *Store) (user *domain.User, proj *domai
 	return user, proj, ag, sess
 }
 
+// repo and from_seq describe where a summary started, so only the insert sets
+// them.
+func TestSessionSummaryOriginIsFixedByTheFirstWrite(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	user, _, ag, _ := seedSummaryFixture(t, st)
+	report := func(repo string) *HarnessSession {
+		t.Helper()
+		sess, err := st.UpsertHarnessSession(ctx, &HarnessSession{AgentID: ag.ID, Harness: "claude-code", ExternalID: "origin", Repo: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	get := func(id string) *SessionSummary {
+		t.Helper()
+		s, err := st.GetSessionSummary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	sess := report("github.com/acme/first")
+	put := func(from, through int64) {
+		t.Helper()
+		ok, err := st.UpsertSessionSummary(ctx, &SessionSummary{SessionID: sess.ID, UserID: user.ID, Title: "t",
+			Repo: "ignored", FromSeq: from, ThroughSeq: through})
+		if err != nil || !ok {
+			t.Fatalf("upsert: ok=%v err=%v", ok, err)
+		}
+	}
+	put(3, 4)
+	if s := get(sess.ID); s.Repo != "github.com/acme/first" || s.FromSeq != 3 || s.ThroughSeq != 4 {
+		t.Fatalf("insert: %+v", s)
+	}
+	report("github.com/acme/second")
+	put(5, 8)
+	s := get(sess.ID)
+	if s.Repo != "github.com/acme/first" || s.FromSeq != 3 || s.ThroughSeq != 8 {
+		t.Fatalf("update changed the origin: %+v", s)
+	}
+	s.Repo, s.FromSeq, s.Title = "github.com/acme/edited", 1, "edited"
+	if err := st.UpdateSessionSummary(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if s = get(sess.ID); s.Repo != "github.com/acme/first" || s.FromSeq != 3 || s.Title != "edited" {
+		t.Fatalf("edit changed the origin: %+v", s)
+	}
+}
+
 // markShareable gives sess the project and the meta of a session whose context
 // matched the project's bindings.
 func markShareable(t *testing.T, st *Store, sessID, projID string) {

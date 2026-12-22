@@ -204,7 +204,11 @@ Web 会话页展示总结，可以改、可以删。人改过的总结不再被�
 ```
 -- 0170–0179 会话记忆
 session_summaries(seq INTEGER PK, session_id UNIQUE → sessions ON DELETE CASCADE, user_id, project_id NULL,
-                  title, status, body JSON, search_fts, through_seq, model, prompt_version,
+                  repo,                        -- 首次写入总结时会话的仓库，之后不改（sessions.repo 会被后续 hook 覆盖）
+                  title, status, body JSON, search_fts,
+                  from_seq, through_seq,       -- 覆盖的事件序号（含两端）；from_seq 首次写入后不改，
+                                               -- 大于 1 表示前面的事件没有总结，0 表示未知
+                  model, prompt_version,
                   shared,                      -- 1 = 可共享给有授权的其他 agent，默认 0
                   poison_flags JSON, confirmed_at, edited_at, created_at, updated_at)
 session_summaries_fts(search_fts)      FTS5 外部内容表，content_rowid = seq

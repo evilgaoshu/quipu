@@ -56,16 +56,24 @@ type SessionSummaryBody struct {
 
 // SessionSummary is one row of session_summaries.
 type SessionSummary struct {
-	Seq           int64              `json:"seq"`
-	SessionID     string             `json:"session_id"`
-	UserID        string             `json:"user_id"`
-	ProjectID     string             `json:"project_id,omitempty"`
-	Title         string             `json:"title"`
-	Status        string             `json:"status"`
-	Body          SessionSummaryBody `json:"body"`
-	ThroughSeq    int64              `json:"through_seq"`
-	Model         string             `json:"model,omitempty"`
-	PromptVersion string             `json:"prompt_version,omitempty"`
+	Seq       int64  `json:"seq"`
+	SessionID string `json:"session_id"`
+	UserID    string `json:"user_id"`
+	ProjectID string `json:"project_id,omitempty"`
+	// Repo is the session's repository when the summary was first stored.
+	// UpsertSessionSummary takes it from the session row; setting it has no
+	// effect.
+	Repo   string             `json:"repo,omitempty"`
+	Title  string             `json:"title"`
+	Status string             `json:"status"`
+	Body   SessionSummaryBody `json:"body"`
+	// FromSeq and ThroughSeq are the first and last session_events.seq the
+	// summary covers. FromSeq is fixed by the first write; above 1 it marks a
+	// partial summary, 0 an unknown start.
+	FromSeq       int64  `json:"from_seq"`
+	ThroughSeq    int64  `json:"through_seq"`
+	Model         string `json:"model,omitempty"`
+	PromptVersion string `json:"prompt_version,omitempty"`
 	// Shared is computed by UpsertSessionSummary; setting it has no effect.
 	Shared      bool       `json:"shared"`
 	PoisonFlags []string   `json:"poison_flags,omitempty"`
@@ -112,8 +120,8 @@ func (s *SessionSummary) Poisoned() bool {
 	return len(s.PoisonFlags) > 0
 }
 
-const sessionSummaryCols = `seq, session_id, user_id, COALESCE(project_id, ''), title, status, body,
-	through_seq, model, prompt_version, shared, poison_flags, confirmed_at, edited_at, created_at, updated_at`
+const sessionSummaryCols = `seq, session_id, user_id, COALESCE(project_id, ''), repo, title, status, body,
+	from_seq, through_seq, model, prompt_version, shared, poison_flags, confirmed_at, edited_at, created_at, updated_at`
 
 func scanSessionSummary(sc interface{ Scan(...any) error }) (*SessionSummary, error) {
 	var (
@@ -122,8 +130,8 @@ func scanSessionSummary(sc interface{ Scan(...any) error }) (*SessionSummary, er
 		confirmed, edited sql.NullString
 		created, updated  string
 	)
-	if err := sc.Scan(&s.Seq, &s.SessionID, &s.UserID, &s.ProjectID, &s.Title, &s.Status, &body,
-		&s.ThroughSeq, &s.Model, &s.PromptVersion, &s.Shared, &flags, &confirmed, &edited, &created, &updated); err != nil {
+	if err := sc.Scan(&s.Seq, &s.SessionID, &s.UserID, &s.ProjectID, &s.Repo, &s.Title, &s.Status, &body,
+		&s.FromSeq, &s.ThroughSeq, &s.Model, &s.PromptVersion, &s.Shared, &flags, &confirmed, &edited, &created, &updated); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(body), &s.Body); err != nil {
@@ -189,7 +197,8 @@ const (
 // lose the text the owner has to judge), the stored through_seq is higher, or
 // the session changed project (its content would mix both). shared is derived
 // from the session row in the same statement, so a change during a slow LLM
-// call is seen.
+// call is seen. repo, taken from that row too, and from_seq are only set by the
+// insert.
 func (q *Q) UpsertSessionSummary(ctx context.Context, s *SessionSummary) (bool, error) {
 	status, bodyJSON, searchFTS, flagsJSON, err := marshalSummaryFields(s)
 	if err != nil {
@@ -204,10 +213,10 @@ func (q *Q) UpsertSessionSummary(ctx context.Context, s *SessionSummary) (bool, 
 		created = now
 	}
 	res, err := q.db.ExecContext(ctx, `INSERT INTO session_summaries (
-			session_id, user_id, project_id, title, status, body, search_fts,
-			through_seq, model, prompt_version, poison_flags, confirmed_at, edited_at,
+			session_id, user_id, project_id, repo, title, status, body, search_fts,
+			from_seq, through_seq, model, prompt_version, poison_flags, confirmed_at, edited_at,
 			created_at, updated_at, shared
-		) SELECT se.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		) SELECT se.id, ?, ?, se.repo, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 			se.project_id IS NOT NULL AND se.project_id IS ?
 				AND json_extract(se.meta, '$.`+MetaContextChecked+`') IS NOT NULL
 				AND json_extract(se.meta, '$.`+MetaContextUnmatched+`') IS NULL
@@ -231,7 +240,7 @@ func (q *Q) UpsertSessionSummary(ctx context.Context, s *SessionSummary) (bool, 
 		  AND (json_array_length(session_summaries.poison_flags) = 0 OR session_summaries.confirmed_at IS NOT NULL)
 		  AND excluded.through_seq >= session_summaries.through_seq`,
 		s.UserID, nullStr(s.ProjectID), s.Title, status, bodyJSON, searchFTS,
-		s.ThroughSeq, s.Model, s.PromptVersion, flagsJSON, tsPtr(s.ConfirmedAt), tsPtr(s.EditedAt),
+		s.FromSeq, s.ThroughSeq, s.Model, s.PromptVersion, flagsJSON, tsPtr(s.ConfirmedAt), tsPtr(s.EditedAt),
 		ts(created), ts(now), nullStr(s.ProjectID), s.SessionID)
 	if err != nil {
 		return false, mapErr(err, "session summary")

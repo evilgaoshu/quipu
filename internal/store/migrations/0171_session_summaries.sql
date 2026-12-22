@@ -8,12 +8,27 @@ CREATE TABLE session_summaries (
     session_id     TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
     user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     project_id     TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    -- Repository of the session when the summary was first stored, never
+    -- changed afterwards: later hooks overwrite sessions.repo, so it cannot say
+    -- where a summary came from. Empty when the session had reported none.
+    repo           TEXT NOT NULL DEFAULT '',
     title          TEXT NOT NULL DEFAULT '',
     status         TEXT NOT NULL DEFAULT 'unknown' CHECK (status IN ('done', 'partial', 'abandoned', 'unknown')),
     body           TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(body) AND json_type(body) = 'object'),
     -- Searchable text (title, goal, outcome, decisions, pitfalls, files,
     -- open_items, keywords) segmented with internal/textseg.SegmentForFTS.
     search_fts     TEXT NOT NULL DEFAULT '',
+    -- from_seq and through_seq are session_events.seq numbers, both inclusive.
+    -- (sessions.extracted_seq is the same numbering: extraction reads the events
+    -- after it.) from_seq is the first event of the first chunk whose summary
+    -- was stored, set on insert and never changed. Events are numbered from 1,
+    -- so 1 means nothing before it was skipped, and a larger value means events
+    -- 1..from_seq-1 are not reflected, e.g. summaries were turned on mid-session
+    -- or the first summary call failed. 0 means unknown.
+    -- It says nothing about gaps after from_seq: a later chunk whose summary
+    -- failed is not recorded. Numbering restarts at 1 if retention removes every
+    -- event of a session before any was extracted.
+    from_seq       INTEGER NOT NULL DEFAULT 0,
     -- Highest session_events.seq reflected by this summary.
     through_seq    INTEGER NOT NULL DEFAULT 0,
     model          TEXT NOT NULL DEFAULT '',
