@@ -187,8 +187,13 @@ func login(t *testing.T, base, username, password string) *apiClient {
 
 // subset reports where new lacks or changed a value of old. Objects may
 // gain keys; arrays of objects with an "id" are matched by id (lists may
-// grow), other arrays element by element.
+// grow), other arrays element by element (except user project role-ceiling
+// perms when allowExtraPerms is set, which may append "sessions").
 func subset(path string, old, cur any, diffs *[]string) {
+	subsetOpts(path, old, cur, false, diffs)
+}
+
+func subsetOpts(path string, old, cur any, allowExtraPerms bool, diffs *[]string) {
 	switch o := old.(type) {
 	case map[string]any:
 		n, ok := cur.(map[string]any)
@@ -205,7 +210,12 @@ func subset(path string, old, cur any, diffs *[]string) {
 				*diffs = append(*diffs, fmt.Sprintf("%s.%s: field removed (was %v)", path, k, ov))
 				continue
 			}
-			subset(path+"."+k, ov, nv, diffs)
+			if allowExtraPerms && k == "perms" {
+				if isPermsSupersetWithSessions(ov, nv) {
+					continue
+				}
+			}
+			subsetOpts(path+"."+k, ov, nv, allowExtraPerms, diffs)
 		}
 	case []any:
 		n, ok := cur.([]any)
@@ -221,7 +231,7 @@ func subset(path string, old, cur any, diffs *[]string) {
 					*diffs = append(*diffs, fmt.Sprintf("%s[id=%v]: missing", path, id))
 					continue
 				}
-				subset(fmt.Sprintf("%s[id=%v]", path, id), ov, nv, diffs)
+				subsetOpts(fmt.Sprintf("%s[id=%v]", path, id), ov, nv, allowExtraPerms, diffs)
 			}
 			return
 		}
@@ -230,13 +240,27 @@ func subset(path string, old, cur any, diffs *[]string) {
 			return
 		}
 		for i := range o {
-			subset(fmt.Sprintf("%s[%d]", path, i), o[i], n[i], diffs)
+			subsetOpts(fmt.Sprintf("%s[%d]", path, i), o[i], n[i], allowExtraPerms, diffs)
 		}
 	default:
 		if !reflect.DeepEqual(old, cur) {
 			*diffs = append(*diffs, fmt.Sprintf("%s: %v, was %v", path, cur, old))
 		}
 	}
+}
+
+func isPermsSupersetWithSessions(old, cur any) bool {
+	oa, ok1 := old.([]any)
+	na, ok2 := cur.([]any)
+	if !ok1 || !ok2 || len(na) != len(oa)+1 {
+		return false
+	}
+	for i := range oa {
+		if oa[i] == "sessions" || !reflect.DeepEqual(oa[i], na[i]) {
+			return false
+		}
+	}
+	return na[len(oa)] == "sessions"
 }
 
 func indexByID(a []any) map[string]any {
@@ -335,7 +359,10 @@ func testUpgrade(t *testing.T, version string) {
 			t.Fatal(err)
 		}
 		var diffs []string
-		subset("", oldBody, newBody, &diffs)
+		// User project responses return the owner's role ceiling, which gained
+		// the opt-in "sessions" bit in v1.2; stored agent grants stay exact.
+		allowExtraPerms := s.Path == "/v1/projects" || strings.HasPrefix(s.Path, "/v1/projects/")
+		subsetOpts("", oldBody, newBody, allowExtraPerms, &diffs)
 		if len(diffs) > 0 {
 			sort.Strings(diffs)
 			t.Errorf("GET %s differs from quipu %s:\n  %s", s.Path, version, strings.Join(diffs, "\n  "))

@@ -70,3 +70,61 @@ func (a *Authorizer) CanReadSession(ctx context.Context, p *domain.Principal, se
 	}
 	return m[sessionID], nil
 }
+
+// SessionSummaryInput holds the inputs for CanReadSessionSummary.
+type SessionSummaryInput struct {
+	// Principal is the caller's principal (nil is denied).
+	Principal *domain.Principal
+
+	// SessionAgentID is the agent that produced the session.
+	SessionAgentID string
+	// SessionOwnerUserID is the user who owns SessionAgentID.
+	SessionOwnerUserID string
+	// SessionProjectID is the project the session belongs to; "" if unbound.
+	SessionProjectID string
+
+	// UserDisabled and AgentDisabled report whether the calling user or agent
+	// is disabled.
+	UserDisabled  bool
+	AgentDisabled bool
+
+	// ProjectPerms is the caller agent's effective permissions on
+	// SessionProjectID (from Effective). Principal.PermCap is intersected as
+	// defense in depth. Ignored when SessionProjectID is "".
+	ProjectPerms domain.Perm
+}
+
+// CanReadSessionSummary reports whether the caller may read a session summary.
+// Raw session transcripts remain governed by CanReadSessionOwner and are never
+// affected by PermSessions.
+func CanReadSessionSummary(in SessionSummaryInput) bool {
+	p := in.Principal
+	if p == nil {
+		return false
+	}
+	switch p.Type {
+	case domain.ActorSystem:
+		return true
+	case domain.ActorUser:
+		if in.UserDisabled {
+			return false
+		}
+		return p.UserID != "" && p.UserID == in.SessionOwnerUserID
+	case domain.ActorAgent:
+		if in.UserDisabled || in.AgentDisabled {
+			return false
+		}
+		if p.UserID == "" || p.UserID != in.SessionOwnerUserID || p.AgentID == "" {
+			return false
+		}
+		if p.AgentID == in.SessionAgentID {
+			return true
+		}
+		if in.SessionProjectID == "" {
+			return false
+		}
+		return in.ProjectPerms.Intersect(p.PermCap()).Has(domain.PermRead | domain.PermSessions)
+	default:
+		return false
+	}
+}

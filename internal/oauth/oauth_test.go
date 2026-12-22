@@ -64,6 +64,17 @@ func TestScopes(t *testing.T) {
 	if s := FormatScope(domain.PermRead|domain.PermWrite, true); s != "read write agent_key" {
 		t.Errorf("FormatScope: %q", s)
 	}
+	old, _ := ParseScope("read inject write update delete")
+	if old.Has(domain.PermSessions) || DefaultScope.Has(domain.PermSessions) {
+		t.Errorf("sessions must not be in legacy scopes or DefaultScope (old=%v default=%v)", old, DefaultScope)
+	}
+	sess, _ := ParseScope("read sessions")
+	if sess != domain.PermRead|domain.PermSessions {
+		t.Errorf("ParseScope(read sessions) = %v", sess)
+	}
+	if s := FormatScope(domain.PermRead|domain.PermSessions, false); s != "read sessions" {
+		t.Errorf("FormatScope(read,sessions) = %q", s)
+	}
 }
 
 func TestPKCEHelpers(t *testing.T) {

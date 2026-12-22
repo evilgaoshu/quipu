@@ -26,7 +26,7 @@ func TestProjectCRUD(t *testing.T) {
 		"name": "quipu", "description": "the repo",
 		"bindings": []map[string]string{{"type": "repo", "value": "git@github.com:evilgaoshu/quipu.git"}},
 	}).Want(201).JSON(&created)
-	if created.Project.Kind != domain.ProjectPersonal || !created.CanManage || len(created.Perms) != 5 ||
+	if created.Project.Kind != domain.ProjectPersonal || !created.CanManage || len(created.Perms) != len(domain.AllPerms) ||
 		len(created.Project.Bindings) != 1 || created.Project.Bindings[0].Pattern != "github.com/evilgaoshu/quipu" ||
 		created.Project.Bindings[0].Type != domain.BindingGitRemote {
 		t.Fatalf("created = %+v", created)

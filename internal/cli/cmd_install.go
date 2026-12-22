@@ -31,6 +31,7 @@ type installFlags struct {
 	scope, server, hookMode, keyEnv, apiKey, agentName, mcpAuth string
 	codexHome, projectDir, bin                                  string
 	dryRun, approveWrites, noTrust, createAgent, print          bool
+	grantSessions, grantSessionsSet                             bool
 }
 
 // resolveServer picks the server URL for installers: --server, then
@@ -50,7 +51,7 @@ func resolveServer(g *globalFlags, quipuHome, flag string) string {
 
 // runInstallMCP prints the generic MCP snippet; with --create-agent the
 // snippet carries the new key.
-func runInstallMCP(ctx context.Context, g *globalFlags, out io.Writer, f installFlags) error {
+func runInstallMCP(ctx context.Context, g *globalFlags, out io.Writer, f installFlags, pr prompter) error {
 	quipuHome := hook.ResolveHome(g.home, os.Getenv)
 	server := resolveServer(g, quipuHome, f.server)
 	if server == "" {
@@ -66,7 +67,7 @@ func runInstallMCP(ctx context.Context, g *globalFlags, out io.Writer, f install
 			}
 			name = "mcp@" + host
 		}
-		k, err := createHarnessAgent(ctx, g, harness.Name("mcp"), name, out)
+		k, err := createHarnessAgent(ctx, g, harness.Name("mcp"), name, f.grantSessions, pr, out)
 		if err != nil {
 			return err
 		}
@@ -122,17 +123,24 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 		Long:  long,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			f.grantSessionsSet = cmd.Flags().Changed("grant-sessions")
+			var pr prompter
+			if !uninstall && !f.dryRun && !f.grantSessionsSet {
+				if _, isTTY := terminalFD(cmd); isTTY {
+					pr = newTermPrompter(cmd)
+				}
+			}
 			if strings.EqualFold(args[0], "mcp") {
 				if uninstall {
 					return errors.New("quipu install mcp only prints a snippet; remove it from your client's configuration by hand")
 				}
-				return runInstallMCP(cmd.Context(), g, cmd.OutOrStdout(), f)
+				return runInstallMCP(cmd.Context(), g, cmd.OutOrStdout(), f, pr)
 			}
 			h, err := harness.Parse(args[0])
 			if err != nil {
 				return err
 			}
-			return runInstall(cmd.Context(), g, cmd.OutOrStdout(), h, f, uninstall)
+			return runInstall(cmd.Context(), g, cmd.OutOrStdout(), h, f, pr, uninstall)
 		},
 	}
 	fl := cmd.Flags()
@@ -152,11 +160,12 @@ it. Changed files are backed up first; --dry-run prints the diff.`
 		fl.StringVar(&f.apiKey, "api-key", "", "save this API key to <home>/client.toml for the hook client")
 		fl.BoolVar(&f.print, "print", false, "mcp: print the generic MCP configuration snippet")
 		fl.StringVar(&f.mcpAuth, "mcp-auth", "auto", "how the harness authenticates to /mcp: auto (stdio proxy for local claude-code/codex, key otherwise), stdio (Experimental), key (Bearer from --key-env), or oauth")
+		fl.BoolVar(&f.grantSessions, "grant-sessions", false, "grant a newly created agent the sessions permission (read summaries of your other agents' sessions in the same project; Experimental, no effect until session search is available; ignored for existing agents)")
 	}
 	return cmd
 }
 
-func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Name, f installFlags, uninstall bool) error {
+func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Name, f installFlags, pr prompter, uninstall bool) error {
 	cfg, cfgErr := g.loadConfig()
 	quipuHome := hook.ResolveHome(g.home, os.Getenv)
 	server := f.server
@@ -240,7 +249,7 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 				return cfgErr
 			}
 			name := defaultAgentName(h, f.agentName)
-			k, err := createHarnessAgent(ctx, g, h, name, out)
+			k, err := createHarnessAgent(ctx, g, h, name, f.grantSessions, pr, out)
 			if err != nil {
 				return err
 			}
@@ -248,7 +257,7 @@ func runInstall(ctx context.Context, g *globalFlags, out io.Writer, h harness.Na
 			createdAgent = true
 		} else if autoCreateAgent {
 			name := defaultAgentName(h, f.agentName)
-			k, err := ensureHarnessAgent(ctx, g, h, name, out)
+			k, err := ensureHarnessAgent(ctx, g, h, name, f.grantSessions, pr, out)
 			if err != nil {
 				return err
 			}
@@ -355,13 +364,13 @@ func shouldAutoCreateAgent(cfg *config.Config, cfgErr error, quipuHome, server s
 // ensureHarnessAgent creates the default local agent for h if it does not yet
 // exist, or issues a new key for the existing agent of the same name when
 // client.toml has no key for h yet.
-func ensureHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, out io.Writer) (string, error) {
+func ensureHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, grantSessions bool, pr prompter, out io.Writer) (string, error) {
 	a, err := g.openApp(ctx, io.Discard)
 	if err != nil {
 		return "", err
 	}
 	defer a.Close()
-	k, err := createAgentWithKey(ctx, a, h, name, out)
+	k, err := createAgentWithKey(ctx, a, h, name, grantSessions, pr, out)
 	if err == nil {
 		return k, nil
 	}
@@ -392,23 +401,67 @@ func ensureHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, nam
 // createHarnessAgent creates an agent for the harness with the default
 // grants on the user's personal projects and returns a new key. It needs
 // the local database (the user identity is the local admin).
-func createHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, out io.Writer) (string, error) {
+func createHarnessAgent(ctx context.Context, g *globalFlags, h harness.Name, name string, grantSessions bool, pr prompter, out io.Writer) (string, error) {
 	a, err := g.openApp(ctx, io.Discard)
 	if err != nil {
 		return "", fmt.Errorf("--create-agent needs the local Quipu database (run it where `quipu serve` runs, or create the agent in the Web UI and pass --api-key): %w", err)
 	}
 	defer a.Close()
-	return createAgentWithKey(ctx, a, h, name, out)
+	return createAgentWithKey(ctx, a, h, name, grantSessions, pr, out)
 }
 
-func createAgentWithKey(ctx context.Context, a *app.App, h harness.Name, name string, out io.Writer) (string, error) {
+func askGrantSessions(pr prompter, agentName string) (bool, error) {
+	pr.Say("")
+	pr.Say("Optional permission (Experimental; no effect until session search is available):")
+	pr.Say("  sessions lets %s read summaries of your other agents' sessions in the same project.", agentName)
+	pr.Say("  Raw session transcripts stay private to each agent, and other users' sessions are never shared.")
+	for {
+		ans, err := pr.Ask("Grant sessions permission to this new agent? (y/n)", "n")
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(strings.TrimSpace(ans)) {
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		default:
+			pr.Say("Please answer y or n.")
+		}
+	}
+}
+
+func createAgentWithKey(ctx context.Context, a *app.App, h harness.Name, name string, grantSessions bool, pr prompter, out io.Writer) (string, error) {
 	p, err := defaultUser(ctx, a, "")
 	if err != nil {
 		return "", err
 	}
+	// Check existence before prompting so we never ask about or touch an
+	// existing agent's permissions.
+	agents, err := a.Agents.List(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	for _, ag := range agents {
+		if ag.Name == name {
+			return "", fmt.Errorf("an agent named %q already exists; pass --agent-name or --api-key: %w", name, domain.ErrConflict)
+		}
+	}
+	if !grantSessions && pr != nil {
+		grantSessions, err = askGrantSessions(pr, name)
+		if err != nil {
+			return "", err
+		}
+	}
 	perm, err := domain.ParsePermList(defaultAgentPerms)
 	if err != nil {
 		return "", err
+	}
+	if grantSessions {
+		perm |= domain.PermSessions
 	}
 	ag, err := a.Agents.Create(ctx, p, service.CreateAgentInput{Name: name, Harness: string(h), Description: "created by quipu install " + string(h)})
 	if errors.Is(err, domain.ErrConflict) {

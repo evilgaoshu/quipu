@@ -319,7 +319,11 @@ function KeysSection({ agent }: { agent: Agent }) {
 
 // ---- grants -----------------------------------------------------------------
 
-type Matrix = Record<string, Set<Perm>>
+type Matrix = Record<string, Set<string>>
+
+function isKnownPerm(p: string): p is Perm {
+  return (PERMS as readonly string[]).includes(p)
+}
 
 function toMatrix(grants: GrantEntry[]): Matrix {
   const m: Matrix = {}
@@ -357,7 +361,13 @@ function GrantsSection({ agent }: { agent: Agent }) {
     mutationFn: () => {
       const body: GrantEntry[] = Object.entries(matrix)
         .filter(([, perms]) => perms.size > 0)
-        .map(([project_id, perms]) => ({ project_id, perms: PERMS.filter((p) => perms.has(p)) }))
+        .map(([project_id, perms]) => ({
+          project_id,
+          perms: [
+            ...PERMS.filter((p) => perms.has(p)),
+            ...[...perms].filter((p) => !isKnownPerm(p)).sort(),
+          ] as Perm[],
+        }))
       return api.putGrants(agent.id, body)
     },
     onSuccess: (g) => {
@@ -378,7 +388,10 @@ function GrantsSection({ agent }: { agent: Agent }) {
     })
   }
   function toggleAll(projectId: string, on: boolean) {
-    setMatrix((m) => ({ ...m, [projectId]: new Set(on ? PERMS : []) }))
+    setMatrix((m) => {
+      const extra = [...(m[projectId] ?? [])].filter((p) => !isKnownPerm(p))
+      return { ...m, [projectId]: new Set(on ? [...PERMS, ...extra] : extra) }
+    })
   }
 
   return (
@@ -423,7 +436,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
             </thead>
             <tbody>
               {rows.map((proj) => {
-                const set = matrix[proj.id] ?? new Set<Perm>()
+                const set = matrix[proj.id] ?? new Set<string>()
                 const all = PERMS.every((p) => set.has(p))
                 return (
                   <tr key={proj.id}>
@@ -458,7 +471,7 @@ function GrantsSection({ agent }: { agent: Agent }) {
                         className="matrix-check"
                         checked={all}
                         ref={(el) => {
-                          if (el) el.indeterminate = !all && set.size > 0
+                          if (el) el.indeterminate = !all && PERMS.some((p) => set.has(p))
                         }}
                         onChange={(e) => toggleAll(proj.id, e.target.checked)}
                         aria-label={t('grants.allInProject', { project: proj.name })}

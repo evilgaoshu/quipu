@@ -136,7 +136,7 @@ The key is printed exactly once; only its SHA-256 hash is stored.`,
 	f := cmd.Flags()
 	f.StringVar(&harness, "harness", "", "harness this agent runs in (claude-code, codex, gemini-cli, ...)")
 	f.StringVar(&desc, "description", "", "free-form description")
-	f.StringVar(&perms, "perms", defaultAgentPerms, "permissions to grant: read,inject,write,update,delete or all ('' for none)")
+	f.StringVar(&perms, "perms", defaultAgentPerms, "permissions to grant: read,inject,write,update,delete,sessions or all (all excludes sessions; '' for none)")
 	f.StringSliceVar(&projects, "project", nil, "project id or name to grant (repeatable; default: all personal projects)")
 	f.StringVar(&userRef, "user", "", "owning user (default: the admin user)")
 	f.BoolVar(&noKey, "no-key", false, "do not create an API key")
@@ -234,7 +234,7 @@ func newAgentGrantCmd(g *globalFlags) *cobra.Command {
 	var userRef string
 	cmd := &cobra.Command{
 		Use:   "grant <agent> <project> <perms>",
-		Short: "Set an agent's permissions on a project (perms: read,inject,write,update,delete | all | none)",
+		Short: "Set an agent's permissions on a project (perms: read,inject,write,update,delete,sessions | all | none; all excludes sessions)",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withApp(g, cmd, func(ctx context.Context, a *app.App) error {

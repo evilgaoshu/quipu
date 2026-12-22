@@ -352,6 +352,9 @@ func TestAuthorizationCodeFlow(t *testing.T) {
 	if strings.Contains(page, `value="write" checked`) {
 		t.Error("write must not be preselected")
 	}
+	if !strings.Contains(page, `value="sessions"`) || strings.Contains(page, `value="sessions" checked`) {
+		t.Error("sessions must be listed on consent page and unchecked by default")
+	}
 
 	// CSRF and cross-site posts are refused.
 	f := hidden(page)
@@ -722,5 +725,69 @@ func TestClientIDMetadataDocument(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Errorf("loopback metadata document fetched: %d", resp.StatusCode)
+	}
+}
+
+func TestOAuthSessionsScopeConsentAndLegacyToken(t *testing.T) {
+	e := apitest.New(t)
+	redirect := "http://127.0.0.1:43124/cb"
+	cid := registerClient(t, e, redirect)
+	verifier, challenge := pkce()
+	b := newBrowser(t, e, true)
+
+	// Even when requested explicitly, sessions must start unchecked on consent page.
+	target := authURL(e, cid, redirect, challenge, url.Values{"scope": {"read sessions"}})
+	resp := b.do("GET", target, "", "", nil)
+	page := readBody(t, resp)
+	if !strings.Contains(page, `value="sessions"`) || strings.Contains(page, `value="sessions" checked`) {
+		t.Fatalf("sessions checkbox must appear unchecked even when requested")
+	}
+	if !strings.Contains(page, "other agents&#39; sessions") && !strings.Contains(page, "other agents' sessions") {
+		t.Errorf("consent page should explain what sessions grants: %s", page)
+	}
+
+	// Legacy token approving read/inject/write/update/delete never gets sessions.
+	legacyCID, legacyTok := grantFlow(t, e, func(v url.Values) {
+		v["perm"] = []string{"read", "inject", "write", "update", "delete"}
+	})
+	legacyP, err := e.App.OAuth.AuthenticateAccess(e.Ctx, legacyTok["access_token"].(string), e.Server.URL+"/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyP.OAuthScope.Has(domain.PermSessions) || legacyP.PermCap().Has(domain.PermSessions) {
+		t.Fatalf("legacy OAuth token unexpectedly has sessions: %v", legacyP.OAuthScope)
+	}
+	// Refresh cannot widen a legacy token to add sessions.
+	st, errBody := tokenReq(t, e, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {legacyTok["refresh_token"].(string)},
+		"client_id":     {legacyCID},
+		"scope":         {"read sessions"},
+	})
+	if st != 400 || errBody["error"] != "invalid_scope" {
+		t.Errorf("refresh widening to sessions: %d %v", st, errBody)
+	}
+
+	// Explicitly ticking sessions grants it to the new token.
+	q := redirectQuery(t, b.consent(target, func(v url.Values) {
+		v["perm"] = []string{"read", "sessions"}
+	}))
+	st, tok := tokenReq(t, e, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {q.Get("code")},
+		"client_id":     {cid},
+		"redirect_uri":  {redirect},
+		"code_verifier": {verifier},
+		"resource":      {e.Server.URL + "/mcp"},
+	})
+	if st != 200 {
+		t.Fatalf("token exchange: %d %v", st, tok)
+	}
+	p, err := e.App.OAuth.AuthenticateAccess(e.Ctx, tok["access_token"].(string), e.Server.URL+"/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.OAuthScope.Has(domain.PermRead | domain.PermSessions) {
+		t.Fatalf("approved OAuth token scope = %v, want read,sessions", p.OAuthScope)
 	}
 }

@@ -10,25 +10,34 @@ type Perm uint8
 
 // Permission bits (design §3.1).
 const (
-	PermRead   Perm = 1 << iota // search and read on demand
-	PermInject                  // automatically injected by hooks
-	PermWrite                   // create memories
-	PermUpdate                  // modify / archive / restore memories
-	PermDelete                  // soft-delete memories
+	PermRead     Perm = 1 << iota // search and read on demand
+	PermInject                    // automatically injected by hooks
+	PermWrite                     // create memories
+	PermUpdate                    // modify / archive / restore memories
+	PermDelete                    // soft-delete memories
+	PermSessions                  // read session summaries of the same user's other agents in a project (Experimental)
 
 	PermNone Perm = 0
-	PermAll       = PermRead | PermInject | PermWrite | PermUpdate | PermDelete
+	// PermAll is the expansion of "all". It intentionally excludes opt-in
+	// permissions such as PermSessions so existing "all" grants do not
+	// silently gain them.
+	PermAll = PermRead | PermInject | PermWrite | PermUpdate | PermDelete
+	// PermValid is the set of every defined permission bit, used to validate
+	// inputs and represent uncapped permissions (e.g. non-OAuth principals and
+	// owner/admin/system ceilings).
+	PermValid = PermAll | PermSessions
 )
 
 // AllPerms lists every single permission bit in canonical order.
-var AllPerms = []Perm{PermRead, PermInject, PermWrite, PermUpdate, PermDelete}
+var AllPerms = []Perm{PermRead, PermInject, PermWrite, PermUpdate, PermDelete, PermSessions}
 
 var permNames = map[Perm]string{
-	PermRead:   "read",
-	PermInject: "inject",
-	PermWrite:  "write",
-	PermUpdate: "update",
-	PermDelete: "delete",
+	PermRead:     "read",
+	PermInject:   "inject",
+	PermWrite:    "write",
+	PermUpdate:   "update",
+	PermDelete:   "delete",
+	PermSessions: "sessions",
 }
 
 // Has reports whether p contains every bit in q.
@@ -63,10 +72,11 @@ func ParsePerm(s string) (Perm, error) {
 			return b, nil
 		}
 	}
-	return 0, Invalidf("unknown permission %q (want read|inject|write|update|delete)", s)
+	return 0, Invalidf("unknown permission %q (want read|inject|write|update|delete|sessions)", s)
 }
 
-// ParsePerms parses a list of names. "all" expands to every permission.
+// ParsePerms parses a list of names. "all" expands to PermAll (and excludes
+// opt-in permissions such as sessions).
 func ParsePerms(names []string) (Perm, error) {
 	var p Perm
 	for _, n := range names {

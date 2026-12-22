@@ -175,7 +175,7 @@ func (s *Service) Approve(ctx context.Context, req *AuthRequest, d Decision) (st
 	if !d.User.IsUser() {
 		return "", domain.Forbiddenf("only a signed-in user can authorize clients")
 	}
-	if d.Perms&^domain.PermAll != 0 {
+	if d.Perms&^domain.PermValid != 0 {
 		return "", domain.Invalidf("unknown permissions")
 	}
 	agentKey := d.AgentKey && req.AgentKey

@@ -2295,7 +2295,8 @@ paths:
         page shows the client, its redirect URI and the requested scope, and
         lets the user pick the agent (new, or an existing one), the projects
         and the permissions (`read` and `inject` preselected; `write`,
-        `update`, `delete` only when ticked). On approval the browser is
+        `update`, `delete`, and `sessions` only when ticked). `sessions` is
+        Experimental and has no effect until session search is available. On approval the browser is
         redirected (303) to `redirect_uri?code=…&state=…&iss=<issuer>`
         (RFC 9207); the code is single use and expires after 2 minutes.
         The page sends `Content-Security-Policy: frame-ancestors 'none'` and
@@ -2308,7 +2309,7 @@ paths:
         - {name: state, in: query, schema: {type: string}}
         - {name: code_challenge, in: query, required: true, description: "PKCE: base64url SHA-256 of the code verifier.", schema: {type: string}}
         - {name: code_challenge_method, in: query, required: true, schema: {type: string, enum: [S256]}}
-        - {name: scope, in: query, description: "Space separated: read inject write update delete (agent_key for quipu-cli only). Default read inject.", schema: {type: string}}
+        - {name: scope, in: query, description: "Space separated: read inject write update delete sessions (agent_key for quipu-cli only; sessions is Experimental and has no effect until session search is available). Default read inject.", schema: {type: string}}
         - {name: resource, in: query, description: "RFC 8707: must be `<base>/mcp` (the default).", schema: {type: string}}
         - {name: quipu_agent, in: query, description: Suggested name for a new agent (quipu-cli only)., schema: {type: string}}
       responses:
@@ -2597,8 +2598,8 @@ components:
       description: RFC 3339, UTC, millisecond precision.
     Perms:
       type: array
-      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete.
-      items: {type: string, enum: [read, inject, write, update, delete]}
+      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete, `sessions` (Experimental; no effect until session search is available) read session summaries of the same user's other agents in the same project.
+      items: {type: string, enum: [read, inject, write, update, delete, sessions]}
     MemoryKind: {type: string, enum: [fact, preference, decision, procedure, note]}
     MemoryMode:
       type: string
@@ -4396,7 +4397,7 @@ components:
         agent_name: {type: string}
         agent_id: {type: string}
         project: {type: array, items: {type: string}}
-        perm: {type: array, items: {type: string, enum: [read, inject, write, update, delete]}}
+        perm: {type: array, items: {type: string, enum: [read, inject, write, update, delete, sessions]}}
         agent_key: {type: string, enum: ["1"]}
         response_type: {type: string}
         client_id: {type: string}
