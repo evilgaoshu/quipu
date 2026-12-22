@@ -17,14 +17,16 @@ import (
 // StateDir is the per-session upload state directory inside the home.
 const StateDir = "hook-state"
 
-// sessionState is the upload offset of one session's transcript.
+// sessionState is the upload offset and last uploaded rule-file snapshot
+// hashes of one session.
 type sessionState struct {
-	path       string
-	Harness    string    `json:"harness"`
-	SessionID  string    `json:"session_id"`
-	Transcript string    `json:"transcript"`
-	Offset     int64     `json:"offset"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	path          string
+	Harness       string            `json:"harness"`
+	SessionID     string            `json:"session_id"`
+	Transcript    string            `json:"transcript"`
+	Offset        int64             `json:"offset"`
+	ContextHashes map[string]string `json:"context_hashes,omitempty"`
+	UpdatedAt     time.Time         `json:"updated_at"`
 }
 
 func statePath(home string, h harness.Name, sessionID string) string {

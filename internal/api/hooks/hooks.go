@@ -174,6 +174,11 @@ func handleHook(a *app.App, w http.ResponseWriter, req *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if kind == harness.TurnEnd && in.Quipu != nil && len(in.Quipu.ContextSnapshots) > 0 {
+			if err := a.Capture.RecordContext(ctx, p.UserID, sess, in.Quipu.ContextSnapshots); err != nil {
+				log.Warn("hooks: record context snapshots", "err", err)
+			}
+		}
 		if kind == harness.SessionEnd {
 			if err := a.Capture.End(ctx, sess); err != nil {
 				return err

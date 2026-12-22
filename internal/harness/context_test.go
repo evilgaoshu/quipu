@@ -1,0 +1,120 @@
+package harness
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidateContextPath(t *testing.T) {
+	valid := []string{"CLAUDE.md", "AGENTS.md", ".cursor/rules/quipu.mdc", ".cursor/rules/go-style.mdc", UserClaudeRulePath}
+	for _, p := range valid {
+		if _, ok := ValidateContextPath(p); !ok {
+			t.Errorf("ValidateContextPath(%q) = false, want true", p)
+		}
+	}
+	invalid := []string{
+		"",
+		"/etc/passwd",
+		"/repo/CLAUDE.md",
+		"../CLAUDE.md",
+		".cursor/rules/../secret.mdc",
+		".cursor/rules/sub/a.mdc",
+		".cursor/rules/.mdc",
+		".cursor/rules/a.md",
+		"README.md",
+		"foo\\bar.mdc",
+	}
+	for _, p := range invalid {
+		if _, ok := ValidateContextPath(p); ok {
+			t.Errorf("ValidateContextPath(%q) = true, want false", p)
+		}
+	}
+}
+
+func TestReadContextSnapshots(t *testing.T) {
+	repo := t.TempDir()
+	outside := t.TempDir()
+	userHome := t.TempDir()
+
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(filepath.Join(repo, "CLAUDE.md"), "# repo claude")
+	write(filepath.Join(repo, "internal-rules.md"), "# internal")
+	// In-repo symlink is allowed.
+	if err := os.Symlink(filepath.Join(repo, "internal-rules.md"), filepath.Join(repo, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	// Out-of-repo symlink must be ignored.
+	write(filepath.Join(outside, "secret.mdc"), "TOP SECRET")
+	if err := os.MkdirAll(filepath.Join(repo, ".cursor", "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.mdc"), filepath.Join(repo, ".cursor", "rules", "escape.mdc")); err != nil {
+		t.Fatal(err)
+	}
+	// Valid .mdc and oversized .mdc (must be skipped).
+	write(filepath.Join(repo, ".cursor", "rules", "good.mdc"), "use gofmt")
+	write(filepath.Join(repo, ".cursor", "rules", "huge.mdc"), strings.Repeat("x", MaxContextFileBytes+1))
+	// Non-.mdc file is ignored.
+	write(filepath.Join(repo, ".cursor", "rules", "notes.txt"), "ignore me")
+	// User-level CLAUDE.md exists.
+	write(filepath.Join(userHome, ".claude", "CLAUDE.md"), "# user claude")
+
+	// Default: user-level CLAUDE.md is NOT collected.
+	snaps := ReadContextSnapshots(repo, ContextReadOptions{UserHome: userHome})
+	gotPaths := map[string]string{}
+	for _, s := range snaps {
+		gotPaths[s.Path] = s.Content
+	}
+	if len(gotPaths) != 3 {
+		t.Fatalf("got %+v, want 3 repo rule files", gotPaths)
+	}
+	if gotPaths["CLAUDE.md"] != "# repo claude" || gotPaths["AGENTS.md"] != "# internal" || gotPaths[".cursor/rules/good.mdc"] != "use gofmt" {
+		t.Fatalf("unexpected snapshots: %+v", gotPaths)
+	}
+	if _, leaked := gotPaths[".cursor/rules/escape.mdc"]; leaked {
+		t.Fatalf("followed symlink outside repo")
+	}
+	if _, huge := gotPaths[".cursor/rules/huge.mdc"]; huge {
+		t.Fatalf("read oversized file")
+	}
+	if _, user := gotPaths[UserClaudeRulePath]; user {
+		t.Fatalf("user CLAUDE.md must not be collected by default")
+	}
+
+	// Explicit opt-in includes ~/.claude/CLAUDE.md.
+	snaps = ReadContextSnapshots(repo, ContextReadOptions{UserHome: userHome, IncludeUserClaude: true})
+	foundUser := false
+	for _, s := range snaps {
+		if s.Path == UserClaudeRulePath && s.Kind == ContextKindUserRule && s.Content == "# user claude" {
+			foundUser = true
+		}
+	}
+	if !foundUser {
+		t.Fatalf("opt-in user CLAUDE.md missing: %+v", snaps)
+	}
+
+	// Symlinked .cursor/rules directory escaping repo must be skipped.
+	repo2 := t.TempDir()
+	extRules := t.TempDir()
+	write(filepath.Join(extRules, "leak.mdc"), "leak")
+	if err := os.MkdirAll(filepath.Join(repo2, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extRules, filepath.Join(repo2, ".cursor", "rules")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadContextSnapshots(repo2, ContextReadOptions{}); len(got) != 0 {
+		t.Fatalf("followed .cursor/rules symlink outside repo: %+v", got)
+	}
+}

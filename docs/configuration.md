@@ -302,6 +302,7 @@ QUIPU_ADMIN_PASSWORD='...' QUIPU_INIT_API_KEY='...' \
 | `QUIPU_EXTRACT_WORKER_DISABLE` | hook client | **Experimental (may change in 1.x).** `1` or `true`: do not spawn detached `quipu extract-worker` when the server signals `extract_client_pending`. |
 | `QUIPU_EXTRACT_HARNESS` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override local harness CLI (`claude-code` or `codex`). |
 | `QUIPU_EXTRACT_MODEL` | `quipu extract-worker` | **Experimental (may change in 1.x).** Override model passed to the local harness CLI (default `haiku` for `claude-code`). |
+| `QUIPU_CAPTURE_USER_RULES` | hook client | Opt into snapshotting `~/.claude/CLAUDE.md` at `Stop` time (`1`/`true`/`yes`, default `false`). |
 
 ## `client.toml`
 
@@ -314,6 +315,7 @@ inject_timeout = "2s"         # optional
 report_timeout = "5s"         # optional
 # extract_harness = "claude-code"  # Experimental (may change in 1.x): claude-code | codex
 # extract_model = "haiku"          # Experimental (may change in 1.x)
+# capture_user_rules = false       # opt into snapshotting ~/.claude/CLAUDE.md on Stop
 
 [keys]                        # one key per harness, so each reports as its own agent
 claude-code = "qp_..."

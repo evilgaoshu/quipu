@@ -266,6 +266,9 @@ type ClientInfo struct {
 	// since OffsetFrom, with args redacted locally and snapshot_hash populated
 	// when the local skill/command file is found. Experimental (may change in 1.x).
 	Skills []SkillEvent `json:"skills,omitempty"`
+	// ContextSnapshots are redacted rule file snapshots captured at Stop time
+	// (unchanged files are omitted). Experimental (may change in 1.x).
+	ContextSnapshots []ContextSnapshot `json:"context_snapshots,omitempty"`
 }
 
 // SkillEvent is a skill or slash-command invocation parsed from a transcript.
