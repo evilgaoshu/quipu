@@ -333,7 +333,10 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 		var op domain.VersionOp
 		switch r.Op {
 		case "add":
-			if m.Status != domain.StatusPending {
+			// The add stays decidable if the memory was archived (or
+			// otherwise activated) meanwhile: approval is the newer,
+			// explicit decision. A deleted one must be restored first.
+			if m.Status == domain.StatusDeleted {
 				return "", domain.Conflictf("memory is no longer pending (status %s)", m.Status)
 			}
 			m.Status, op = domain.StatusActive, domain.OpApprove
@@ -409,12 +412,17 @@ func (s *ReviewService) Approve(ctx context.Context, p *domain.Principal, id str
 }
 
 // Reject declines a pending review. A rejected "add" leaves the proposed
-// memory soft-deleted (status deleted, restorable by its owner).
+// memory soft-deleted (status deleted, restorable by a person), whatever
+// state it has been moved to since it was proposed.
 func (s *ReviewService) Reject(ctx context.Context, p *domain.Principal, id, note string) (*Decision, error) {
 	return s.decide(ctx, p, id, func(q *store.Q, r *domain.Review, m *domain.Memory) (domain.VersionOp, error) {
-		if r.Op == "add" && m.Status == domain.StatusPending {
-			now := domain.Now()
-			m.Status, m.DeletedAt = domain.StatusDeleted, &now
+		if r.Op == "add" {
+			// Recorded as a version even if already deleted, so that the
+			// history shows the rejection.
+			if m.Status != domain.StatusDeleted {
+				now := domain.Now()
+				m.Status, m.DeletedAt = domain.StatusDeleted, &now
+			}
 			return domain.OpReject, nil
 		}
 		return "", nil // nothing to change

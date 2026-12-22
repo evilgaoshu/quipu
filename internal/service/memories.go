@@ -849,6 +849,11 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 	if err := mu.apply(m); err != nil {
 		return nil, err
 	}
+	if p.IsAgent() {
+		if err := s.keepUnapproved(ctx, q, &prev, m); err != nil {
+			return nil, err
+		}
+	}
 	if p.IsUser() {
 		// A person editing a memory confirms it.
 		m.Trust = domain.TrustHuman
