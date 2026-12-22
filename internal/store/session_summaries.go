@@ -1,0 +1,348 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/textseg"
+)
+
+// Session summary statuses (table session_summaries).
+const (
+	SummaryStatusDone      = "done"
+	SummaryStatusPartial   = "partial"
+	SummaryStatusAbandoned = "abandoned"
+	SummaryStatusUnknown   = "unknown"
+)
+
+// ValidSummaryStatus reports whether s is a valid session summary status.
+func ValidSummaryStatus(s string) bool {
+	switch s {
+	case SummaryStatusDone, SummaryStatusPartial, SummaryStatusAbandoned, SummaryStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// SessionSummaryDecision records one decision and its rationale.
+type SessionSummaryDecision struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// SessionSummaryPitfall records one pitfall, its cause, and how it was fixed.
+type SessionSummaryPitfall struct {
+	Symptom string `json:"symptom"`
+	Cause   string `json:"cause,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+}
+
+// SessionSummaryBody is the structured JSON stored in session_summaries.body.
+// Skills are intentionally excluded: they come from session_skills on read.
+type SessionSummaryBody struct {
+	Goal      string                   `json:"goal,omitempty"`
+	Outcome   string                   `json:"outcome,omitempty"`
+	Decisions []SessionSummaryDecision `json:"decisions,omitempty"`
+	Pitfalls  []SessionSummaryPitfall  `json:"pitfalls,omitempty"`
+	Files     []string                 `json:"files,omitempty"`
+	OpenItems []string                 `json:"open_items,omitempty"`
+	Keywords  []string                 `json:"keywords,omitempty"`
+}
+
+// SessionSummary is one row of session_summaries.
+type SessionSummary struct {
+	Seq           int64              `json:"seq"`
+	SessionID     string             `json:"session_id"`
+	UserID        string             `json:"user_id"`
+	ProjectID     string             `json:"project_id,omitempty"`
+	Title         string             `json:"title"`
+	Status        string             `json:"status"`
+	Body          SessionSummaryBody `json:"body"`
+	ThroughSeq    int64              `json:"through_seq"`
+	Model         string             `json:"model,omitempty"`
+	PromptVersion string             `json:"prompt_version,omitempty"`
+	PoisonFlags   []string           `json:"poison_flags,omitempty"`
+	ConfirmedAt   *time.Time         `json:"confirmed_at,omitempty"`
+	EditedAt      *time.Time         `json:"edited_at,omitempty"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+// SearchText concatenates all indexed summary fields before FTS segmentation.
+func (s *SessionSummary) SearchText() string {
+	var parts []string
+	add := func(v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	add(s.Title)
+	add(s.Body.Goal)
+	add(s.Body.Outcome)
+	for _, d := range s.Body.Decisions {
+		add(d.Decision)
+		add(d.Reason)
+	}
+	for _, p := range s.Body.Pitfalls {
+		add(p.Symptom)
+		add(p.Cause)
+		add(p.Fix)
+	}
+	for _, f := range s.Body.Files {
+		add(f)
+	}
+	for _, it := range s.Body.OpenItems {
+		add(it)
+	}
+	for _, kw := range s.Body.Keywords {
+		add(kw)
+	}
+	return strings.Join(parts, "\n")
+}
+
+// Poisoned reports whether the summary matched any poisoning rule.
+func (s *SessionSummary) Poisoned() bool {
+	return len(s.PoisonFlags) > 0
+}
+
+const sessionSummaryCols = `seq, session_id, user_id, COALESCE(project_id, ''), title, status, body,
+	through_seq, model, prompt_version, poison_flags, confirmed_at, edited_at, created_at, updated_at`
+
+func scanSessionSummary(sc interface{ Scan(...any) error }) (*SessionSummary, error) {
+	var (
+		s                 SessionSummary
+		body, flags       string
+		confirmed, edited sql.NullString
+		created, updated  string
+	)
+	if err := sc.Scan(&s.Seq, &s.SessionID, &s.UserID, &s.ProjectID, &s.Title, &s.Status, &body,
+		&s.ThroughSeq, &s.Model, &s.PromptVersion, &flags, &confirmed, &edited, &created, &updated); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(body), &s.Body); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(flags), &s.PoisonFlags); err != nil {
+		return nil, err
+	}
+	if len(s.PoisonFlags) == 0 {
+		s.PoisonFlags = nil
+	}
+	s.ConfirmedAt = parseNullTS(confirmed)
+	s.EditedAt = parseNullTS(edited)
+	s.CreatedAt = parseTS(created)
+	s.UpdatedAt = parseTS(updated)
+	return &s, nil
+}
+
+func marshalSummaryFields(s *SessionSummary) (status, bodyJSON, searchFTS, flagsJSON string, err error) {
+	status = s.Status
+	if status == "" {
+		status = SummaryStatusUnknown
+	}
+	if !ValidSummaryStatus(status) {
+		return "", "", "", "", domain.Invalidf("invalid summary status %q", status)
+	}
+	bodyJSON, err = toJSON(s.Body)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	flags := s.PoisonFlags
+	if flags == nil {
+		flags = []string{}
+	}
+	flagsJSON, err = toJSON(flags)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	searchFTS = textseg.SegmentForFTS(s.SearchText())
+	return status, bodyJSON, searchFTS, flagsJSON, nil
+}
+
+// UpsertSessionSummary inserts or updates a session summary generated by
+// automatic extraction. Rows with edited_at IS NOT NULL are never overwritten,
+// and rows already at a higher through_seq are not regressed. Returns true
+// when the row was inserted or updated, false when skipped by those guards.
+func (q *Q) UpsertSessionSummary(ctx context.Context, s *SessionSummary) (bool, error) {
+	status, bodyJSON, searchFTS, flagsJSON, err := marshalSummaryFields(s)
+	if err != nil {
+		return false, err
+	}
+	now := s.UpdatedAt
+	if now.IsZero() {
+		now = domain.Now()
+	}
+	created := s.CreatedAt
+	if created.IsZero() {
+		created = now
+	}
+	res, err := q.db.ExecContext(ctx, `INSERT INTO session_summaries (
+			session_id, user_id, project_id, title, status, body, search_fts,
+			through_seq, model, prompt_version, poison_flags, confirmed_at, edited_at,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (session_id) DO UPDATE SET
+			user_id        = excluded.user_id,
+			project_id     = excluded.project_id,
+			title          = excluded.title,
+			status         = excluded.status,
+			body           = excluded.body,
+			search_fts     = excluded.search_fts,
+			through_seq    = excluded.through_seq,
+			model          = excluded.model,
+			prompt_version = excluded.prompt_version,
+			poison_flags   = excluded.poison_flags,
+			confirmed_at   = excluded.confirmed_at,
+			updated_at     = excluded.updated_at
+		WHERE session_summaries.edited_at IS NULL
+		  AND excluded.through_seq >= session_summaries.through_seq`,
+		s.SessionID, s.UserID, nullStr(s.ProjectID), s.Title, status, bodyJSON, searchFTS,
+		s.ThroughSeq, s.Model, s.PromptVersion, flagsJSON, tsPtr(s.ConfirmedAt), tsPtr(s.EditedAt),
+		ts(created), ts(now))
+	if err != nil {
+		return false, mapErr(err, "session summary")
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// GetSessionSummary returns the summary for sessionID, or domain.ErrNotFound.
+func (q *Q) GetSessionSummary(ctx context.Context, sessionID string) (*SessionSummary, error) {
+	s, err := scanSessionSummary(q.db.QueryRowContext(ctx,
+		`SELECT `+sessionSummaryCols+` FROM session_summaries WHERE session_id = ?`, sessionID))
+	return s, mapErr(err, "session summary")
+}
+
+// UpdateSessionSummary applies an explicit human edit to an existing summary.
+// If s.EditedAt is nil it is set to now.
+func (q *Q) UpdateSessionSummary(ctx context.Context, s *SessionSummary) error {
+	status, bodyJSON, searchFTS, flagsJSON, err := marshalSummaryFields(s)
+	if err != nil {
+		return err
+	}
+	now := s.UpdatedAt
+	if now.IsZero() {
+		now = domain.Now()
+	}
+	edited := s.EditedAt
+	if edited == nil {
+		t := now
+		edited = &t
+	}
+	res, err := q.db.ExecContext(ctx, `UPDATE session_summaries SET
+			title = ?, status = ?, body = ?, search_fts = ?,
+			poison_flags = ?, confirmed_at = ?, edited_at = ?, updated_at = ?
+		WHERE session_id = ?`,
+		s.Title, status, bodyJSON, searchFTS, flagsJSON, tsPtr(s.ConfirmedAt), tsPtr(edited), ts(now), s.SessionID)
+	if err != nil {
+		return mapErr(err, "session summary")
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.NotFoundf("session summary not found")
+	}
+	return nil
+}
+
+// DeleteSessionSummary deletes the summary for sessionID, or returns
+// domain.ErrNotFound if none exists.
+func (q *Q) DeleteSessionSummary(ctx context.Context, sessionID string) error {
+	res, err := q.db.ExecContext(ctx, `DELETE FROM session_summaries WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return mapErr(err, "session summary")
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.NotFoundf("session summary not found")
+	}
+	return nil
+}
+
+// SessionSummaryHit is one FTS5 match over session_summaries.
+// Score is FTS5 bm25 (lower is better).
+type SessionSummaryHit struct {
+	SessionID string
+	Score     float64
+}
+
+// SessionSummarySearchFilter restricts SearchSessionSummaries.
+// Callers enforce agent/project authorization by passing UserID and ProjectIDs
+// (and OwnAgentID when including summaries without a granted project).
+type SessionSummarySearchFilter struct {
+	UserID             string
+	ProjectIDs         []string
+	OwnAgentID         string
+	IncludeUnconfirmed bool
+	Any                bool
+	Limit              int
+}
+
+// SearchSessionSummaries runs an FTS5 query over session_summaries, mirroring
+// KeywordSearch over memories. A query without searchable terms returns no hits.
+func (q *Q) SearchSessionSummaries(ctx context.Context, query string, f SessionSummarySearchFilter) ([]SessionSummaryHit, error) {
+	var match string
+	if f.Any {
+		match = textseg.MatchAnyQuery(query)
+	} else {
+		match = textseg.MatchQuery(query)
+	}
+	if match == "" || f.UserID == "" {
+		return nil, nil
+	}
+	var vis []string
+	var args []any
+	args = append(args, match, f.UserID)
+	if len(f.ProjectIDs) > 0 {
+		vis = append(vis, "ss.project_id IN ("+placeholders(len(f.ProjectIDs))+")")
+		args = append(args, anySlice(f.ProjectIDs)...)
+	}
+	if f.OwnAgentID != "" {
+		vis = append(vis, "EXISTS (SELECT 1 FROM sessions s WHERE s.id = ss.session_id AND s.agent_id = ?)")
+		args = append(args, f.OwnAgentID)
+	}
+	if len(vis) == 0 {
+		return nil, nil
+	}
+	sqlStr := `SELECT ss.session_id, bm25(session_summaries_fts) AS score
+		FROM session_summaries_fts JOIN session_summaries ss ON ss.seq = session_summaries_fts.rowid
+		WHERE session_summaries_fts MATCH ?
+		  AND ss.user_id = ?
+		  AND (` + strings.Join(vis, " OR ") + `)`
+	if !f.IncludeUnconfirmed {
+		sqlStr += ` AND (json_array_length(ss.poison_flags) = 0 OR ss.confirmed_at IS NOT NULL)`
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	args = append(args, limit)
+	sqlStr += ` ORDER BY score, ss.updated_at DESC LIMIT ?`
+	rows, err := q.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		if strings.Contains(err.Error(), "fts5") {
+			return nil, domain.Invalidf("invalid search query")
+		}
+		return nil, mapErr(err, "session summary search")
+	}
+	defer rows.Close()
+	var out []SessionSummaryHit
+	for rows.Next() {
+		var h SessionSummaryHit
+		if err := rows.Scan(&h.SessionID, &h.Score); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
