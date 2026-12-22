@@ -324,6 +324,7 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 	for round := 0; ; round++ {
 		var more bool
 		info.TranscriptStats = nil
+		info.Skills = nil
 		if state != nil {
 			rr, err := harness.ReadTranscript(o.Harness, tpath, state.Offset)
 			if err != nil {
@@ -339,7 +340,16 @@ func run(ctx context.Context, o Options, home string, lg *logger, start time.Tim
 					rr.Messages[i].Content, types = secrets.Redact(rr.Messages[i].Content)
 					red = append(red, types...)
 				}
+				var skills []harness.SkillEvent
+				if len(rr.Skills) > 0 {
+					userHome, _ := os.UserHomeDir()
+					if h := o.Getenv("HOME"); h != "" {
+						userHome = h
+					}
+					skills, red = resolveSkills(o.Harness, info.Root, in.Cwd, userHome, rr.Skills, red)
+				}
 				info.Messages, info.OffsetFrom, info.OffsetTo, info.Transcript = rr.Messages, from, rr.Offset, true
+				info.Skills = skills
 				info.Redactions = dedupe(red)
 				if rr.Stats.LinesRead > 0 {
 					stats := rr.Stats
@@ -435,6 +445,45 @@ func post(ctx context.Context, client *http.Client, st Settings, h harness.Name,
 		return nil, fmt.Errorf("unexpected server reply: %w", err)
 	}
 	return &rep, nil
+}
+
+func resolveSkills(h harness.Name, repoRoot, cwd, userHome string, raw []harness.SkillEvent, red []string) ([]harness.SkillEvent, []string) {
+	type lookupResult struct {
+		hash  string
+		found bool
+	}
+	cache := map[string]lookupResult{}
+	var out []harness.SkillEvent
+	for _, sk := range raw {
+		name := harness.NormalizeSkillName(sk.Name)
+		if !harness.ValidateSkillName(name) {
+			continue
+		}
+		res, ok := cache[name]
+		if !ok {
+			res.hash, res.found = harness.LookupSkillFile(h, repoRoot, cwd, userHome, name)
+			cache[name] = res
+		}
+		// Built-in slash commands (/clear, /model, ...) share the same
+		// <command-name> wrapper; only record user commands that match a local
+		// skill or command file.
+		if sk.Trigger == "user" && !res.found {
+			continue
+		}
+		if sk.Trigger != "user" && sk.Trigger != "agent" {
+			continue
+		}
+		args, types := harness.CleanSkillArgs(sk.Args, secrets.Redact)
+		red = append(red, types...)
+		out = append(out, harness.SkillEvent{
+			Name:         name,
+			Trigger:      sk.Trigger,
+			Args:         args,
+			SnapshotHash: res.hash,
+			At:           sk.At,
+		})
+	}
+	return out, red
 }
 
 func dedupe(in []string) []string {

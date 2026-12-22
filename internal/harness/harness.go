@@ -262,6 +262,20 @@ type ClientInfo struct {
 	// messages parsed, skipped lines and their JSON types) so the server can
 	// detect silent format drift. Experimental (may change in 1.x).
 	TranscriptStats *TranscriptStats `json:"transcript_stats,omitempty"`
+	// Skills are skill invocations extracted from the transcript increment
+	// since OffsetFrom, with args redacted locally and snapshot_hash populated
+	// when the local skill/command file is found. Experimental (may change in 1.x).
+	Skills []SkillEvent `json:"skills,omitempty"`
+}
+
+// SkillEvent is a skill or slash-command invocation parsed from a transcript.
+// Experimental (may change in 1.x).
+type SkillEvent struct {
+	Name         string `json:"name"`
+	Trigger      string `json:"trigger"` // user | agent
+	Args         string `json:"args,omitempty"`
+	SnapshotHash string `json:"snapshot_hash,omitempty"`
+	At           string `json:"at,omitempty"`
 }
 
 // TranscriptStats summarizes one incremental transcript read by the hook
