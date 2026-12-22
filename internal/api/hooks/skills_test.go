@@ -4,8 +4,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/evilgaoshu/quipu/internal/api/hooks"
+	"github.com/evilgaoshu/quipu/internal/config"
 )
 
 func TestHookSessionSkillsDedupAndRedaction(t *testing.T) {
@@ -62,4 +64,53 @@ func TestHookSessionSkillsDedupAndRedaction(t *testing.T) {
 	if got[1].Name != "plugin:helper" || got[1].Trigger != "agent" || got[1].Uses != 2 || got[1].ArgsRedacted != "second" || got[1].SnapshotHash != "" {
 		t.Fatalf("agent skill: %+v", got[1])
 	}
+}
+
+func TestSkillArgsFollowRetention(t *testing.T) {
+	send := func(f *fixture, at time.Time) string {
+		f.hook("SessionStart", map[string]any{"source": "startup"}).Want(http.StatusOK)
+		f.hook("Stop", map[string]any{"quipu": map[string]any{
+			"transcript": true, "offset_from": 0, "offset_to": 100,
+			"messages": []map[string]any{{"role": "user", "content": "hi"}},
+			"skills":   []map[string]any{{"name": "review", "trigger": "user", "args": "pasted customer log", "at": at.Format(time.RFC3339Nano)}},
+		}}).Want(http.StatusOK)
+		return onlySession(t, f).ID
+	}
+	check := func(f *fixture, id, wantArgs string) {
+		t.Helper()
+		got, err := f.App.Store.ListSessionSkills(f.Ctx, id)
+		f.Must(err)
+		if len(got) != 1 || got[0].Uses != 1 || got[0].ArgsRedacted != wantArgs {
+			t.Fatalf("skills = %+v, want args %q", got, wantArgs)
+		}
+	}
+
+	t.Run("none never stores args", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.Retain = config.RetainNone })
+		check(f, send(f, time.Now()), "")
+	})
+	t.Run("days keeps recent args", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.RetainDays = 7 })
+		// A client clock running ahead must not extend retention.
+		id := send(f, time.Now().AddDate(1, 0, 0))
+		got, err := f.App.Store.ListSessionSkills(f.Ctx, id)
+		f.Must(err)
+		if len(got) != 1 || got[0].LastAt.After(time.Now().Add(time.Minute)) {
+			t.Fatalf("future timestamp kept: %+v", got)
+		}
+		f.Must(f.App.Capture.Sweep(f.Ctx))
+		check(f, id, "pasted customer log")
+	})
+	t.Run("days clears expired args", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.RetainDays = 7 })
+		id := send(f, time.Now().AddDate(0, 0, -8))
+		f.Must(f.App.Capture.Sweep(f.Ctx))
+		check(f, id, "")
+	})
+	t.Run("zero days keeps args", func(t *testing.T) {
+		f := setup(t, func(c *config.Config) { c.Capture.RetainDays = 0 })
+		id := send(f, time.Now().AddDate(-1, 0, 0))
+		f.Must(f.App.Capture.Sweep(f.Ctx))
+		check(f, id, "pasted customer log")
+	})
 }

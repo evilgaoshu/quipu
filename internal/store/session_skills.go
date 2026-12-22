@@ -80,3 +80,23 @@ func (q *Q) ListSessionSkills(ctx context.Context, sessionID string) ([]SessionS
 	}
 	return out, rows.Err()
 }
+
+// ClearSessionSkillArgs wipes stored skill arguments past retention, keeping
+// name, uses and snapshot hash. all clears every row (retain = "none");
+// otherwise rows last used before cutoff are cleared, and a zero cutoff clears
+// nothing.
+func (q *Q) ClearSessionSkillArgs(ctx context.Context, all bool, cutoff time.Time) (int64, error) {
+	query, args := `UPDATE session_skills SET args_redacted = '' WHERE args_redacted <> ''`, []any{}
+	if !all {
+		if cutoff.IsZero() {
+			return 0, nil
+		}
+		query += ` AND last_at < ?`
+		args = append(args, ts(cutoff))
+	}
+	res, err := q.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, mapErr(err, "session skill")
+	}
+	return res.RowsAffected()
+}

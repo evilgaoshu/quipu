@@ -475,6 +475,7 @@ func resolveSkills(h harness.Name, repoRoot, cwd, userHome string, raw []harness
 		}
 		args, types := secrets.Redact(sk.Args)
 		red = append(red, types...)
+		args = domain.TruncateRunes(args, harness.MaxSkillArgsChars)
 		out = append(out, harness.SkillEvent{
 			Name:         name,
 			Trigger:      sk.Trigger,

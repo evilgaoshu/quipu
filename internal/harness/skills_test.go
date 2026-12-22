@@ -166,3 +166,19 @@ func TestLookupSkillFile(t *testing.T) {
 		t.Fatalf("codex: got (%q, %v), want (\"\", false)", h, ok)
 	}
 }
+
+func TestSkillArgsAreNotTruncatedBeforeRedaction(t *testing.T) {
+	args := strings.Repeat("x", MaxSkillArgsChars+50)
+	line := `{"type":"user","message":{"role":"user","content":"<command-name>/deploy</command-name>\n<command-args>` + args + `</command-args>"}}`
+	_, skills := ParseLineEventsWithOptions(ClaudeCode, []byte(line), ParseOptions{})
+	if len(skills) != 1 || skills[0].Args != args {
+		t.Fatalf("parser must return full args for the caller to redact first, got %d skills", len(skills))
+	}
+}
+
+func TestCommandOutputQuotingTagsIsNotASkill(t *testing.T) {
+	line := `{"type":"user","message":{"role":"user","content":"<local-command-stdout><command-name>/deploy</command-name></local-command-stdout>"}}`
+	if msgs, skills := ParseLineEventsWithOptions(ClaudeCode, []byte(line), ParseOptions{}); len(msgs) != 0 || len(skills) != 0 {
+		t.Fatalf("msgs = %+v, skills = %+v", msgs, skills)
+	}
+}

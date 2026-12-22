@@ -73,3 +73,31 @@ func TestHookClientResolvesAndRedactsSkills(t *testing.T) {
 		t.Fatalf("expected redaction types recorded: %+v", info)
 	}
 }
+
+// A secret that straddles the argument cap must be redacted before the cut.
+func TestHookClientRedactsSkillArgsBeforeTruncating(t *testing.T) {
+	srv := newFake(t)
+	home, repo := t.TempDir(), t.TempDir()
+	const password = "S3cretPassw0rdValue99"
+	head := "postgres://admin:" + password
+	args := strings.Repeat("x", harness.MaxSkillArgsChars-len(head)-1) + " " + head + "@db.internal:5432/app tail"
+	tpath := filepath.Join(repo, "t.jsonl")
+	line := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Skill","input":{"skill":"deploy","args":"` + args + `"}}]}}`
+	if err := os.WriteFile(tpath, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runHook(t, home, env(map[string]string{"QUIPU_URL": srv.URL, "QUIPU_API_KEY": "qp_test", "HOME": t.TempDir()}), "Stop", map[string]any{
+		"session_id": "s", "cwd": repo, "hook_event_name": "Stop", "transcript_path": tpath,
+	})
+	var info harness.ClientInfo
+	if err := json.Unmarshal(srv.body(0)["quipu"], &info); err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Skills) != 1 {
+		t.Fatalf("skills = %+v", info.Skills)
+	}
+	got := info.Skills[0].Args
+	if strings.Contains(got, password) || len([]rune(got)) > harness.MaxSkillArgsChars {
+		t.Fatalf("args len %d, tail %q", len([]rune(got)), got[max(0, len(got)-80):])
+	}
+}

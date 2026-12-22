@@ -245,7 +245,7 @@ func (s *Service) Append(ctx context.Context, sess *store.HarnessSession, f Frag
 		}
 		evs = append(evs, store.SessionEvent{Role: role, Content: content, Tokens: tokens.Estimate(content), CreatedAt: now})
 	}
-	skills := sanitizeSkills(f.Skills, now)
+	skills := sanitizeSkills(f.Skills, now, s.cfg.Retain != config.RetainNone)
 	var mergedStats map[string]any
 	if hasStats {
 		mergedStats = mergeTranscriptStats(sess.Meta, f.TranscriptStats)
@@ -371,7 +371,13 @@ func (s *Service) TurnFragment(ctx context.Context, sess *store.HarnessSession, 
 	return Fragment{Messages: msgs}
 }
 
-func sanitizeSkills(in []harness.SkillEvent, fallback time.Time) []store.SessionSkill {
+// sanitizeSkills validates and redacts skill events. Arguments are user text
+// with the same retention as raw fragments, so keepArgs is false under
+// retain = "none".
+func sanitizeSkills(in []harness.SkillEvent, now time.Time, keepArgs bool) []store.SessionSkill {
+	if len(in) > harness.MaxSkillEvents {
+		in = in[:harness.MaxSkillEvents]
+	}
 	var out []store.SessionSkill
 	for _, sk := range in {
 		name := harness.NormalizeSkillName(sk.Name)
@@ -381,15 +387,18 @@ func sanitizeSkills(in []harness.SkillEvent, fallback time.Time) []store.Session
 		if sk.Trigger != "user" && sk.Trigger != "agent" {
 			continue
 		}
-		args, _ := secrets.Redact(harness.StripInjected(sk.Args))
-		args = domain.TruncateRunes(args, harness.MaxSkillArgsChars)
+		args := ""
+		if keepArgs {
+			args, _ = secrets.Redact(harness.StripInjected(sk.Args))
+			args = domain.TruncateRunes(args, harness.MaxSkillArgsChars)
+		}
 		hash := ""
 		if harness.IsSHA256Hex(sk.SnapshotHash) {
 			hash = sk.SnapshotHash
 		}
-		at := fallback
+		at := now
 		if sk.At != "" {
-			if parsed, err := time.Parse(time.RFC3339Nano, sk.At); err == nil {
+			if parsed, err := time.Parse(time.RFC3339Nano, sk.At); err == nil && parsed.Before(now) {
 				at = parsed.UTC()
 			}
 		}
@@ -515,6 +524,11 @@ func (s *Service) Sweep(ctx context.Context) error {
 		if n > 0 {
 			s.log.Info("retention: deleted session fragments", "count", n, "retain_days", s.cfg.RetainDays)
 		}
+	}
+	if n, err := s.st.ClearSessionSkillArgs(ctx, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
+		return err
+	} else if n > 0 {
+		s.log.Info("retention: cleared skill arguments", "count", n, "retain", s.cfg.Retain, "retain_days", s.cfg.RetainDays)
 	}
 	if n, err := s.st.ClearExpiredMemoryExcerpts(ctx, now, s.cfg.Retain == config.RetainNone, cutoff); err != nil {
 		return err

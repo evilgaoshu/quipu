@@ -99,7 +99,7 @@ func ReadTranscriptWithOptions(h Name, path string, offset int64, opts ParseOpti
 				msgs, skills := ParseLineEventsWithOptions(h, trimmed, opts)
 				if len(skills) > 0 {
 					for _, sk := range skills {
-						chars += utf8.RuneCountInString(sk.Args)
+						chars += min(utf8.RuneCountInString(sk.Args), MaxSkillArgsChars)
 					}
 					res.Skills = append(res.Skills, skills...)
 				}
@@ -198,7 +198,9 @@ func ParseLineEventsWithOptions(h Name, line []byte, opts ParseOptions) ([]Messa
 	}
 	skOut := skills[:0]
 	for _, sk := range skills {
-		sk.Args = truncate(StripInjected(sk.Args), MaxSkillArgsChars)
+		// Not truncated here: a cut before redaction can split a secret so that
+		// it is no longer recognised. Callers redact, then truncate.
+		sk.Args = StripInjected(sk.Args)
 		skOut = append(skOut, sk)
 	}
 	return out, skOut

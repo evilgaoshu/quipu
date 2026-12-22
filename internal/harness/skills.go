@@ -12,8 +12,11 @@ import (
 )
 
 const (
-	// MaxSkillArgsChars bounds skill invocation arguments retained from transcripts.
+	// MaxSkillArgsChars bounds skill invocation arguments retained from
+	// transcripts. Apply it after secret redaction, never before.
 	MaxSkillArgsChars = 2000
+	// MaxSkillEvents bounds the skill events accepted from one hook call.
+	MaxSkillEvents = 500
 	// maxSkillFileBytes caps the local skill/command file read when hashing.
 	maxSkillFileBytes = 1 << 20
 	// maxSkillNameLen bounds normalized skill names.
@@ -85,6 +88,11 @@ func IsSHA256Hex(s string) bool {
 }
 
 func parseCommandEchoSkill(s, at string) (SkillEvent, bool) {
+	// Command output (<local-command-stdout>) may quote the tags; only the
+	// invocation record itself starts with them.
+	if t := strings.TrimSpace(s); !strings.HasPrefix(t, "<command-name>") && !strings.HasPrefix(t, "<command-message>") {
+		return SkillEvent{}, false
+	}
 	m := reCommandName.FindStringSubmatch(s)
 	if len(m) < 2 {
 		return SkillEvent{}, false
@@ -172,7 +180,7 @@ func LookupSkillFile(h Name, repoRoot, cwd, homeDir, name string) (hash string, 
 				continue
 			}
 			st, err := os.Stat(p)
-			if err != nil || st.IsDir() {
+			if err != nil || !st.Mode().IsRegular() { // opening a FIFO would block the hook
 				continue
 			}
 			if st.Size() > maxSkillFileBytes {

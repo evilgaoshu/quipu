@@ -138,7 +138,7 @@ Session capture from harness hooks and automatic extraction.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. |
+| `retain` | `QUIPU_CAPTURE_RETAIN` | `days` | `days`: keep redacted session fragments for `retain_days`. `none`: delete them as soon as they are extracted; only the memories and their redacted evidence remain. Skill arguments follow the same rule: they are not stored under `none` and are cleared after `retain_days`; skill names and use counts are kept. |
 | `retain_days` | `QUIPU_CAPTURE_RETAIN_DAYS` | `7` | Retention of raw fragments. |
 | `extractor` | `QUIPU_CAPTURE_EXTRACTOR` | `server` | **Experimental (may change in 1.x).** Where extraction LLM calls run: `server` (configured platform LLM), `auto` (server if a platform LLM is configured, otherwise local client worker), or `client` (always local client worker via `quipu extract-worker`). |
 | `client_lease` | `QUIPU_CAPTURE_CLIENT_LEASE` | `5m` | **Experimental (may change in 1.x).** Lease duration for client extraction claims before another worker may reclaim the chunk. |
