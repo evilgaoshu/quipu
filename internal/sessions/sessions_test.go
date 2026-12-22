@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -400,6 +403,48 @@ func TestAuthorizationMatrixAndNonLeakage(t *testing.T) {
 	resDisabled, err := f.svc.Search(f.ctx, f.pA1, sessions.SearchInput{Queries: []string{"alpha"}})
 	if err != nil || len(resDisabled.Items) != 0 {
 		t.Fatalf("disabled agent search = %+v, err=%v", resDisabled, err)
+	}
+	// Verify SQL pre-filtering does not underfill Limit when many matching
+	// summaries are unshared (shared=0) or unconfirmed poisoned.
+	limitFixture := newFixture(t)
+	for i := 0; i < 6; i++ {
+		limitFixture.seedSession(seedOpts{
+			agentID: limitFixture.agA1.ID, userID: limitFixture.alice.ID, projectID: limitFixture.projA.ID, shareable: false,
+			title: fmt.Sprintf("Underfillcheck unshared %d", i),
+			body:  store.SessionSummaryBody{Goal: "underfillcheck unshared unshared"},
+		})
+	}
+	for i := 0; i < 3; i++ {
+		limitFixture.seedSession(seedOpts{
+			agentID: limitFixture.agA1.ID, userID: limitFixture.alice.ID, projectID: limitFixture.projA.ID, shareable: true,
+			title:       fmt.Sprintf("Underfillcheck poisoned %d", i),
+			body:        store.SessionSummaryBody{Goal: "underfillcheck poisoned poisoned"},
+			poisonFlags: []string{"override_ignore_previous"},
+		})
+	}
+	wantShared := map[string]bool{}
+	for i := 0; i < 5; i++ {
+		id := limitFixture.seedSession(seedOpts{
+			agentID: limitFixture.agA1.ID, userID: limitFixture.alice.ID, projectID: limitFixture.projA.ID, shareable: true,
+			title: fmt.Sprintf("Underfillcheck shared %d", i),
+			body:  store.SessionSummaryBody{Goal: "underfillcheck shared"},
+		})
+		wantShared[id] = true
+	}
+	fullPage, err := limitFixture.svc.Search(limitFixture.ctx, limitFixture.pA2, sessions.SearchInput{
+		Queries: []string{"underfillcheck"},
+		Limit:   5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fullPage.Items) != 5 {
+		t.Fatalf("limit underfilled: got %d items, want all 5 shared hits", len(fullPage.Items))
+	}
+	for _, it := range fullPage.Items {
+		if !wantShared[it.SessionID] {
+			t.Fatalf("unexpected non-shared/poisoned session returned: %s", it.SessionID)
+		}
 	}
 }
 
@@ -810,28 +855,86 @@ func TestAgentEscapingSinglePass(t *testing.T) {
 func TestSQLiteAndQdrantDeploymentParity(t *testing.T) {
 	// Session summary search uses SQLite FTS5 exclusively and never depends on
 	// the vector index backend (sqlite vs qdrant) or embedding provider.
-	runWithBackend := func(backend string) []string {
+	var qdrantCalls atomic.Int64
+	qdrantSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		qdrantCalls.Add(1)
+		http.Error(w, "session search must not call qdrant", http.StatusInternalServerError)
+	}))
+	defer qdrantSrv.Close()
+
+	runWithBackend := func(backend string) ([]string, string) {
+		ctx := context.Background()
+		now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 		cfg := config.Default(t.TempDir())
 		cfg.Index.Backend = backend
 		if backend == "qdrant" {
-			cfg.Index.QdrantURL = "http://127.0.0.1:1" // intentionally unreachable: proves Qdrant is never called
+			cfg.Index.QdrantURL = qdrantSrv.URL
 		}
-		f := newFixture(t, cfg.Capture)
-		s1 := f.seedSession(seedOpts{
-			agentID: f.agA1.ID, userID: f.alice.ID, projectID: f.projA.ID, shareable: true,
-			title: "Qdrant parity check 向量后端一致性",
-			body:  store.SessionSummaryBody{Goal: "Verify FTS5-only session search", Outcome: "Identical results"},
-		})
-		s2 := f.seedSession(seedOpts{
-			agentID: f.agA1.ID, userID: f.alice.ID, projectID: f.projA.ID, shareable: true,
-			title: "Secondary FTS5 session note",
-			body:  store.SessionSummaryBody{Goal: "Verify FTS5-only", Outcome: "Done"},
-		})
-		res, err := f.svc.Search(f.ctx, f.pA2, sessions.SearchInput{
+		a, err := app.New(ctx, cfg, nil)
+		if err != nil {
+			t.Fatalf("app.New(backend=%s): %v", backend, err)
+		}
+		defer func() { _ = a.Close() }()
+		a.SessionSummaries.SetClock(func() time.Time { return now })
+
+		u := &domain.User{ID: domain.NewID(), Username: "alice", CreatedAt: now, UpdatedAt: now}
+		if err := a.Store.CreateUser(ctx, u, ""); err != nil {
+			t.Fatal(err)
+		}
+		proj := &domain.Project{ID: domain.NewID(), Kind: domain.ProjectPersonal, OwnerUserID: u.ID, Name: "proj", CreatedAt: now, UpdatedAt: now}
+		if err := a.Store.CreateProject(ctx, proj); err != nil {
+			t.Fatal(err)
+		}
+		ag1 := &domain.Agent{ID: domain.NewID(), UserID: u.ID, Name: "producer", Harness: "claude-code", CreatedAt: now, UpdatedAt: now}
+		ag2 := &domain.Agent{ID: domain.NewID(), UserID: u.ID, Name: "reader", Harness: "codex", CreatedAt: now, UpdatedAt: now}
+		for _, ag := range []*domain.Agent{ag1, ag2} {
+			if err := a.Store.CreateAgent(ctx, ag); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Store.PutGrant(ctx, &domain.Grant{AgentID: ag2.ID, ProjectID: proj.ID, Perms: domain.PermRead | domain.PermSessions, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+
+		seed := func(title, goal, outcome string) string {
+			sess, err := a.Store.UpsertHarnessSession(ctx, &store.HarnessSession{
+				ID: domain.NewID(), AgentID: ag1.ID, Harness: "claude-code", ExternalID: "ext-" + domain.NewID(),
+				Repo: "github.com/evilgaoshu/quipu", LastSeenAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Store.SetSessionProjects(ctx, sess.ID, proj.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Store.PatchSessionMeta(ctx, sess.ID, map[string]any{store.MetaContextChecked: true}); err != nil {
+				t.Fatal(err)
+			}
+			ok, err := a.Store.UpsertSessionSummary(ctx, &store.SessionSummary{
+				SessionID: sess.ID, UserID: u.ID, ProjectID: proj.ID,
+				Title: title, Status: store.SummaryStatusDone,
+				Body:       store.SessionSummaryBody{Goal: goal, Outcome: outcome},
+				ThroughSeq: 1, CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil || !ok {
+				t.Fatalf("UpsertSessionSummary: ok=%v err=%v", ok, err)
+			}
+			return sess.ID
+		}
+
+		s1 := seed("Qdrant parity check 向量后端一致性", "Verify FTS5-only session search", "Identical results")
+		s2 := seed("Secondary FTS5 session note", "Verify FTS5-only", "Done")
+
+		pReader := &domain.Principal{Type: domain.ActorAgent, UserID: u.ID, AgentID: ag2.ID, AgentName: ag2.Name}
+		res, err := a.SessionSummaries.Search(ctx, pReader, sessions.SearchInput{
 			Queries: []string{"FTS5-only", "向量后端"},
 		})
 		if err != nil {
 			t.Fatalf("backend=%s search failed: %v", backend, err)
+		}
+		sum, err := a.SessionSummaries.GetSummary(ctx, pReader, s1)
+		if err != nil {
+			t.Fatalf("backend=%s GetSummary failed: %v", backend, err)
 		}
 		out := make([]string, len(res.Items))
 		for i, it := range res.Items {
@@ -844,13 +947,19 @@ func TestSQLiteAndQdrantDeploymentParity(t *testing.T) {
 				out[i] = it.SessionID
 			}
 		}
-		return out
+		return out, sum.Title
 	}
 
-	sqliteOrder := runWithBackend("sqlite")
-	qdrantOrder := runWithBackend("qdrant")
+	sqliteOrder, sqliteTitle := runWithBackend("sqlite")
+	qdrantOrder, qdrantTitle := runWithBackend("qdrant")
 	if len(sqliteOrder) != 2 || fmt.Sprint(sqliteOrder) != fmt.Sprint(qdrantOrder) || sqliteOrder[0] != "s1" {
 		t.Fatalf("SQLite vs Qdrant parity mismatch: sqlite=%v qdrant=%v", sqliteOrder, qdrantOrder)
+	}
+	if sqliteTitle != qdrantTitle {
+		t.Fatalf("SQLite vs Qdrant GetSummary title mismatch: %q != %q", sqliteTitle, qdrantTitle)
+	}
+	if got := qdrantCalls.Load(); got != 0 {
+		t.Fatalf("session search/get made %d Qdrant HTTP calls, want 0", got)
 	}
 }
 

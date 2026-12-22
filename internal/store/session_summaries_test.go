@@ -405,4 +405,26 @@ func TestSessionSummaryHelpersConfirmRecordsAndFilters(t *testing.T) {
 	}); err != nil || len(hits) != 0 {
 		t.Fatalf("Until filter failed: %+v err=%v", hits, err)
 	}
+
+	// Non-empty repo filters that normalize to "" must not match repo-less sessions.
+	emptyRepoSess, err := st.UpsertHarnessSession(ctx, &HarnessSession{
+		ID: domain.NewID(), AgentID: ag.ID, Harness: "claude-code", ExternalID: "ext-empty-repo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.UpsertSessionSummary(ctx, &SessionSummary{
+		SessionID: emptyRepoSess.ID, UserID: user.ID, ProjectID: proj.ID,
+		Title: "FTS5 repo-less note", Status: SummaryStatusDone, ThroughSeq: 1, CreatedAt: t1, UpdatedAt: t1,
+	}); err != nil || !ok {
+		t.Fatalf("upsert empty-repo summary: ok=%v err=%v", ok, err)
+	}
+	for _, junkRepo := range []string{"/", ".git", "https://"} {
+		hits, err := st.SearchSessionSummaries(ctx, "FTS5", SessionSummarySearchFilter{
+			UserID: user.ID, AllUserSummaries: true, Repo: junkRepo,
+		})
+		if err != nil || len(hits) != 0 {
+			t.Fatalf("junk repo filter %q matched %+v, err=%v", junkRepo, hits, err)
+		}
+	}
 }

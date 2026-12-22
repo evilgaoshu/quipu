@@ -483,6 +483,9 @@ func (q *Q) SearchSessionSummaries(ctx context.Context, query string, f SessionS
 	}
 	if repo := strings.TrimSpace(f.Repo); repo != "" {
 		norm := domain.NormalizeGitRemote(repo)
+		if norm == "" {
+			return nil, nil
+		}
 		sqlStr += ` AND (LOWER(s.repo) = LOWER(?) OR LOWER(s.repo) LIKE ? ESCAPE '\')`
 		args = append(args, norm, "%/"+escapeLikePattern(strings.ToLower(norm)))
 	}
