@@ -97,8 +97,9 @@ func (x *Extractor) clientLease() time.Duration {
 }
 
 // ClaimClient leases the next unextracted chunk of one of the calling agent's
-// sessions and renders the server-controlled prompt v2 (including related
-// existing memories). Returns (nil, nil) when no claimable work exists.
+// sessions and renders the server-controlled prompt v3 (including related
+// existing memories and the current session summary). Returns (nil, nil) when
+// no claimable work exists.
 func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in ClaimInput) (*ClaimResult, error) {
 	if p == nil || !p.IsAgent() {
 		return nil, domain.Forbiddenf("client extraction requires an agent API key")
@@ -227,10 +228,21 @@ func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in Cla
 			continue
 		}
 
+		var existingSummary *store.SessionSummary
+		if targets["project"] != nil || freshSess.ProjectID == "" {
+			var serr error
+			existingSummary, serr = x.st.GetSessionSummary(ctx, freshSess.ID)
+			if errors.Is(serr, domain.ErrNotFound) {
+				existingSummary = nil
+			} else if serr != nil {
+				x.log.Warn("load session summary for client claim", "session", freshSess.ID, "err", serr)
+				existingSummary = nil
+			}
+		}
 		system, template := Prompt()
 		transcript := renderEvents(chunk)
 		existing := x.existing(ctx, targets, chunk)
-		user := renderUser(template, sessionContext(freshSess), existing, transcript)
+		user := renderUser(template, sessionContext(freshSess), existing, renderCurrentSummary(existingSummary), transcript)
 		return &ClaimResult{
 			LeaseID:      claimed.ID,
 			LeaseToken:   rawToken,
@@ -246,9 +258,10 @@ func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in Cla
 	return nil, nil
 }
 
-// SubmitClient verifies a lease, parses raw client output with ParseProposals,
-// runs every proposal through the server-side policy engine (apply), records
-// extraction_runs, and advances the session cursor.
+// SubmitClient verifies a lease, parses raw client output with ParseExtraction,
+// runs every proposal through the server-side policy engine (apply), sanitizes
+// and stores any valid session summary (unless human-edited), records
+// extraction_runs, and advances the session cursor in one transaction.
 func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, leaseID string, in SubmitInput) (*SubmitResult, error) {
 	if p == nil || !p.IsAgent() {
 		return nil, domain.Forbiddenf("client extraction requires an agent API key")
@@ -352,10 +365,11 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 		return finishFailed(in.Error, calls)
 	}
 
-	props, perr := ParseProposals(in.RawOutput)
+	parsed, perr := ParseExtraction(in.RawOutput)
 	if perr != nil {
 		return finishFailed(perr.Error(), 1)
 	}
+	props := parsed.Memories
 	if len(props) > MaxClientProposals {
 		props = props[:MaxClientProposals]
 	}
@@ -396,6 +410,35 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 	for _, pr := range props {
 		outcomes = append(outcomes, x.apply(ctx, ap, sess, targets, pr, lease.ChunkAt))
 	}
+	var pendingSummary *store.SessionSummary
+	if targets["project"] != nil || sess.ProjectID == "" {
+		existingSummary, err := x.st.GetSessionSummary(ctx, sess.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			existingSummary = nil
+		} else if err != nil {
+			return nil, err
+		}
+		if existingSummary == nil || existingSummary.EditedAt == nil {
+			if parsed.SessionErr != "" {
+				run.Error = formatSummaryNotes([]string{parsed.SessionErr})
+				x.log.Warn("client session summary skipped", "session", sess.ID, "lease", lease.ID, "reason", parsed.SessionErr)
+			} else {
+				sum, redactions, note := sanitizeSessionSummary(parsed.Session, sess, ap.UserID, modelLabel, lease.ToSeq, now)
+				if sum == nil {
+					run.Error = formatSummaryNotes([]string{note})
+					x.log.Warn("client session summary skipped", "session", sess.ID, "lease", lease.ID, "reason", note)
+				} else {
+					if len(redactions) > 0 {
+						x.log.Warn("client session summary redacted secrets", "session", sess.ID, "lease", lease.ID, "types", redactions)
+					}
+					if sum.Poisoned() {
+						x.log.Warn("client session summary flagged for poisoning", "session", sess.ID, "lease", lease.ID, "rules", sum.PoisonFlags)
+					}
+					pendingSummary = sum
+				}
+			}
+		}
+	}
 	run.Status = RunOK
 	run.Proposed = len(props)
 	run.Results, _ = json.Marshal(outcomes)
@@ -407,6 +450,11 @@ func (x *Extractor) SubmitClient(ctx context.Context, p *domain.Principal, lease
 		}
 		if !ok {
 			return domain.Conflictf("extraction lease is no longer active")
+		}
+		if pendingSummary != nil {
+			if _, err := q.UpsertSessionSummary(ctx, pendingSummary); err != nil {
+				return err
+			}
 		}
 		if err := q.InsertExtractionRun(ctx, run); err != nil {
 			return err

@@ -4,18 +4,22 @@
 //  1. reads the session's unprocessed events (sessions.extracted_seq),
 //     redacted at upload and redacted again here;
 //  2. splits them into chunks of about [capture] chunk_tokens and, for each,
-//     retrieves related existing memories and asks the LLM (prompt v2 from
-//     evals/extraction) for proposals; output that is not valid JSON is
-//     retried once and otherwise fails the job visibly (it is never treated
-//     as "no memories");
+//     retrieves related existing memories and asks the LLM (prompt v3 from
+//     evals/extraction) for memory proposals plus an updated rolling session
+//     summary; output whose memories list is not valid JSON is retried once
+//     and otherwise fails the job visibly (it is never treated as "no
+//     memories"); a missing or malformed session summary is logged in
+//     extraction_runs without blocking memories or cursor advancement;
 //  3. applies every proposal through the policy engine (apply.go): secret
 //     scan of content and evidence, exact and near-duplicate detection,
 //     suspected-conflict detection, pinned -> auto, project policy
 //     (extraction on/review/off, agent_write_review, trust=human protection),
 //     full provenance;
-//  4. records an extraction_runs row (tokens, duration, results) and
-//     advances the session cursor; with [capture] retain = "none" the raw
-//     fragments are deleted right away.
+//  4. records an extraction_runs row (tokens, duration, results), writes the
+//     sanitized session summary (secret redaction, length caps, poisoning
+//     detection, respecting edited_at), and advances the session cursor in
+//     one transaction; with [capture] retain = "none" the raw fragments are
+//     deleted afterwards.
 package extract
 
 import (
@@ -134,7 +138,12 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 	}
 	run := &store.ExtractionRun{SessionID: sess.ID, AgentID: sess.AgentID, FromSeq: sess.ExtractedSeq}
 	var outcomes []Outcome
+	var pendingSummary *store.SessionSummary
+	var summaryNotes []string
 	finish := func(status, msg string, advanceTo int64) (*store.ExtractionRun, error) {
+		if status == RunOK && msg == "" && len(summaryNotes) > 0 {
+			msg = formatSummaryNotes(summaryNotes)
+		}
 		run.Status, run.Error = status, msg
 		run.DurationMS = x.now().Sub(start).Milliseconds()
 		if outcomes == nil {
@@ -142,6 +151,11 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 		}
 		run.Results, _ = json.Marshal(outcomes)
 		err := x.st.InTx(ctx, func(q *store.Q) error {
+			if status == RunOK && pendingSummary != nil {
+				if _, err := q.UpsertSessionSummary(ctx, pendingSummary); err != nil {
+					return err
+				}
+			}
 			if err := q.InsertExtractionRun(ctx, run); err != nil {
 				return err
 			}
@@ -204,13 +218,26 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 		return finish(RunSkipped, "no user messages in the new fragments", last)
 	}
 
+	summaryAllowed := targets["project"] != nil || sess.ProjectID == ""
+	var existingSummary *store.SessionSummary
+	if summaryAllowed {
+		existingSummary, err = x.st.GetSessionSummary(ctx, sess.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			existingSummary = nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	summaryEditable := summaryAllowed && (existingSummary == nil || existingSummary.EditedAt == nil)
+	currentSummary := existingSummary
+
 	system, template := Prompt()
 	for _, chunk := range chunkEvents(events, x.chunkTokens()) {
 		run.Chunks++
 		transcript := renderEvents(chunk)
 		existing := x.existing(ctx, targets, chunk)
-		user := renderUser(template, sessionContext(sess), existing, transcript)
-		props, err := x.call(ctx, llm, run, system, user)
+		user := renderUser(template, sessionContext(sess), existing, renderCurrentSummary(currentSummary), transcript)
+		parsed, err := x.call(ctx, llm, run, system, user)
 		if err != nil {
 			var pe *parseError
 			if errors.As(err, &pe) || !provider.IsRetryable(err) {
@@ -224,6 +251,7 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 			_, _ = finish(RunFailed, err.Error(), 0)
 			return run, err
 		}
+		props := parsed.Memories
 		run.Proposed += len(props)
 		chunkAt := x.now()
 		if len(chunk) > 0 && !chunk[0].CreatedAt.IsZero() {
@@ -231,6 +259,28 @@ func (x *Extractor) Extract(ctx context.Context, sessionID string) (*store.Extra
 		}
 		for _, pr := range props {
 			outcomes = append(outcomes, x.apply(ctx, p, sess, targets, pr, chunkAt))
+		}
+		if summaryEditable {
+			if parsed.SessionErr != "" {
+				summaryNotes = append(summaryNotes, fmt.Sprintf("chunk %d: %s", run.Chunks, parsed.SessionErr))
+				x.log.Warn("session summary skipped", "session", sess.ID, "chunk", run.Chunks, "reason", parsed.SessionErr)
+			} else {
+				chunkEnd := chunk[len(chunk)-1].Seq
+				sum, redactions, note := sanitizeSessionSummary(parsed.Session, sess, p.UserID, run.Model, chunkEnd, x.now())
+				if sum == nil {
+					summaryNotes = append(summaryNotes, fmt.Sprintf("chunk %d: %s", run.Chunks, note))
+					x.log.Warn("session summary skipped", "session", sess.ID, "chunk", run.Chunks, "reason", note)
+				} else {
+					if len(redactions) > 0 {
+						x.log.Warn("session summary redacted secrets", "session", sess.ID, "chunk", run.Chunks, "types", redactions)
+					}
+					if sum.Poisoned() {
+						x.log.Warn("session summary flagged for poisoning", "session", sess.ID, "chunk", run.Chunks, "rules", sum.PoisonFlags)
+					}
+					pendingSummary = sum
+					currentSummary = sum
+				}
+			}
 		}
 	}
 	return finish(RunOK, "", last)
@@ -396,8 +446,9 @@ func (e *parseError) Error() string {
 	return "extraction output is not valid JSON (" + e.msg + "): " + domain.TruncateRunes(e.body, 300)
 }
 
-// call asks the LLM for proposals, retrying once on unparseable output.
-func (x *Extractor) call(ctx context.Context, llm provider.LLM, run *store.ExtractionRun, system, user string) ([]Proposal, error) {
+// call asks the LLM for proposals and a rolling session summary, retrying once
+// only when the JSON envelope or "memories" field cannot be parsed.
+func (x *Extractor) call(ctx context.Context, llm provider.LLM, run *store.ExtractionRun, system, user string) (*ParseOutput, error) {
 	temp := 0.2
 	maxTokens := x.cfg.ExtractMaxTokens
 	if maxTokens <= 0 {
@@ -414,49 +465,26 @@ func (x *Extractor) call(ctx context.Context, llm provider.LLM, run *store.Extra
 		}
 		run.InputTokens += resp.InputTokens
 		run.OutputTokens += resp.OutputTokens
-		props, perr := ParseProposals(resp.Content)
+		parsed, perr := ParseExtraction(resp.Content)
 		if perr == nil {
-			return props, nil
+			return parsed, nil
 		}
 		lastErr = perr
 		x.log.Warn("extraction output unparseable, retrying", "attempt", attempt+1, "err", perr)
 		req.Messages = []provider.Message{{Role: "user", Content: user},
 			{Role: "assistant", Content: domain.TruncateRunes(resp.Content, 2000)},
-			{Role: "user", Content: "That reply was not the required JSON object. Reply again with only the JSON object {\"memories\": [...]}, no prose and no markdown fences."}}
+			{Role: "user", Content: "That reply was not the required JSON object. Reply again with only the JSON object {\"memories\": [...], \"session\": {...}}, no prose and no markdown fences."}}
 	}
 	return nil, lastErr
 }
 
-// ParseProposals parses the LLM output: a JSON object {"memories": [...]},
+// ParseProposals parses the LLM output and returns its "memories" list,
 // optionally wrapped in a markdown fence. An empty list is a valid answer;
 // anything unparseable is an error, never "no memories".
 func ParseProposals(s string) ([]Proposal, error) {
-	t := strings.TrimSpace(s)
-	if strings.HasPrefix(t, "```") {
-		t = strings.TrimPrefix(t, "```json")
-		t = strings.TrimPrefix(t, "```")
-		t = strings.TrimSuffix(strings.TrimSpace(t), "```")
-		t = strings.TrimSpace(t)
+	out, err := ParseExtraction(s)
+	if err != nil {
+		return nil, err
 	}
-	if t == "" {
-		return nil, &parseError{msg: "empty reply", body: s}
-	}
-	if !strings.HasPrefix(t, "{") {
-		// Tolerate prose around a single JSON object.
-		i, j := strings.Index(t, "{"), strings.LastIndex(t, "}")
-		if i < 0 || j <= i {
-			return nil, &parseError{msg: "no JSON object", body: s}
-		}
-		t = t[i : j+1]
-	}
-	var out struct {
-		Memories *[]Proposal `json:"memories"`
-	}
-	if err := json.Unmarshal([]byte(t), &out); err != nil {
-		return nil, &parseError{msg: err.Error(), body: s}
-	}
-	if out.Memories == nil {
-		return nil, &parseError{msg: `missing "memories"`, body: s}
-	}
-	return *out.Memories, nil
+	return out.Memories, nil
 }

@@ -1,0 +1,355 @@
+package extract
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/evilgaoshu/quipu/internal/domain"
+	"github.com/evilgaoshu/quipu/internal/poison"
+	"github.com/evilgaoshu/quipu/internal/secrets"
+	"github.com/evilgaoshu/quipu/internal/store"
+	"github.com/evilgaoshu/quipu/internal/tokens"
+)
+
+const (
+	// PromptVersion identifies the current extraction prompt format.
+	PromptVersion = "v3"
+
+	// MaxSummaryTokens caps the estimated token size of a stored session summary.
+	MaxSummaryTokens = 800
+	// MaxSummaryFiles caps the number of file paths stored in a session summary.
+	MaxSummaryFiles = 20
+
+	maxSummaryDecisions = 12
+	maxSummaryPitfalls  = 12
+	maxSummaryOpenItems = 12
+	maxSummaryKeywords  = 30
+
+	maxSummaryTitleRunes    = 200
+	maxSummaryTextRunes     = 400
+	maxSummaryItemRunes     = 250
+	maxSummaryFileRunes     = 200
+	maxSummaryOpenItemRunes = 200
+	maxSummaryKeywordRunes  = 80
+)
+
+// SessionSummaryDraft is the optional "session" object returned by prompt v3.
+// Skills are intentionally excluded: they are attached from session_skills on read.
+type SessionSummaryDraft struct {
+	Title     string                         `json:"title"`
+	Goal      string                         `json:"goal"`
+	Outcome   string                         `json:"outcome"`
+	Status    string                         `json:"status"`
+	Decisions []store.SessionSummaryDecision `json:"decisions"`
+	Pitfalls  []store.SessionSummaryPitfall  `json:"pitfalls"`
+	Files     []string                       `json:"files"`
+	OpenItems []string                       `json:"open_items"`
+	Keywords  []string                       `json:"keywords"`
+}
+
+// ParseOutput holds the parsed result of one extraction LLM response.
+// Memories is strictly required; Session is fault-tolerant so a missing or
+// malformed summary never blocks memory extraction or cursor advancement.
+type ParseOutput struct {
+	Memories   []Proposal
+	Session    *SessionSummaryDraft
+	SessionErr string
+}
+
+// ParseExtraction parses the LLM output: {"memories": [...], "session": {...}},
+// optionally wrapped in a markdown fence or surrounding prose. Missing or
+// unparseable "memories" returns an error; missing or malformed "session" is
+// reported in SessionErr while leaving Memories intact.
+func ParseExtraction(s string) (*ParseOutput, error) {
+	t := strings.TrimSpace(s)
+	if strings.HasPrefix(t, "```") {
+		t = strings.TrimPrefix(t, "```json")
+		t = strings.TrimPrefix(t, "```")
+		t = strings.TrimSuffix(strings.TrimSpace(t), "```")
+		t = strings.TrimSpace(t)
+	}
+	if t == "" {
+		return nil, &parseError{msg: "empty reply", body: s}
+	}
+	if !strings.HasPrefix(t, "{") {
+		i, j := strings.Index(t, "{"), strings.LastIndex(t, "}")
+		if i < 0 || j <= i {
+			return nil, &parseError{msg: "no JSON object", body: s}
+		}
+		t = t[i : j+1]
+	}
+	var raw struct {
+		Memories *[]Proposal     `json:"memories"`
+		Session  json.RawMessage `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(t), &raw); err != nil {
+		return nil, &parseError{msg: err.Error(), body: s}
+	}
+	if raw.Memories == nil {
+		return nil, &parseError{msg: `missing "memories"`, body: s}
+	}
+	out := &ParseOutput{Memories: *raw.Memories}
+
+	sraw := bytes.TrimSpace(raw.Session)
+	if len(sraw) == 0 || bytes.Equal(sraw, []byte("null")) {
+		out.SessionErr = "missing session summary"
+		return out, nil
+	}
+	var draft SessionSummaryDraft
+	if err := json.Unmarshal(sraw, &draft); err != nil {
+		out.SessionErr = "invalid session summary: " + domain.TruncateRunes(err.Error(), 160)
+		return out, nil
+	}
+	if isDraftEmpty(&draft) {
+		out.SessionErr = "empty session summary"
+		return out, nil
+	}
+	out.Session = &draft
+	return out, nil
+}
+
+func isDraftEmpty(d *SessionSummaryDraft) bool {
+	return strings.TrimSpace(d.Title) == "" &&
+		strings.TrimSpace(d.Goal) == "" &&
+		strings.TrimSpace(d.Outcome) == "" &&
+		len(d.Decisions) == 0 &&
+		len(d.Pitfalls) == 0 &&
+		len(d.Files) == 0 &&
+		len(d.OpenItems) == 0 &&
+		len(d.Keywords) == 0
+}
+
+// renderCurrentSummary formats an existing summary for the next chunk's
+// <current_summary> block. Human-edited summaries and unconfirmed poisoned
+// summaries are omitted so edits are untouched and flagged text is never
+// re-injected into the LLM prompt.
+func renderCurrentSummary(s *store.SessionSummary) string {
+	if s == nil || s.EditedAt != nil || (s.Poisoned() && s.ConfirmedAt == nil) {
+		return "(none)"
+	}
+	payload := SessionSummaryDraft{
+		Title:     s.Title,
+		Goal:      s.Body.Goal,
+		Outcome:   s.Body.Outcome,
+		Status:    s.Status,
+		Decisions: s.Body.Decisions,
+		Pitfalls:  s.Body.Pitfalls,
+		Files:     s.Body.Files,
+		OpenItems: s.Body.OpenItems,
+		Keywords:  s.Body.Keywords,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return "(none)"
+	}
+	redacted, _ := secrets.Redact(string(b))
+	return redacted
+}
+
+// sanitizeSessionSummary redacts secrets, normalizes and bounds all fields to
+// stay within MaxSummaryTokens, and runs rule-based poisoning detection.
+// Poisoned summaries are still returned with PoisonFlags populated and
+// ConfirmedAt left nil. Returns a nil summary and non-empty reason if nothing
+// usable remains after cleaning.
+func sanitizeSessionSummary(draft *SessionSummaryDraft, sess *store.HarnessSession,
+	userID, model string, throughSeq int64, now time.Time) (*store.SessionSummary, []string, string) {
+	if draft == nil {
+		return nil, nil, "missing session summary"
+	}
+
+	// Collect pointers to every string field so secrets are redacted BEFORE
+	// any truncation or poisoning scan can see them.
+	d := *draft
+	d.Decisions = append([]store.SessionSummaryDecision(nil), draft.Decisions...)
+	d.Pitfalls = append([]store.SessionSummaryPitfall(nil), draft.Pitfalls...)
+	d.Files = append([]string(nil), draft.Files...)
+	d.OpenItems = append([]string(nil), draft.OpenItems...)
+	d.Keywords = append([]string(nil), draft.Keywords...)
+
+	ptrs := []*string{&d.Title, &d.Goal, &d.Outcome}
+	for i := range d.Decisions {
+		ptrs = append(ptrs, &d.Decisions[i].Decision, &d.Decisions[i].Reason)
+	}
+	for i := range d.Pitfalls {
+		ptrs = append(ptrs, &d.Pitfalls[i].Symptom, &d.Pitfalls[i].Cause, &d.Pitfalls[i].Fix)
+	}
+	for i := range d.Files {
+		ptrs = append(ptrs, &d.Files[i])
+	}
+	for i := range d.OpenItems {
+		ptrs = append(ptrs, &d.OpenItems[i])
+	}
+	for i := range d.Keywords {
+		ptrs = append(ptrs, &d.Keywords[i])
+	}
+	redactions := secrets.RedactAll(ptrs...)
+
+	status := strings.ToLower(strings.TrimSpace(d.Status))
+	if !store.ValidSummaryStatus(status) {
+		status = store.SummaryStatusUnknown
+	}
+
+	title := cleanField(d.Title, maxSummaryTitleRunes)
+	body := store.SessionSummaryBody{
+		Goal:    cleanField(d.Goal, maxSummaryTextRunes),
+		Outcome: cleanField(d.Outcome, maxSummaryTextRunes),
+	}
+	for _, dec := range d.Decisions {
+		item := store.SessionSummaryDecision{
+			Decision: cleanField(dec.Decision, maxSummaryItemRunes),
+			Reason:   cleanField(dec.Reason, maxSummaryItemRunes),
+		}
+		if item.Decision == "" {
+			continue
+		}
+		body.Decisions = append(body.Decisions, item)
+		if len(body.Decisions) >= maxSummaryDecisions {
+			break
+		}
+	}
+	for _, pit := range d.Pitfalls {
+		item := store.SessionSummaryPitfall{
+			Symptom: cleanField(pit.Symptom, maxSummaryItemRunes),
+			Cause:   cleanField(pit.Cause, maxSummaryItemRunes),
+			Fix:     cleanField(pit.Fix, maxSummaryItemRunes),
+		}
+		if item.Symptom == "" && item.Cause == "" && item.Fix == "" {
+			continue
+		}
+		body.Pitfalls = append(body.Pitfalls, item)
+		if len(body.Pitfalls) >= maxSummaryPitfalls {
+			break
+		}
+	}
+	body.Files = cleanUniqueList(d.Files, MaxSummaryFiles, maxSummaryFileRunes, false)
+	body.OpenItems = cleanUniqueList(d.OpenItems, maxSummaryOpenItems, maxSummaryOpenItemRunes, false)
+	body.Keywords = cleanUniqueList(d.Keywords, maxSummaryKeywords, maxSummaryKeywordRunes, true)
+
+	if title == "" {
+		if body.Goal != "" {
+			title = domain.TruncateRunes(body.Goal, 80)
+		} else if body.Outcome != "" {
+			title = domain.TruncateRunes(body.Outcome, 80)
+		} else {
+			return nil, redactions, "empty session summary"
+		}
+	}
+
+	sum := &store.SessionSummary{
+		SessionID:     sess.ID,
+		UserID:        userID,
+		ProjectID:     sess.ProjectID,
+		Title:         title,
+		Status:        status,
+		Body:          body,
+		ThroughSeq:    throughSeq,
+		Model:         model,
+		PromptVersion: PromptVersion,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	enforceSummaryTokenBudget(sum, MaxSummaryTokens)
+
+	// Scan the final redacted text stored in the database for prompt-injection
+	// or poisoning directives; keep ConfirmedAt nil when flagged (and always on
+	// automatic extraction).
+	var scanTexts []string
+	scanTexts = append(scanTexts, sum.Title, sum.Body.Goal, sum.Body.Outcome)
+	for _, dec := range sum.Body.Decisions {
+		scanTexts = append(scanTexts, dec.Decision, dec.Reason)
+	}
+	for _, pit := range sum.Body.Pitfalls {
+		scanTexts = append(scanTexts, pit.Symptom, pit.Cause, pit.Fix)
+	}
+	scanTexts = append(scanTexts, sum.Body.Files...)
+	scanTexts = append(scanTexts, sum.Body.OpenItems...)
+	scanTexts = append(scanTexts, sum.Body.Keywords...)
+	if findings := poison.ScanAll(scanTexts...); len(findings) > 0 {
+		sum.PoisonFlags = poison.Rules(findings)
+	}
+	sum.ConfirmedAt = nil
+	return sum, redactions, ""
+}
+
+func cleanField(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	return domain.TruncateRunes(s, maxRunes)
+}
+
+func cleanUniqueList(items []string, maxItems, maxRunes int, foldCase bool) []string {
+	if len(items) == 0 || maxItems <= 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(items))
+	var out []string
+	for _, raw := range items {
+		v := cleanField(raw, maxRunes)
+		if v == "" {
+			continue
+		}
+		key := v
+		if foldCase {
+			key = strings.ToLower(v)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, v)
+		if len(out) >= maxItems {
+			break
+		}
+	}
+	return out
+}
+
+func enforceSummaryTokenBudget(s *store.SessionSummary, maxTokens int) {
+	if maxTokens <= 0 || tokens.Estimate(s.SearchText()) <= maxTokens {
+		return
+	}
+	for len(s.Body.Keywords) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
+		s.Body.Keywords = s.Body.Keywords[:len(s.Body.Keywords)-1]
+	}
+	for len(s.Body.OpenItems) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
+		s.Body.OpenItems = s.Body.OpenItems[:len(s.Body.OpenItems)-1]
+	}
+	for len(s.Body.Files) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
+		s.Body.Files = s.Body.Files[:len(s.Body.Files)-1]
+	}
+	for len(s.Body.Pitfalls) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
+		s.Body.Pitfalls = s.Body.Pitfalls[:len(s.Body.Pitfalls)-1]
+	}
+	for len(s.Body.Decisions) > 0 && tokens.Estimate(s.SearchText()) > maxTokens {
+		s.Body.Decisions = s.Body.Decisions[:len(s.Body.Decisions)-1]
+	}
+	shrink := func(val *string, floor int) {
+		for tokens.Estimate(s.SearchText()) > maxTokens {
+			rs := []rune(*val)
+			if len(rs) <= floor {
+				break
+			}
+			next := len(rs) - max(len(rs)/5, 1)
+			if next < floor {
+				next = floor
+			}
+			*val = strings.TrimSpace(string(rs[:next]))
+		}
+	}
+	shrink(&s.Body.Outcome, 0)
+	shrink(&s.Body.Goal, 0)
+	shrink(&s.Title, 1)
+}
+
+func formatSummaryNotes(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	msg := "session summary skipped: " + strings.Join(notes, "; ")
+	msg, _ = secrets.Redact(msg)
+	return domain.TruncateRunes(msg, 500)
+}

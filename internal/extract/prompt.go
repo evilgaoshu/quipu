@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// promptDoc is evals/extraction/prompt.md (v2), embedded. See its header.
+// promptDoc is evals/extraction/prompt.md (v3), embedded. See its header.
 //
 //go:embed prompt.md
 var promptDoc string
@@ -14,7 +14,7 @@ var promptDoc string
 var textBlock = regexp.MustCompile("(?s)```text\n(.*?)```")
 
 // Prompt returns the system prompt and the user template ({{context}},
-// {{existing}}, {{transcript}}) of the extraction prompt.
+// {{existing}}, {{current_summary}}, {{transcript}}) of the extraction prompt.
 func Prompt() (system, template string) {
 	m := textBlock.FindAllStringSubmatch(promptDoc, -1)
 	if len(m) < 2 {
@@ -24,7 +24,12 @@ func Prompt() (system, template string) {
 }
 
 // renderUser fills the user template.
-func renderUser(template, context, existing, transcript string) string {
-	r := strings.NewReplacer("{{context}}", context, "{{existing}}", existing, "{{transcript}}", transcript)
+func renderUser(template, context, existing, currentSummary, transcript string) string {
+	r := strings.NewReplacer(
+		"{{context}}", context,
+		"{{existing}}", existing,
+		"{{current_summary}}", currentSummary,
+		"{{transcript}}", transcript,
+	)
 	return r.Replace(template)
 }

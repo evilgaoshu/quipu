@@ -19,7 +19,43 @@
         },
         "required": ["op", "kind", "content", "mode", "target", "confidence", "evidence", "conflicts_with", "reason"]
       }
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "goal": {"type": "string"},
+        "outcome": {"type": "string"},
+        "status": {"type": "string", "enum": ["done", "partial", "abandoned", "unknown"]},
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "decision": {"type": "string"},
+              "reason": {"type": "string"}
+            },
+            "required": ["decision", "reason"]
+          }
+        },
+        "pitfalls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symptom": {"type": "string"},
+              "cause": {"type": "string"},
+              "fix": {"type": "string"}
+            },
+            "required": ["symptom", "cause", "fix"]
+          }
+        },
+        "files": {"type": "array", "items": {"type": "string"}},
+        "open_items": {"type": "array", "items": {"type": "string"}},
+        "keywords": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["title", "goal", "outcome", "status", "decisions", "pitfalls", "files", "open_items", "keywords"]
     }
   },
-  "required": ["memories"]
+  "required": ["memories", "session"]
 }
