@@ -13,7 +13,8 @@
 // agent has the inject permission and the project is global (no bindings)
 // or bound to the session's repository or directory. With inject_trust =
 // human only human-confirmed memories are injected, except memories the
-// session owner's own agents wrote. Every injection is written to
+// session owner's own agents wrote and nobody else has ever changed (see
+// ownwrite.go). Every injection is written to
 // injection_log with the per-memory token cost and ranking signals, and
 // bumps use_count / last_used_at.
 package inject
@@ -25,6 +26,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -175,6 +177,9 @@ type sessionScope struct {
 	projects map[string]*projectInfo
 	// ownAgents are the agents of the session owner.
 	ownAgents map[string]bool
+	// ownerHeld marks the memories resolveOwnWrites found that nobody
+	// outside the owner's side has changed.
+	ownerHeld map[string]bool
 	userID    string
 	primary   *projectInfo
 }
@@ -190,6 +195,7 @@ func (e *Engine) scope(ctx context.Context, p *domain.Principal, sess *store.Har
 		wc:        service.WorkContext{Repo: sess.Repo, Cwd: sess.Cwd},
 		projects:  map[string]*projectInfo{},
 		ownAgents: map[string]bool{},
+		ownerHeld: map[string]bool{},
 		userID:    p.UserID,
 	}
 	if r, ok := sess.Meta["root"].(string); ok {
@@ -274,13 +280,6 @@ func (sc *sessionScope) ids() []string {
 	return out
 }
 
-// isOwnWrite reports whether m was written by the session owner or one of
-// their own agents.
-func (sc *sessionScope) isOwnWrite(m *domain.Memory) bool {
-	return (m.Source.AgentID != "" && sc.ownAgents[m.Source.AgentID]) ||
-		(m.CreatedBy.Type == domain.ActorUser && m.CreatedBy.ID == sc.userID)
-}
-
 // entryMeta builds the provenance context rendered for m. Team projects
 // always carry project name and scope=team so the model can distinguish
 // shared memories from personal ones.
@@ -295,8 +294,20 @@ func (sc *sessionScope) entryMeta(m *domain.Memory) entryMeta {
 	return em
 }
 
-// eligible applies mode, status, trust and scope rules.
+// eligible applies mode, status, trust and scope rules. resolveOwnWrites
+// must have seen m first.
 func (sc *sessionScope) eligible(m *domain.Memory) (bool, string) {
+	if ok, why := sc.injectable(m); !ok {
+		return false, why
+	}
+	if !m.Trust.AtLeast(sc.projects[m.ProjectID].policy.InjectMinTrust) && !sc.isOwnWrite(m) {
+		return false, "below inject_trust"
+	}
+	return true, ""
+}
+
+// injectable applies every rule of eligible except trust.
+func (sc *sessionScope) injectable(m *domain.Memory) (bool, string) {
 	pi := sc.projects[m.ProjectID]
 	if pi == nil {
 		return false, "project not injectable"
@@ -312,11 +323,6 @@ func (sc *sessionScope) eligible(m *domain.Memory) (bool, string) {
 	}
 	if m.ExpiresAt != nil && !m.ExpiresAt.After(domain.Now()) {
 		return false, "expired"
-	}
-	if !m.Trust.AtLeast(pi.policy.InjectMinTrust) {
-		if !sc.isOwnWrite(m) {
-			return false, "below inject_trust"
-		}
 	}
 	if !scopeMatches(m.Scope, sc.wc.Repo, sc.wc.Cwd, sc.root) {
 		return false, "scope"
@@ -403,6 +409,14 @@ func (e *Engine) SessionStart(ctx context.Context, p *domain.Principal, sess *st
 		Modes: []domain.MemoryMode{domain.ModePinned, domain.ModeAuto}, Limit: 500, ExcludeSuperseded: true,
 	})
 	if err != nil {
+		return nil, err
+	}
+	// Only memories that could be injected have their history read.
+	mems = slices.DeleteFunc(mems, func(m *domain.Memory) bool {
+		ok, _ := sc.injectable(m)
+		return !ok
+	})
+	if err := e.resolveOwnWrites(ctx, sc, mems); err != nil {
 		return nil, err
 	}
 	ctxHits := e.contextHits(ctx, sc, sess)
@@ -621,9 +635,19 @@ func (e *Engine) Prompt(ctx context.Context, p *domain.Principal, sess *store.Ha
 	res.Mode = mode
 	var cands []candidate
 	var ruleExcluded []candidate
+	unseen := func(m *domain.Memory) bool { return !seen[m.ID] && m.Mode == domain.ModeAuto }
+	var check []*domain.Memory
+	for _, it := range items {
+		if ok, _ := sc.injectable(it.Memory); ok && unseen(it.Memory) {
+			check = append(check, it.Memory)
+		}
+	}
+	if err := e.resolveOwnWrites(ctx, sc, check); err != nil {
+		return nil, err
+	}
 	for rank, it := range items {
 		m := it.Memory
-		if seen[m.ID] || m.Mode != domain.ModeAuto {
+		if !unseen(m) {
 			continue
 		}
 		if ok, _ := sc.eligible(m); !ok {

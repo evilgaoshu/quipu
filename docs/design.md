@@ -415,7 +415,7 @@ SessionEnd ──（结束会话）───────────────
 - 未设置绑定，即全局 Project，比如个人的"通用偏好"。
 - `bindings` 匹配当前会话的 git remote 或 cwd。
 
-**适用记忆**：`status=active`、未过期、`mode` 为 `pinned` 或 `auto`（`manual` 永不自动注入）；scope 匹配（`scope.repos` 非空时必须包含当前仓库，仓库未知则不注入；`scope.paths` 是仓库内的 glob，与 cwd 有交集才注入；tags 不限制）；信任级别满足 Project 的 `inject_trust`：为 `human` 时只注入 `trust=human` 的记忆，但会话属主自己名下 agent 写的记忆不受限。
+**适用记忆**：`status=active`、未过期、`mode` 为 `pinned` 或 `auto`（`manual` 永不自动注入）；scope 匹配（`scope.repos` 非空时必须包含当前仓库，仓库未知则不注入；`scope.paths` 是仓库内的 glob，与 cwd 有交集才注入；tags 不限制）；信任级别满足 Project 的 `inject_trust`：为 `human` 时只注入 `trust=human` 的记忆，但会话属主自己名下 agent 写的记忆不受限。团队 Project 中，只有当别人从未改过它的 `content`、`kind`、`mode`、`scope.repos` / `scope.paths` 和过期时间时（按 `memory_versions` 的操作者判断），本人 agent 写的未确认记忆才享受这项豁免；一旦被别人改过，只有人工确认后才会注入，本人 agent 之后的编辑或恢复不能让豁免回来。只改 tags、归档、取消归档、删除与恢复删除不影响；版本历史缺失或版本号不连续时不豁免。
 
 | 时机 | 注入内容 | 默认预算 |
 |---|---|---|
