@@ -1,5 +1,5 @@
-# Quipu with Docker Compose plus Qdrant as the vector backend, an option for
-# large instances (beyond roughly 50 000 memories, with embeddings). Data in named volumes; Quipu's port bound to
+# Quipu with Docker Compose, the recommended server setup: Quipu plus Qdrant
+# as the vector backend. Data in named volumes; Quipu's port bound to
 # loopback so that only the reverse proxy on the same host can reach it (see
 # Caddyfile / nginx.conf next to this file and docs/deploy.md); Qdrant on an
 # internal network only, with an API key.

@@ -8,8 +8,8 @@ Use this guide when running **one** central Quipu server behind HTTPS — either
 
 | Scenario | Compose file | Required | Recommended optional |
 |---|---|---|---|
-| **Most setups** *(personal multi-machine, teams, or no Embedding)* | [`deploy/docker-compose.sqlite.yml`](../deploy/docker-compose.sqlite.yml) | Quipu container (built-in SQLite) + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password (plus 2FA for teams) | Platform LLM & Embedding, MCP OAuth, `[backup].schedule = "daily"`. *Skip Qdrant.* |
-| **Large instance** *(beyond ~50k memories, with Embedding)* | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) | Quipu + **Qdrant** + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password/2FA | Platform LLM & Embedding (Qdrant only stores vectors when Embedding is configured), MCP OAuth, `[backup].schedule = "daily"`. |
+| **Personal multi-machine** *(or <100k memories / no Embedding)* | [`deploy/docker-compose.sqlite.yml`](../deploy/docker-compose.sqlite.yml) | Quipu container (built-in SQLite) + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password | Platform LLM & Embedding, `[backup].schedule = "daily"`. *Skip Qdrant.* |
+| **Team shared server** *(with Embedding)* | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) | Quipu + **Qdrant** + TLS reverse proxy (Caddy/nginx) + `QUIPU_PUBLIC_URL` + admin password/2FA | Platform LLM & Embedding (Qdrant only stores vectors when Embedding is configured), MCP OAuth, `[backup].schedule = "daily"`. |
 
 On client machines, **do not run `quipu init` or `quipu serve`**: install the `quipu` CLI and run `quipu login <url>` + `quipu install <harness>` for full Hooks + MCP, or connect MCP-only clients directly to `<url>/mcp` (see [multiple machines](harness-setup.md#multiple-machines-and-a-remote-server)).
 
@@ -30,7 +30,7 @@ On client machines, **do not run `quipu init` or `quipu serve`**: install the `q
   `config.toml` and, if you do not set `QUIPU_SECRET_KEY`, the generated
   `secret.key` that encrypts provider API keys saved from the Web UI.
 - Vectors are stored in SQLite as well unless you use the Qdrant backend,
-  an option for large instances (see [Qdrant](#qdrant) below).
+  which is recommended for team servers (see [Qdrant](#qdrant) below).
 - Quipu runs a single process; do not start two containers on the same
   volume.
 
@@ -88,7 +88,7 @@ docker compose up -d --build
 docker compose ps         # both services show (healthy) after ~20 s
 ```
 
-Most instances do not need Qdrant (vectors stay in the SQLite database). Use
+For a small instance without Qdrant (vectors in the SQLite database), use
 `deploy/docker-compose.sqlite.yml` instead:
 `docker compose -f docker-compose.sqlite.yml up -d --build`. Both files use
 the same project name and data volume.
@@ -122,7 +122,7 @@ docker compose exec quipu quipu doctor        # includes the Qdrant checks
 
 ## Qdrant
 
-Qdrant is an optional vector backend for large instances, worth considering beyond roughly 50 000 memories. It only applies **when an Embedding provider is configured** (without an embedding provider, Quipu uses SQLite FTS5 keyword search and stores no vectors in Qdrant).
+Qdrant is the recommended vector backend for team and server deployments **when an Embedding provider is configured** (without an embedding provider, Quipu uses SQLite FTS5 keyword search and stores no vectors in Qdrant).
 The built-in index (float32 vectors in SQLite, exact brute-force search in
 process) stays the default of the binary and is fine for a personal
 instance, personal multi-machine VPS, or a small team, up to about 100 000 memories. With Qdrant the
@@ -131,8 +131,7 @@ memory, no load at start-up), and searches are filtered inside Qdrant. See
 [`evals/reports/qdrant-scale.md`](../evals/reports/qdrant-scale.md)
 for latency and recall at 10 000 and 100 000 vectors.
 
-Below that size, use `deploy/docker-compose.sqlite.yml`, which runs without
-Qdrant. `deploy/docker-compose.yml` sets Qdrant up (`QUIPU_INDEX_BACKEND=qdrant`,
+`deploy/docker-compose.yml` sets it up (`QUIPU_INDEX_BACKEND=qdrant`,
 `QUIPU_QDRANT_URL=http://qdrant:6333`, `QUIPU_QDRANT_API_KEY`). Without
 Compose, set the same keys in `config.toml`:
 

@@ -228,7 +228,7 @@
       <article class="feature">
         <span class="feature-mark" aria-hidden="true">04</span>
         <h3 data-i18n="feat.f4">Retrieval that scales with the team</h3>
-        <p data-i18n="feat.f4d">Keyword search (SQLite FTS5, with CJK bigrams) and vector search, fused with RRF. Vectors live in SQLite by default, with Qdrant as an option at scale; SQLite stays the source of truth and re-checks permissions on every result. Without embeddings, keyword search still works.</p>
+        <p data-i18n="feat.f4d">Keyword search (SQLite FTS5, with CJK bigrams) and vector search, fused with RRF. Qdrant is the recommended vector backend for team servers; SQLite stays the source of truth and re-checks permissions on every result. Without embeddings, keyword search still works.</p>
       </article>
       <article class="feature">
         <span class="feature-mark" aria-hidden="true">05</span>
@@ -276,7 +276,7 @@
         <p class="agent-col-kicker" data-i18n="qs.p2Kicker">02 / Recommended · Multi-machine or team</p>
         <h3 data-i18n="qs.p2Title">One shared HTTPS server, every client connects</h3>
         <ul class="agent-rules">
-          <li data-i18n="qs.p2Srv"><span class="rule-k">SERVER</span><span>Docker Compose (<code>docker-compose.sqlite.yml</code> for most setups; <code>docker-compose.yml</code> + Qdrant beyond ~50k memories with Embedding) + Caddy/nginx TLS. <a href="/docs/deploy/">Deploy guide →</a></span></li>
+          <li data-i18n="qs.p2Srv"><span class="rule-k">SERVER</span><span>Docker Compose (<code>docker-compose.sqlite.yml</code> for multi-machine / &lt;100k memories; <code>docker-compose.yml</code> + Qdrant for teams with Embedding) + Caddy/nginx TLS. <a href="/docs/deploy/">Deploy guide →</a></span></li>
           <li data-i18n="qs.p2Cli"><span class="rule-k">CLIENTS</span><span>Do not run <code>quipu init</code> / <code>serve</code>. Hooks + MCP: <code>quipu login &lt;url&gt;</code> then <code>quipu install &lt;harness&gt; --mcp-auth oauth</code>. MCP-only clients connect directly to <code>&lt;url&gt;/mcp</code>.</span></li>
         </ul>
       </div>

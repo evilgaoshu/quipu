@@ -8,7 +8,7 @@
 - **主存储：SQLite**，驱动 `modernc.org/sqlite`（纯 Go，无 CGO），WAL 模式，FTS5 做关键词检索。`CGO_ENABLED=0` 必须能编译。
 - **向量**：默认存在 SQLite（float32 BLOB）里，进程内暴力余弦检索，规模目标是单实例十万条以内。Qdrant 作为可选后端（`internal/index` 接口）。没有配置 Embedding 时退化为纯 FTS5 检索，不能报错。
 - **2026-12-01 战略调整**：不再以"单二进制、易分发"为卖点；**优先支持 Qdrant**（服务端和团队部署的推荐后端，新功能和检索改进要同时覆盖 Qdrant，不能只在 SQLite 向量上做）；**管理后台优先做安全防护**（新增管理类接口或页面时考虑认证强度、二次验证、审计和限流）。单二进制和 `CGO_ENABLED=0` 仍然保持，只是不作为卖点。详见 `docs/roadmap.md` v1.1 与 #59–#63。
-- **2026-12-22 调整**（取代上一条中关于 Qdrant 的部分）：**Qdrant 改为规模大时的选项**，约 5 万条记忆以上才推荐；新功能不要求同时适配 Qdrant，但不能破坏已有的 Qdrant 后端。Embedding 按用途可选：主要服务按提问自动注入和提炼去重，agent 主动搜索不依赖它。后续路线为分层记忆，见 `docs/design-layered-memory.md`。
+- **2026-12-22 补充**：**团队部署用 Qdrant，个人用 SQLite**；个人实例超过约 5 万条记忆时也可选 Qdrant。新功能在两种部署下都要可用。Embedding 按用途可选：主要服务按提问自动注入和提炼去重，agent 主动搜索不依赖它。后续路线为分层记忆，见 `docs/design-layered-memory.md`。
 - **LLM / Embedding provider**：默认支持两种
   - `openai`：OpenAI 兼容接口（`/v1/chat/completions`、`/v1/embeddings`），可配 base_url。
   - `gemini`：Gemini 原生接口（`/v1beta/models/{m}:generateContent`、`:batchEmbedContents`，头 `x-goog-api-key`），可配 base_url。
