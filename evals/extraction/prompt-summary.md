@@ -1,7 +1,7 @@
 # Session summary prompt (v1)
 
 Used by `internal/extract` in a call of its own after memory extraction (`prompt.md`). The two are separate because
-a combined prompt lowered the quality of extracted memories, see `evals/reports/session-summaries.md`.
+a combined prompt lowered the quality of extracted memories, see `docs/design-layered-memory.md` section 3.2.
 
 The first fenced `text` block is the system prompt, the second the user template (`{{context}}`,
 `{{current_summary}}`, `{{transcript}}` are substituted).

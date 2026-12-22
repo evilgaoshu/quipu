@@ -1,12 +1,12 @@
 <!--
 Embedded copy of evals/extraction/prompt-summary.md (layered memory 3.1/3.2).
-Keep the two files identical below this comment; TestPromptMatchesEval checks it.
+Keep the two files identical below this comment; TestSummaryPromptRules checks it.
 -->
 
 # Session summary prompt (v1)
 
 Used by `internal/extract` in a call of its own after memory extraction (`prompt.md`). The two are separate because
-a combined prompt lowered the quality of extracted memories, see `evals/reports/session-summaries.md`.
+a combined prompt lowered the quality of extracted memories, see `docs/design-layered-memory.md` section 3.2.
 
 The first fenced `text` block is the system prompt, the second the user template (`{{context}}`,
 `{{current_summary}}`, `{{transcript}}` are substituted).
