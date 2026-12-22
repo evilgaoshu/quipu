@@ -174,7 +174,7 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 | POST | `/v1/agents/{id}/keys` | `{"name?","expires_at?"}`（可无请求体）→ 201 `{"key":"qp_…（只返回这一次）",...APIKey}` |
 | DELETE | `/v1/agents/{id}/keys/{key_id}` | 吊销（立即生效，幂等）。204 |
 | GET | `/v1/agents/{id}/grants` | `{"items":[{"agent_id","project_id","perms":[...],"effective":[...],"created_at","updated_at"}]}`，`effective` = grant ∩ 属主角色权限 |
-| PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete","sessions"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）。`sessions` 为 Experimental，在会话搜索上线前暂无实际效果，`all` 与默认授权不包含它 → 同 GET |
+| PUT | `/v1/agents/{id}/grants` | `{"grants":[{"project_id","perms":["read","inject","write","update","delete","sessions"]}]}`（也接受裸数组）。**整体替换**：未列出的 grant 删除；同一事务内完成，任一项无效则全部不变。只能授权属主有角色的 project（否则 404/403）。`sessions` 为 Experimental，允许读取同一用户在该 project 下其他 agent 的可共享会话总结，`all` 与默认授权不包含它 → 同 GET |
 
 ## MCP OAuth（v1.0，issue #29）
 
@@ -182,10 +182,10 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/.well-known/oauth-protected-resource`、`…/oauth-protected-resource/mcp` | RFC 9728：`resource=<base>/mcp`、`authorization_servers=[<base>]`、`scopes_supported=[read,inject,write,update,delete,sessions]`（`sessions` 为 Experimental，会话搜索上线前暂无实际效果）。`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`（带了无效 token 时加 `error="invalid_token"`） |
+| GET | `/.well-known/oauth-protected-resource`、`…/oauth-protected-resource/mcp` | RFC 9728：`resource=<base>/mcp`、`authorization_servers=[<base>]`、`scopes_supported=[read,inject,write,update,delete,sessions]`（`sessions` 为 Experimental）。`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="read inject"`（带了无效 token 时加 `error="invalid_token"`） |
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported=[S256]`、`authorization_response_iss_parameter_supported=true`（RFC 9207）、`client_id_metadata_document_supported`；关闭动态注册时不返回 `registration_endpoint` |
 | POST | `/oauth/register` | RFC 7591 动态注册（`oauth.dynamic_registration`，按 IP 每小时 `oauth.registration_rate` 次，超限 429）。redirect_uri 只能是 https 或 loopback 的 http；`none` 为公开客户端，`client_secret_basic/post` 返回一次性 `client_secret`（`qps_…`，只存哈希）。30 天未被授权的注册自动删除 |
-| GET | `/oauth/authorize` | HTML。先校验 client_id 与 redirect_uri（不通过则显示错误页，绝不重定向）；其余错误重定向回客户端（`error`、`state`、`iss`）。未登录先跳到服务端渲染的登录页 `/oauth/login` 再回来。同意页显示客户端名、redirect_uri、请求范围；用户选择 agent（新建，或绑定到已有 agent）、project（默认勾选个人 project）与权限位（默认 read+inject，write/update/delete/sessions 需勾选；`sessions` 为 Experimental，会话搜索上线前暂无实际效果） |
+| GET | `/oauth/authorize` | HTML。先校验 client_id 与 redirect_uri（不通过则显示错误页，绝不重定向）；其余错误重定向回客户端（`error`、`state`、`iss`）。未登录先跳到服务端渲染的登录页 `/oauth/login` 再回来。同意页显示客户端名、redirect_uri、请求范围；用户选择 agent（新建，或绑定到已有 agent）、project（默认勾选个人 project）与权限位（默认 read+inject，write/update/delete/sessions 需勾选；`sessions` 为 Experimental） |
 | POST | `/oauth/authorize` | 同意表单：需要 Web 会话 + 会话 CSRF token（`csrf` 字段），拒绝跨站提交（`Sec-Fetch-Site`、`Origin`）；参数重新校验。批准 → 303 `redirect_uri?code=qpc_…&state&iss`；拒绝 → `error=access_denied` |
 | POST | `/oauth/token` | `authorization_code`（`code`、`redirect_uri`、`code_verifier`、可选 `resource`）与 `refresh_token`（轮换；`scope` 只能缩小）。客户端认证 `none`/`client_secret_basic`/`client_secret_post`。失败按 IP 限速 |
 | POST | `/oauth/revoke` | RFC 7009。refresh token → 吊销整条链；access token → 只吊销自己；也接受 agent API key（`qp_…`，持有者即可吊销，`quipu logout` 用）。未知 token 也返回 200 |
@@ -207,6 +207,8 @@ Streamable HTTP，无状态，`Authorization: Bearer qp_…`（API key）或 `Be
 | `memory_update(id, reason, content?, kind?, mode?, scope?, expected_version?)` | update | `reason` 必填。`trust=human` 的记忆进入审核：`status=pending_review`，记忆不变 |
 | `memory_archive(id, reason)` | update | `reason` 必填；`trust=human` 的记忆进入审核 |
 | `memory_search(...)` | read | 检索 agent 负责 |
+| `session_search(queries[], repo?, since?, until?, limit?)` | — / read+sessions | **Experimental**。按 2–3 组中英文关键词搜索历史会话总结（FTS5 多路 RRF 融合，默认 `limit=5`，每条约 120 token：`session_id`、`date`、`title`、`status`、`outcome`、`snippet`，不含 `keywords`）。查规则或事实用 `memory_search`，查"以前怎么做过"用 `session_search`。可查本 agent 自己的会话及同用户在已授予 `read`+`sessions` 权限的 project 下可共享的总结；未确认的投毒总结永不返回；带参考声明与转义 |
+| `session_get(id, query?, page?)` | — / read+sessions | **Experimental**。不带 `query` 返回完整会话总结（约 800 token，附带 `session_skills` 的 `name`/`trigger`/`uses`，不含 `args_redacted` 与 `keywords`）；带 `query` 时在单会话脱敏原文中按关键词搜索并返回带前后文的片段（约 2000 token/页，`page` 从 1 开始；原文过期/不保留时明确提示）。原文仅属主本人及产生该会话的 agent 可读，仅有 `sessions` 权限的 agent 调用时返回与不存在相同的错误 |
 
 `memory_add` 不指定 `project` 时的选择规则（`service.ProjectService.ResolveWriteTarget`，hooks / 提炼也可复用）：
 
@@ -313,6 +315,42 @@ SessionView 加上 `injection_log`（同下）、`extraction_runs`（新的在�
 
 **ExtractionRun**：`{"id","session_id","agent_id","status":"ok|failed|skipped","from_seq","to_seq","chunks","llm_calls","model","input_tokens","output_tokens","duration_ms","proposed","results":[Outcome],"error?","created_at"}`。`Outcome`：`{"op":"add|update|archive","action":"created|pending_review|update_proposed|archive_proposed|duplicate|skipped","memory_id?","review_id?","project_id?","kind?","mode?","content","reason","note?","redactions?"}`，`note` 说明跳过、重复或强制审核的原因（如 `suggested pinned`、`possible conflict with m:… (similarity 0.87)`）。
 
+### `POST /v1/sessions/search`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+多组关键词的会话总结 FTS5 检索（服务端 RRF 融合；SQLite 与 Qdrant 部署行为完全一致）。请求体：`{"queries":["…"],"repo?","since?","until?","limit?":5}`（`queries` 1–10 组；`since`/`until` 支持 RFC 3339 或 `YYYY-MM-DD` UTC；`limit` 1–50，默认 5）。响应：`{"items":[{"session_id","project_id?","repo?","date","title","status","outcome","snippet","score"}],"notice?"}`（每条约 120 token；不返回仅作索引的 `keywords`）。用户可搜自己名下全部会话总结（含未确认的投毒标记）；agent 可搜自己产生的会话及同用户在授予了 `read`+`sessions` 的 project 下 `shared=true` 的总结，未确认的投毒总结永不返回给任何 agent；agent 响应含转义与仅作参考 `notice`。
+
+### `GET /v1/sessions/{id}/summary`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+返回完整会话总结（约 800 token）及 `session_skills`（`[{"name","trigger","uses"}]`，不含原始参数 `args_redacted` 与 `keywords`）：`{"session_id","project_id?","repo?","branch?","harness?","started_at","last_seen_at","title","status":"done|partial|abandoned|unknown","goal?","outcome?","decisions?":[{"decision","reason?"}],"pitfalls?":[{"symptom","cause?","fix?"}],"files?":[…],"open_items?":[…],"skills?":[…],"shared","through_seq?","model?","prompt_version?","poison_flags?","confirmed_at?","edited_at?","created_at","updated_at","notice?"}`。`poison_flags` 仅属主用户可见。无权限、不可共享、未确认投毒（对 agent）与不存在均返回完全一致的 404 `not_found`。
+
+### `PATCH /v1/sessions/{id}/summary`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+**仅属主用户**（agent 在查库前直接 403，非属主用户返回与不存在一致的 404 `not_found`）。局部编辑总结：`{"title?","status?","goal?","outcome?","decisions?","pitfalls?","files?","open_items?","reason?"}` → 200 更新后的 `SessionSummary`。落库前扫描并脱敏秘钥、重扫投毒规则（不静默确认）、写入 `edited_at`（后续提炼不再自动覆盖）并记审计 `session_summary.update`。
+
+### `DELETE /v1/sessions/{id}/summary`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+**仅属主用户**（agent 403，非属主 404）。可选请求体 `{"reason?"}`（或 `?reason=`）→ 204。删除会话总结并保留原 `sessions` 记录，记审计 `session_summary.delete`。
+
+### `POST /v1/sessions/{id}/summary/confirm`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+**仅属主用户**（agent 403，非属主 404）。可选请求体 `{"reason?"}`（或 `?reason=`）→ 200 更新后的 `SessionSummary`。确认命中投毒规则的总结（写入 `confirmed_at`，不修改 `edited_at`，幂等），使其重新对有权限的 agent 可见，记审计 `session_summary.confirm`。
+
+### `GET /v1/sessions/{id}/transcript`（Experimental）
+
+> **Experimental (may change in 1.x)**
+
+在单个会话的脱敏原文片段内按关键词检索并返回带前后文的片段（约 2000 token/页）。参数：`?query=<必填>&page=1`。**仅属主本人及产生该会话的 agent 可访问**，仅有 `sessions` 权限的 agent 与无权访问者返回与不存在完全一致的 404 `not_found`。响应：`{"session_id","query","page","total_pages","has_more","next_page?","total_matches","expired","expired_message?","matches":[{"match_seq","entries":[{"seq","role","content","matched?","created_at"}]}],"notice?"}`；原文已过保留期或 `retain="none"` 时 `expired=true` 并附 `expired_message`。
+
 ### `GET /v1/injections`
 
 `?session_id=&memory_id=&limit=`（默认 100，最大 500），新的在前 → `{"items":[Injection]}`。不带 `session_id` 时返回调用者可见的全部 agent 的注入。v0.3 `memory_id`：只返回包含这条记忆的注入（记忆详情页的"注入历史"）；需要该记忆的 read（否则 404），范围仍是调用者自己的 agent 的会话（别人会话的 query 是别人的 prompt，不暴露；全局次数看 `/v1/stats/injections`）。`GET /v1/sessions/{id}` 的 `injection_log` 也是同样的 Injection 形状。
@@ -401,6 +439,7 @@ CLI：`quipu user add <username> [--admin] [--password-stdin] [--display-name] [
   |---|---|
   | 记忆（v0.3） | `memory.relate`、`memory.unrelate`（meta：`from_id`、`to_id`、`type`、`note?`；跨 project 时两边各一条）、`memory.decay`（衰减任务把记忆降为 manual，actor 为 system） |
   | 记忆 | `memory.create`、`memory.update`、`memory.archive`、`memory.unarchive`、`memory.restore`、`memory.delete`（软删除）、`memory.purge`（硬删除）、`memory.confirm`、`memory.promote` |
+  | 会话总结（Experimental） | `session_summary.update`、`session_summary.delete`、`session_summary.confirm` |
   | 审核 | `review.create`（agent 的修改进入审核）、`review.approved`、`review.rejected` |
   | Project | `project.create`、`project.update`、`project.archive`、`project.unarchive`、`project.settings`、`project.bind`、`project.unbind` |
   | Agent | `agent.create`、`agent.update`、`agent.enable`、`agent.disable`、`agent.delete`、`api_key.create`、`api_key.revoke`、`grant.put`、`grant.delete`、`grant.replace` |

@@ -1505,6 +1505,159 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/SessionDetail"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/sessions/search:
+    post:
+      tags: [hooks]
+      operationId: searchSessions
+      summary: Search session summaries (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Multi-query FTS5 search over session summaries fused server-side with
+        RRF (identical on SQLite and Qdrant deployments). Users search all of
+        their own session summaries (including unconfirmed poison-flagged ones);
+        agents search their own produced sessions plus shared (`shared=true`)
+        summaries of the same user's other agents in projects where the agent
+        holds both `read` and `sessions`. Unconfirmed poison-flagged summaries
+        are never returned to any agent (including the producing agent).
+        Index-only `keywords` are never returned. Agent responses escape
+        untrusted text and include a reference-only `notice`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SessionSearchRequest"}
+      responses:
+        "200":
+          description: Ranked compact session summary hits (~120 tokens each).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionSearchResponse"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sessions/{id}/summary:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [hooks]
+      operationId: getSessionSummary
+      summary: Get a session summary and its skills (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Returns the full session summary (~800 tokens) with skills attached
+        from `session_skills` (`name`, `trigger`, `uses`; raw arguments and
+        index-only `keywords` are omitted). Accessible to the session owner,
+        the producing agent, or another agent of the same user with `read` and
+        `sessions` on the session's project when `shared=true`. Unconfirmed
+        poison-flagged summaries are readable by the owner (for Web UI review)
+        and hidden from all agents. Unauthorized, hidden, and non-existent
+        sessions return the identical 404 `not_found` error.
+      responses:
+        "200":
+          description: The session summary.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionSummary"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [hooks]
+      operationId: updateSessionSummary
+      summary: Edit a session summary (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Owner-only (human users; agents get 403 before session lookup, and
+        non-owner users get the same 404 `not_found` as missing sessions).
+        Partially updates summary fields, redacts detected secrets, re-scans
+        for poisoning rules without silently confirming, marks `edited_at`
+        (preventing automatic rolling overwrites), and records a
+        `session_summary.update` audit entry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SessionSummaryUpdate"}
+      responses:
+        "200":
+          description: The updated session summary.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionSummary"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [hooks]
+      operationId: deleteSessionSummary
+      summary: Delete a session summary (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Owner-only (agents get 403; non-owner users get 404 `not_found`).
+        Deletes the summary while preserving the underlying session row, and
+        records a `session_summary.delete` audit entry. Optional `reason` may
+        be sent in the JSON body or as `?reason=`.
+      parameters:
+        - {name: reason, in: query, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Reason"}
+      responses:
+        "204": {description: Summary deleted.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sessions/{id}/summary/confirm:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    post:
+      tags: [hooks]
+      operationId: confirmSessionSummary
+      summary: Confirm a poison-flagged session summary (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Owner-only (agents get 403; non-owner users get 404 `not_found`).
+        Confirms a poison-flagged summary by setting `confirmed_at` without
+        setting `edited_at`, making it readable to authorized agents again,
+        and records a `session_summary.confirm` audit entry. Idempotent.
+      parameters:
+        - {name: reason, in: query, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Reason"}
+      responses:
+        "200":
+          description: The confirmed session summary.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionSummary"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sessions/{id}/transcript:
+    parameters: [{$ref: "#/components/parameters/ID"}]
+    get:
+      tags: [hooks]
+      operationId: searchSessionTranscript
+      summary: Search and paginate raw session transcript chunks (Experimental)
+      description: |
+        **Experimental (may change in 1.x).**
+
+        Keyword search within a single session's stored (redacted) raw
+        transcript chunks, returning matched entries with surrounding context
+        paginated at ~2000 tokens per page. Accessible ONLY to the session
+        owner and the agent that produced the session; agents that only hold
+        the `sessions` permission receive the identical 404 `not_found` error
+        as non-existent sessions. When raw chunks have expired or been purged
+        under the retention policy, returns `expired: true` with an explicit
+        `expired_message`.
+      parameters:
+        - {name: query, in: query, required: true, description: "Keyword query to match within this session's raw transcript.", schema: {type: string}}
+        - {name: page, in: query, description: "1-based page number (default 1).", schema: {type: integer, minimum: 1, default: 1}}
+      responses:
+        "200":
+          description: One page of matched raw transcript excerpts.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionTranscriptResponse"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/injections:
     get:
       tags: [hooks]
@@ -2296,7 +2449,8 @@ paths:
         lets the user pick the agent (new, or an existing one), the projects
         and the permissions (`read` and `inject` preselected; `write`,
         `update`, `delete`, and `sessions` only when ticked). `sessions` is
-        Experimental and has no effect until session search is available. On approval the browser is
+        Experimental and enables searching and reading shared session summaries
+        of the user's other agents in the same project. On approval the browser is
         redirected (303) to `redirect_uri?code=…&state=…&iss=<issuer>`
         (RFC 9207); the code is single use and expires after 2 minutes.
         The page sends `Content-Security-Policy: frame-ancestors 'none'` and
@@ -2309,7 +2463,7 @@ paths:
         - {name: state, in: query, schema: {type: string}}
         - {name: code_challenge, in: query, required: true, description: "PKCE: base64url SHA-256 of the code verifier.", schema: {type: string}}
         - {name: code_challenge_method, in: query, required: true, schema: {type: string, enum: [S256]}}
-        - {name: scope, in: query, description: "Space separated: read inject write update delete sessions (agent_key for quipu-cli only; sessions is Experimental and has no effect until session search is available). Default read inject.", schema: {type: string}}
+        - {name: scope, in: query, description: "Space separated: read inject write update delete sessions (agent_key for quipu-cli only; sessions is Experimental). Default read inject.", schema: {type: string}}
         - {name: resource, in: query, description: "RFC 8707: must be `<base>/mcp` (the default).", schema: {type: string}}
         - {name: quipu_agent, in: query, description: Suggested name for a new agent (quipu-cli only)., schema: {type: string}}
       responses:
@@ -2598,7 +2752,7 @@ components:
       description: RFC 3339, UTC, millisecond precision.
     Perms:
       type: array
-      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete, `sessions` (Experimental; no effect until session search is available) read session summaries of the same user's other agents in the same project. `sessions` appears in grants only; project responses never list it.
+      description: Permission names. `read` search and get, `inject` receive memories through hooks, `write` add, `update` edit and archive, `delete` delete, `sessions` (Experimental) read shared session summaries of the same user's other agents in the same project. `sessions` appears in grants only; project responses never list it.
       items: {type: string, enum: [read, inject, write, update, delete, sessions]}
     MemoryKind: {type: string, enum: [fact, preference, decision, procedure, note]}
     MemoryMode:
@@ -3555,6 +3709,141 @@ components:
         injection_log: {type: array, items: {$ref: "#/components/schemas/Injection"}}
         extraction_runs: {type: array, items: {$ref: "#/components/schemas/ExtractionRun"}}
         fragments: {type: array, items: {$ref: "#/components/schemas/SessionEvent"}}
+    SessionSummaryStatus:
+      type: string
+      enum: [done, partial, abandoned, unknown]
+      description: "Experimental (may change in 1.x). Outcome status of a session summary."
+    SessionSearchRequest:
+      type: object
+      description: "Experimental (may change in 1.x). Multi-query FTS5 search over session summaries."
+      required: [queries]
+      properties:
+        queries: {type: array, items: {type: string}, minItems: 1, maxItems: 10, description: "1–10 keyword query groups (e.g. Chinese and English) fused server-side via RRF."}
+        repo: {type: string, description: "Optional repository filter (exact or suffix match on normalized repo name)."}
+        since: {type: string, description: "Optional inclusive lower bound on session start time (RFC 3339 or YYYY-MM-DD UTC)."}
+        until: {type: string, description: "Optional inclusive upper bound on session start time (RFC 3339 or YYYY-MM-DD UTC end-of-day)."}
+        limit: {type: integer, minimum: 1, maximum: 50, default: 5}
+    SessionSearchHit:
+      type: object
+      description: "Experimental (may change in 1.x). Compact session summary search hit (~120 tokens)."
+      required: [session_id, date, title, status, outcome, snippet, score]
+      properties:
+        session_id: {type: string}
+        project_id: {type: string}
+        repo: {type: string}
+        date: {$ref: "#/components/schemas/Timestamp"}
+        title: {type: string}
+        status: {$ref: "#/components/schemas/SessionSummaryStatus"}
+        outcome: {type: string}
+        snippet: {type: string}
+        score: {type: number}
+    SessionSearchResponse:
+      type: object
+      description: "Experimental (may change in 1.x)."
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/SessionSearchHit"}}
+        notice: {type: string, description: "Reference-only safety notice included on agent responses."}
+    SessionSummaryDecision:
+      type: object
+      description: "Experimental (may change in 1.x). One recorded decision and rationale."
+      required: [decision]
+      properties:
+        decision: {type: string}
+        reason: {type: string}
+    SessionSummaryPitfall:
+      type: object
+      description: "Experimental (may change in 1.x). One recorded pitfall, cause and fix."
+      required: [symptom]
+      properties:
+        symptom: {type: string}
+        cause: {type: string}
+        fix: {type: string}
+    SessionSkillSummary:
+      type: object
+      description: "Experimental (may change in 1.x). Skill invoked during the session (raw arguments omitted)."
+      required: [name, trigger, uses]
+      properties:
+        name: {type: string}
+        trigger: {type: string, enum: [user, agent]}
+        uses: {type: integer}
+    SessionSummary:
+      type: object
+      description: "Experimental (may change in 1.x). Full structured session summary (~800 tokens) with skills attached; index-only keywords are never returned."
+      required: [session_id, started_at, last_seen_at, title, status, shared, created_at, updated_at]
+      properties:
+        session_id: {type: string}
+        project_id: {type: string}
+        repo: {type: string}
+        branch: {type: string}
+        harness: {type: string}
+        started_at: {$ref: "#/components/schemas/Timestamp"}
+        last_seen_at: {$ref: "#/components/schemas/Timestamp"}
+        title: {type: string}
+        status: {$ref: "#/components/schemas/SessionSummaryStatus"}
+        goal: {type: string}
+        outcome: {type: string}
+        decisions: {type: array, items: {$ref: "#/components/schemas/SessionSummaryDecision"}}
+        pitfalls: {type: array, items: {$ref: "#/components/schemas/SessionSummaryPitfall"}}
+        files: {type: array, items: {type: string}}
+        open_items: {type: array, items: {type: string}}
+        skills: {type: array, items: {$ref: "#/components/schemas/SessionSkillSummary"}}
+        shared: {type: boolean}
+        through_seq: {type: integer}
+        model: {type: string}
+        prompt_version: {type: string}
+        poison_flags: {type: array, items: {type: string}, description: "Visible to the owning user only; omitted for agents."}
+        confirmed_at: {$ref: "#/components/schemas/Timestamp"}
+        edited_at: {$ref: "#/components/schemas/Timestamp"}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
+        notice: {type: string, description: "Reference-only safety notice included on agent responses."}
+    SessionSummaryUpdate:
+      type: object
+      description: "Experimental (may change in 1.x). Partial owner edit to a session summary."
+      properties:
+        title: {type: string}
+        status: {$ref: "#/components/schemas/SessionSummaryStatus"}
+        goal: {type: string}
+        outcome: {type: string}
+        decisions: {type: array, items: {$ref: "#/components/schemas/SessionSummaryDecision"}}
+        pitfalls: {type: array, items: {$ref: "#/components/schemas/SessionSummaryPitfall"}}
+        files: {type: array, items: {type: string}}
+        open_items: {type: array, items: {type: string}}
+        reason: {type: string, description: "Optional audit reason."}
+    SessionTranscriptEntry:
+      type: object
+      description: "Experimental (may change in 1.x). One redacted raw transcript event within a context hunk."
+      required: [seq, role, content, created_at]
+      properties:
+        seq: {type: integer}
+        role: {type: string}
+        content: {type: string}
+        matched: {type: boolean}
+        created_at: {$ref: "#/components/schemas/Timestamp"}
+    SessionTranscriptMatch:
+      type: object
+      description: "Experimental (may change in 1.x). Matched raw transcript entries with surrounding context."
+      required: [match_seq, entries]
+      properties:
+        match_seq: {type: integer}
+        entries: {type: array, items: {$ref: "#/components/schemas/SessionTranscriptEntry"}}
+    SessionTranscriptResponse:
+      type: object
+      description: "Experimental (may change in 1.x). One page (~2000 tokens) of matched raw transcript excerpts."
+      required: [session_id, query, page, total_pages, has_more, total_matches, expired, matches]
+      properties:
+        session_id: {type: string}
+        query: {type: string}
+        page: {type: integer}
+        total_pages: {type: integer}
+        has_more: {type: boolean}
+        next_page: {type: integer}
+        total_matches: {type: integer}
+        expired: {type: boolean}
+        expired_message: {type: string}
+        matches: {type: array, items: {$ref: "#/components/schemas/SessionTranscriptMatch"}}
+        notice: {type: string, description: "Reference-only safety notice included on agent responses."}
     Injection:
       type: object
       required: [id, event, memory_ids, details, tokens, created_at, memories]
