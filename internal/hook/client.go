@@ -474,8 +474,12 @@ func hookUserHome(getenv func(string) string) string {
 // store an upload.
 const contextRetryDelay = time.Hour
 
+// contextRedactBudget bounds the time one Stop spends redacting rule files, so
+// that a slow machine still has time to upload the ones it finished.
+var contextRedactBudget = time.Second
+
 // uploadContext sends the rule files that changed since the session's last
-// upload, up to harness.MaxContextUploadBytes per Stop.
+// upload, up to harness.MaxContextUploadBytes and contextRedactBudget per Stop.
 func uploadContext(ctx context.Context, client *http.Client, st Settings, o Options, in *harness.Input, event string, info *harness.ClientInfo, state *sessionState) error {
 	now := time.Now().UTC()
 	if now.Before(state.ContextRetryAt) {
@@ -525,8 +529,11 @@ func collectContextSnapshots(repoRoot string, opts harness.ContextReadOptions, s
 	var out []harness.ContextSnapshot
 	var red []string
 	hashes := map[string]string{}
-	total := 0
+	total, start := 0, time.Now()
 	for _, s := range harness.ReadContextSnapshots(repoRoot, opts) {
+		if len(out) > 0 && time.Since(start) >= contextRedactBudget {
+			break // the rest follows on later Stops
+		}
 		raw := harness.SHA256Hex(s.Content)
 		if sent[s.Path] == raw || total+len(s.Content) > harness.MaxContextUploadBytes {
 			continue

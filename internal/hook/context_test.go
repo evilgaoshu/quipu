@@ -141,14 +141,15 @@ func TestHookClientLargeRuleSetKeepsMessages(t *testing.T) {
 	srv := newFake(t)
 	files := map[string]string{"t.jsonl": `{"type":"user","message":{"role":"user","content":"hello"}}` + "\n"}
 	for i := range 5 {
-		files[fmt.Sprintf(".cursor/rules/r%d.mdc", i)] = strings.Repeat(string(rune('a'+i))+" ", harness.MaxContextFileBytes/2)
+		files[fmt.Sprintf(".cursor/rules/r%d.mdc", i)] = strings.Repeat(string(rune('a'+i))+" ", harness.MaxContextFileBytes/4)
 	}
 	repo := ruleRepo(t, files)
 	home := t.TempDir()
 	getenv := env(map[string]string{"QUIPU_URL": srv.URL, "QUIPU_API_KEY": "qp_test", "HOME": t.TempDir()})
 	messages, seen := 0, map[string]int{}
 	from := 0
-	for range 4 {
+	// Two Stops are enough on size alone; a slow machine needs one per file.
+	for i := 0; i < 8 && len(seen) < 5; i++ {
 		runHook(t, home, getenv, "Stop", map[string]any{
 			"session_id": "big", "cwd": repo, "hook_event_name": "Stop", "transcript_path": filepath.Join(repo, "t.jsonl"),
 		})
@@ -175,6 +176,26 @@ func TestHookClientLargeRuleSetKeepsMessages(t *testing.T) {
 		if n != 1 {
 			t.Errorf("%s uploaded %d times", p, n)
 		}
+	}
+}
+
+// A machine too slow for the time budget still sends one file per Stop.
+func TestCollectContextSnapshotsStopsAtTimeBudget(t *testing.T) {
+	defer func(d time.Duration) { contextRedactBudget = d }(contextRedactBudget)
+	contextRedactBudget = 0
+	repo := ruleRepo(t, map[string]string{"CLAUDE.md": "a", "AGENTS.md": "b", ".cursor/rules/c.mdc": "c"})
+	sent := map[string]string{}
+	for i := range 4 {
+		snaps, hashes, _ := collectContextSnapshots(repo, harness.ContextReadOptions{UserHome: t.TempDir()}, sent)
+		if want := min(1, 3-i); len(snaps) != want || len(hashes) != want {
+			t.Fatalf("stop %d: %d files, want %d", i, len(snaps), want)
+		}
+		for p, h := range hashes {
+			sent[p] = h
+		}
+	}
+	if len(sent) != 3 {
+		t.Fatalf("sent %v", sent)
 	}
 }
 
