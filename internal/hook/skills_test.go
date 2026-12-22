@@ -125,3 +125,20 @@ func TestCleanSkillArgsBoundsWorkWithoutLeaking(t *testing.T) {
 		t.Fatalf("took %v", d)
 	}
 }
+
+// Text that collapses to just over the stored length must not keep a secret
+// that the size limit cut in half.
+func TestCleanSkillArgsDropsCutEdge(t *testing.T) {
+	const password = "S3cretPassw0rdValue99"
+	const limit = 64 << 10
+	head := "postgres://admin:" + password
+	begin, end := "-----BEGIN RSA PRIVATE KEY-----\n", "-----END RSA PRIVATE KEY-----\n"
+	for filler := harness.MaxSkillArgsChars - 80; filler <= harness.MaxSkillArgsChars+40; filler += 5 {
+		// The input reaches the limit right after the password.
+		key := limit - len(begin) - len(end) - filler - len(head)
+		in := begin + strings.Repeat("A", key) + end + strings.Repeat("x", filler-1) + " " + head + "@db.internal/app"
+		if got, _ := harness.CleanSkillArgs(in, secrets.Redact); strings.Contains(got, password[:6]) {
+			t.Fatalf("filler %d kept %q", filler, got[len(got)-60:])
+		}
+	}
+}

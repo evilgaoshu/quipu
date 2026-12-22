@@ -225,6 +225,10 @@ func safeJoin(base, rel string) (string, bool) {
 // quadratically with the number of secrets found.
 const maxSkillArgsRedact = 64 << 10
 
+// skillArgsEdge is the distance kept between stored text and the point where
+// oversized arguments were cut; it exceeds any single-line secret.
+const skillArgsEdge = 8 << 10
+
 // CleanSkillArgs removes secrets from skill arguments with redact and then caps
 // them at MaxSkillArgsChars. The order matters: a cut before redaction can
 // split a secret so that it is no longer recognised.
@@ -234,13 +238,14 @@ func CleanSkillArgs(args string, redact func(string) (string, []string)) (string
 		args = strings.ToValidUTF8(args[:maxSkillArgsRedact], "")
 	}
 	out, types := redact(args)
-	if utf8.RuneCountInString(out) > MaxSkillArgsChars {
-		return string([]rune(out)[:MaxSkillArgsChars]), types
-	}
-	if cut {
+	n := utf8.RuneCountInString(out)
+	if cut && n < MaxSkillArgsChars+skillArgsEdge {
 		// Redaction shrank the text so much that the cut edge, which may hold
-		// half a secret, would be kept.
+		// part of a secret, could be kept.
 		return "", types
+	}
+	if n > MaxSkillArgsChars {
+		out = string([]rune(out)[:MaxSkillArgsChars])
 	}
 	return out, types
 }
