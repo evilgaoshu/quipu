@@ -149,6 +149,7 @@ func cmdReplay(args []string) error {
 	minCodex := fs.Int64("min-codex-bytes", 0, "minimum size in bytes for Codex transcripts")
 	projects := fs.String("projects", "", "comma-separated project names to include")
 	maxSessions := fs.Int("max-sessions", 0, "limit number of chronological sessions to replay (0 = all)")
+	summaries := fs.Bool("summaries", false, "turn on session summaries ([capture] summaries)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -172,6 +173,7 @@ func cmdReplay(args []string) error {
 		OutDir:         *outDir,
 		TruncationMode: mode,
 		MaxSessions:    *maxSessions,
+		Summaries:      *summaries,
 		Progress: func(idx, total int, rec realsession.SessionRecord) {
 			fmt.Printf("[%d/%d] %s (%s) status=%s tok=%d created=%d pending=%d upd=%d dup=%d llm=%d (%d+%d tok)\n",
 				idx, total, rec.SessionKey, rec.Project, rec.Status, rec.SessionTokens,

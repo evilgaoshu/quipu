@@ -13,10 +13,11 @@
 //     suspected-conflict detection, pinned -> auto, project policy
 //     (extraction on/review/off, agent_write_review, trust=human protection),
 //     full provenance;
-//  4. updates the session's rolling summary in a call of its own (summary.go);
-//     a failure there is noted on the run and never blocks memories;
+//  4. with [capture] summaries (off by default), updates the session's rolling
+//     summary in a call of its own (summary.go); a failure there is noted on
+//     the run and never blocks memories;
 //  5. records an extraction_runs row (tokens, duration, results), stores the
-//     summary and advances the session cursor in one transaction; with
+//     summary, if any, and advances the session cursor in one transaction; with
 //     [capture] retain = "none" the raw fragments are deleted right away.
 package extract
 

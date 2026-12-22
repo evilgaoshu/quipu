@@ -209,9 +209,11 @@ func TestReplayEndToEndAndResume(t *testing.T) {
 	defer p.Close()
 
 	var seenPrompts []string
+	summaryCalls := 0
 	p.Chat = func(ctx context.Context, call evalkit.ChatCall) (evalkit.ChatReply, error) {
 		txt := call.Text()
 		if strings.Contains(txt, "<current_summary>") { // the separate summary call
+			summaryCalls++
 			return evalkit.ChatReply{Content: `{"title":"Synthetic session","goal":"Fix the build","status":"done"}`, InputTokens: 50, OutputTokens: 10}, nil
 		}
 		seenPrompts = append(seenPrompts, txt)
@@ -235,12 +237,16 @@ func TestReplayEndToEndAndResume(t *testing.T) {
 		TruncationMode: harness.ToolTruncateHeadTail,
 		ConfigMutate:   evalkit.WithProvider(p, true, true),
 		AllowInRepo:    true,
+		Summaries:      true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sum.SessionsOK != 2 || sum.StoredMemories != 2 {
 		t.Fatalf("unexpected replay summary: %+v", sum)
+	}
+	if summaryCalls != 2 {
+		t.Fatalf("summary calls = %d, want one per session", summaryCalls)
 	}
 	if sum.ActiveDays != 2 || sum.ReviewItemsPerDay != 1.0 {
 		t.Fatalf("unexpected review queue projection: active_days=%d per_day=%.2f", sum.ActiveDays, sum.ReviewItemsPerDay)
@@ -258,6 +264,7 @@ func TestReplayEndToEndAndResume(t *testing.T) {
 		TruncationMode: harness.ToolTruncateHeadTail,
 		ConfigMutate:   evalkit.WithProvider(p, true, true),
 		AllowInRepo:    true,
+		Summaries:      true,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -54,7 +54,7 @@ type ClaimResult struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	MoreChunks   bool      `json:"more_chunks"`
 	// The summary prompts are for a second, separate LLM call. They are empty
-	// when the session's summary must not be updated.
+	// when summaries are off or the session's summary must not be updated.
 	SummarySystemPrompt string `json:"summary_system_prompt,omitempty"`
 	SummaryUserPrompt   string `json:"summary_user_prompt,omitempty"`
 }
@@ -106,8 +106,8 @@ func (x *Extractor) clientLease() time.Duration {
 
 // ClaimClient leases the next unextracted chunk of one of the calling agent's
 // sessions and renders the server-controlled prompt v2 (including related
-// existing memories) and the summary prompt. Returns (nil, nil) when no
-// claimable work exists.
+// existing memories) and, with [capture] summaries, the summary prompt. Returns
+// (nil, nil) when no claimable work exists.
 func (x *Extractor) ClaimClient(ctx context.Context, p *domain.Principal, in ClaimInput) (*ClaimResult, error) {
 	if p == nil || !p.IsAgent() {
 		return nil, domain.Forbiddenf("client extraction requires an agent API key")

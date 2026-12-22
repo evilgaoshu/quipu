@@ -77,7 +77,7 @@ func additional(t *testing.T, r *apitest.Response) string {
 }
 
 func TestHookFlow(t *testing.T) {
-	f := setup(t)
+	f := setup(t, func(c *config.Config) { c.Capture.Summaries = true })
 	pinned := f.memory(f.Alice, "Never push to main directly; open a pull request.", domain.ModePinned, domain.Scope{})
 	auto := f.memory(f.Alice, "Widgets builds with make widget-build and Go 1.25.", domain.ModeAuto, domain.Scope{Repos: []string{"github.com/acme/widgets"}})
 	other := f.memory(f.Alice, "Gadgets uses pnpm.", domain.ModeAuto, domain.Scope{Repos: []string{"github.com/acme/gadgets"}})

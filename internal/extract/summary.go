@@ -65,8 +65,10 @@ func ParseSummary(s string) (*SessionSummaryDraft, error) {
 
 // loadSummary returns the session's current summary and whether automatic
 // extraction may update it. note explains a summary that waits for its owner.
+// It is the one gate of [capture] summaries: while off, no summary is read,
+// requested or stored.
 func (x *Extractor) loadSummary(ctx context.Context, sess *store.HarnessSession, targets map[string]*target) (cur *store.SessionSummary, writable bool, note string, err error) {
-	if !summaryAllowed(sess, targets) {
+	if !x.cfg.Summaries || !summaryAllowed(sess, targets) {
 		return nil, false, "", nil
 	}
 	cur, err = x.st.GetSessionSummary(ctx, sess.ID)

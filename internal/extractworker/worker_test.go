@@ -208,6 +208,7 @@ func TestEndToEndNoLLMServerHookAndWorker(t *testing.T) {
 	env := apitest.New(t, func(c *config.Config) {
 		c.LLM = config.ProviderConfig{}
 		c.Capture.Extractor = config.ExtractorAuto
+		c.Capture.Summaries = true
 		c.Capture.ClientLease = config.Duration(2 * time.Minute)
 	})
 	// Enable review queue on the personal project so extracted memories are reviewable.
