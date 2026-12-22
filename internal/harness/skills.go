@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -218,4 +219,28 @@ func safeJoin(base, rel string) (string, bool) {
 		return "", false
 	}
 	return target, true
+}
+
+// maxSkillArgsRedact bounds the text handed to the redactor, whose cost grows
+// quadratically with the number of secrets found.
+const maxSkillArgsRedact = 64 << 10
+
+// CleanSkillArgs removes secrets from skill arguments with redact and then caps
+// them at MaxSkillArgsChars. The order matters: a cut before redaction can
+// split a secret so that it is no longer recognised.
+func CleanSkillArgs(args string, redact func(string) (string, []string)) (string, []string) {
+	cut := len(args) > maxSkillArgsRedact
+	if cut {
+		args = strings.ToValidUTF8(args[:maxSkillArgsRedact], "")
+	}
+	out, types := redact(args)
+	if utf8.RuneCountInString(out) > MaxSkillArgsChars {
+		return string([]rune(out)[:MaxSkillArgsChars]), types
+	}
+	if cut {
+		// Redaction shrank the text so much that the cut edge, which may hold
+		// half a secret, would be kept.
+		return "", types
+	}
+	return out, types
 }

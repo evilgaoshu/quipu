@@ -389,8 +389,7 @@ func sanitizeSkills(in []harness.SkillEvent, now time.Time, keepArgs bool) []sto
 		}
 		args := ""
 		if keepArgs {
-			args, _ = secrets.Redact(harness.StripInjected(sk.Args))
-			args = domain.TruncateRunes(args, harness.MaxSkillArgsChars)
+			args, _ = harness.CleanSkillArgs(harness.StripInjected(sk.Args), secrets.Redact)
 		}
 		hash := ""
 		if harness.IsSHA256Hex(sk.SnapshotHash) {

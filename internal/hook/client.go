@@ -473,9 +473,8 @@ func resolveSkills(h harness.Name, repoRoot, cwd, userHome string, raw []harness
 		if sk.Trigger != "user" && sk.Trigger != "agent" {
 			continue
 		}
-		args, types := secrets.Redact(sk.Args)
+		args, types := harness.CleanSkillArgs(sk.Args, secrets.Redact)
 		red = append(red, types...)
-		args = domain.TruncateRunes(args, harness.MaxSkillArgsChars)
 		out = append(out, harness.SkillEvent{
 			Name:         name,
 			Trigger:      sk.Trigger,

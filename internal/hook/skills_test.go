@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/evilgaoshu/quipu/internal/harness"
+	"github.com/evilgaoshu/quipu/internal/secrets"
 )
 
 func TestHookClientResolvesAndRedactsSkills(t *testing.T) {
@@ -99,5 +102,26 @@ func TestHookClientRedactsSkillArgsBeforeTruncating(t *testing.T) {
 	got := info.Skills[0].Args
 	if strings.Contains(got, password) || len([]rune(got)) > harness.MaxSkillArgsChars {
 		t.Fatalf("args len %d, tail %q", len([]rune(got)), got[max(0, len(got)-80):])
+	}
+}
+
+func TestCleanSkillArgsBoundsWorkWithoutLeaking(t *testing.T) {
+	const password = "S3cretPassw0rdValue99"
+	url := "postgres://admin:" + password + "@db.internal:5432/app "
+	start := time.Now()
+	for _, in := range []string{
+		strings.Repeat(url, 40000), // about 2 MB of secrets
+		strings.Repeat("字", 700000),
+		// Everything before the size limit collapses into one marker, so the
+		// secret cut by that limit ends up near the start.
+		"-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("QUJD\n", 13090) + "-----END RSA PRIVATE KEY-----\n" + strings.Repeat(url, 10),
+	} {
+		got, _ := harness.CleanSkillArgs(in, secrets.Redact)
+		if strings.Contains(got, password[:8]) || len([]rune(got)) > harness.MaxSkillArgsChars || !utf8.ValidString(got) {
+			t.Fatalf("len %d, start %q", len([]rune(got)), got[:min(len(got), 200)])
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %v", d)
 	}
 }
