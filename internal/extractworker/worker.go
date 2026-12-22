@@ -27,6 +27,10 @@ const (
 	DefaultMaxChunks    = 10
 	DefaultChunkTimeout = 3 * time.Minute
 	defaultHTTPTimeout  = 30 * time.Second
+	// submitMargin is kept free at the end of a lease to submit the results.
+	submitMargin = 30 * time.Second
+	// minSummaryTime is the least time worth starting the summary call with.
+	minSummaryTime = 20 * time.Second
 )
 
 // Options configure Run.
@@ -179,6 +183,10 @@ func Run(ctx context.Context, o Options) (*Summary, error) {
 		}
 		summary.Claimed++
 
+		leaseEnd := work.ExpiresAt
+		if !leaseEnd.After(time.Now()) { // the clocks disagree
+			leaseEnd = time.Now().Add(extract.DefaultClientLease)
+		}
 		runCtx, cancel := context.WithTimeout(ctx, chunkTimeout)
 		res, runErr := runner.Run(runCtx, RunRequest{
 			SystemPrompt: work.SystemPrompt,
@@ -202,6 +210,7 @@ func Run(ctx context.Context, o Options) (*Summary, error) {
 			sub.InputTokens = res.InputTokens
 			sub.OutputTokens = res.OutputTokens
 			sub.DurationMS = res.DurationMS
+			addSummary(ctx, runner, work, model, min(chunkTimeout, time.Until(leaseEnd)-submitMargin), &sub)
 		}
 
 		sres, subErr := submit(ctx, client, serverURL, apiKey, work.LeaseID, sub)
@@ -243,6 +252,29 @@ func Run(ctx context.Context, o Options) (*Summary, error) {
 		}
 	}
 	return summary, nil
+}
+
+// addSummary makes the separate summary call the server asked for. Its failure
+// is reported next to the memories, which are submitted either way.
+func addSummary(ctx context.Context, runner Runner, work *extract.ClaimResult, model string, timeout time.Duration, sub *extract.SubmitInput) {
+	if work.SummaryUserPrompt == "" {
+		return
+	}
+	if timeout < minSummaryTime {
+		sub.SummaryError = "no time left in the lease"
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := runner.Run(ctx, RunRequest{SystemPrompt: work.SummarySystemPrompt, UserPrompt: work.SummaryUserPrompt, Model: model})
+	if err != nil {
+		sub.SummaryError = err.Error()
+		return
+	}
+	sub.SummaryOutput = res.RawOutput
+	sub.InputTokens += res.InputTokens
+	sub.OutputTokens += res.OutputTokens
+	sub.DurationMS += res.DurationMS
 }
 
 func claim(ctx context.Context, client *http.Client, baseURL, apiKey string, in extract.ClaimInput) (*extract.ClaimResult, error) {

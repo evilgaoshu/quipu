@@ -18,11 +18,11 @@ func TestPromptMatchesEval(t *testing.T) {
 		t.Fatal("internal/extract/prompt.md differs from evals/extraction/prompt.md")
 	}
 	sys, tpl := Prompt()
-	if !strings.Contains(sys, "memory curator") || !strings.Contains(tpl, "{{transcript}}") || !strings.Contains(tpl, "{{existing}}") || !strings.Contains(tpl, "{{current_summary}}") {
+	if !strings.Contains(sys, "memory curator") || !strings.Contains(tpl, "{{transcript}}") || !strings.Contains(tpl, "{{existing}}") {
 		t.Fatalf("prompt blocks: %q / %q", sys[:40], tpl)
 	}
-	u := renderUser(tpl, "repo: x", "(none)", "(none)", "[user] {{context}} literal")
-	if !strings.Contains(u, "[user] {{context}} literal") || !strings.Contains(u, "repo: x") || !strings.Contains(u, "<current_summary>") {
+	u := renderUser(tpl, "repo: x", "(none)", "[user] {{context}} literal")
+	if !strings.Contains(u, "[user] {{context}} literal") || !strings.Contains(u, "repo: x") {
 		t.Fatalf("render: %s", u)
 	}
 }

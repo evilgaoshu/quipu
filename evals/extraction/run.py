@@ -62,7 +62,6 @@ def build_user(case, template):
         f"- id={m['id']} kind={m['kind']} mode={m.get('mode', 'auto')} trust={m.get('trust', 'agent')}: {m['content']}"
         for m in case.get("existing_memories", [])) or "(none)"
     return (template.replace("{{context}}", context).replace("{{existing}}", existing)
-            .replace("{{current_summary}}", "(none)")
             .replace("{{transcript}}", render_transcript(case["transcript"])))
 
 

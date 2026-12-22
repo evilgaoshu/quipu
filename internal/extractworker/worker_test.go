@@ -3,6 +3,7 @@ package extractworker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,6 +228,11 @@ import json, os, sys
 assert os.environ.get("QUIPU_HOOK_DISABLE") == "1", "recursion guard missing"
 prompt = sys.stdin.read()
 assert "make verify-db" in prompt, "transcript missing from prompt"
+if "<current_summary>" in prompt:
+    print(json.dumps({"type": "result", "is_error": False, "duration_ms": 50,
+        "result": json.dumps({"title": "Set up verify-db", "goal": "Check schema changes", "status": "done"}),
+        "usage": {"input_tokens": 30, "output_tokens": 7}, "modelUsage": {"claude-haiku-4-5": {}}}))
+    sys.exit(0)
 print(json.dumps({
     "type": "result",
     "is_error": False,
@@ -339,5 +345,54 @@ print(json.dumps({
 	env.Must(err)
 	if len(runs) != 1 || runs[0].Status != extract.RunOK || runs[0].Model != "client:claude-code/claude-haiku-4-5" {
 		t.Fatalf("extraction_runs = %+v", runs)
+	}
+	// The second harness call produced the session summary.
+	sum, err := env.App.Store.GetSessionSummary(env.Ctx, mem.Source.SessionID)
+	env.Must(err)
+	if sum.Title != "Set up verify-db" || runs[0].LLMCalls != 2 || runs[0].OutputTokens != 127 || runs[0].Error != "" {
+		t.Fatalf("summary = %+v, run = %+v", sum, runs[0])
+	}
+}
+
+type runnerFunc func(context.Context, RunRequest) (*RunResult, error)
+
+func (f runnerFunc) Run(ctx context.Context, req RunRequest) (*RunResult, error) { return f(ctx, req) }
+
+func (f runnerFunc) Harness() harness.Name { return harness.ClaudeCode }
+
+func TestAddSummary(t *testing.T) {
+	work := &extract.ClaimResult{SummarySystemPrompt: "sys", SummaryUserPrompt: "user"}
+	calls := 0
+	ok := runnerFunc(func(_ context.Context, req RunRequest) (*RunResult, error) {
+		calls++
+		if req.SystemPrompt != "sys" || req.UserPrompt != "user" || req.Model != "m" {
+			t.Errorf("request = %+v", req)
+		}
+		return &RunResult{RawOutput: "{}", InputTokens: 5, OutputTokens: 2, DurationMS: 9}, nil
+	})
+	fail := runnerFunc(func(context.Context, RunRequest) (*RunResult, error) { return nil, errors.New("boom") })
+	base := extract.SubmitInput{RawOutput: "memories", InputTokens: 10, OutputTokens: 1, DurationMS: 100}
+
+	sub := base
+	addSummary(context.Background(), ok, work, "m", time.Minute, &sub)
+	if sub.SummaryOutput != "{}" || sub.SummaryError != "" || sub.InputTokens != 15 || sub.OutputTokens != 3 || sub.DurationMS != 109 {
+		t.Errorf("ok: %+v", sub)
+	}
+	sub = base
+	addSummary(context.Background(), fail, work, "m", time.Minute, &sub)
+	if sub.RawOutput != "memories" || sub.Error != "" || sub.SummaryError != "boom" || sub.InputTokens != 10 {
+		t.Errorf("failure: %+v", sub)
+	}
+	// Near the end of the lease the memories matter more.
+	sub = base
+	addSummary(context.Background(), ok, work, "m", time.Second, &sub)
+	if calls != 1 || sub.SummaryError == "" {
+		t.Errorf("late: calls=%d %+v", calls, sub)
+	}
+	// Older servers and frozen summaries send no prompt.
+	sub = base
+	addSummary(context.Background(), ok, &extract.ClaimResult{}, "m", time.Minute, &sub)
+	if calls != 1 || sub != base {
+		t.Errorf("no prompt: calls=%d %+v", calls, sub)
 	}
 }

@@ -211,6 +211,9 @@ func TestReplayEndToEndAndResume(t *testing.T) {
 	var seenPrompts []string
 	p.Chat = func(ctx context.Context, call evalkit.ChatCall) (evalkit.ChatReply, error) {
 		txt := call.Text()
+		if strings.Contains(txt, "<current_summary>") { // the separate summary call
+			return evalkit.ChatReply{Content: `{"title":"Synthetic session","goal":"Fix the build","status":"done"}`, InputTokens: 50, OutputTokens: 10}, nil
+		}
 		seenPrompts = append(seenPrompts, txt)
 		if strings.Contains(txt, "SQLITE_BUSY") {
 			return evalkit.ChatReply{

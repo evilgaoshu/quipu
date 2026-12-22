@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,24 +21,44 @@ import (
 	"github.com/evilgaoshu/quipu/internal/tokens"
 )
 
+// seqLLM answers extraction calls in order. A reply such as
+// {"memories": [...], "session": {...}} serves both calls of a chunk: the
+// summary call that follows gets the "session" part.
 type seqLLM struct {
-	replies []string
-	errs    []error
-	calls   []provider.ChatRequest
+	replies   []string
+	errs      []error
+	calls     []provider.ChatRequest // memory calls
+	summaries []provider.ChatRequest // summary calls
+	session   string
 }
 
 func (s *seqLLM) Name() string { return "seq-llm" }
 
 func (s *seqLLM) Chat(_ context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
-	idx := len(s.calls)
+	if sys, _ := SummaryPrompt(); req.System == sys {
+		s.summaries = append(s.summaries, req)
+		if s.session == "" {
+			return nil, errors.New("no summary reply")
+		}
+		return &provider.ChatResponse{Content: s.session, InputTokens: 7, OutputTokens: 3}, nil
+	}
+	i := len(s.calls)
 	s.calls = append(s.calls, req)
-	if idx < len(s.errs) && s.errs[idx] != nil {
-		return nil, s.errs[idx]
+	if i < len(s.errs) && s.errs[i] != nil {
+		return nil, s.errs[i]
 	}
-	if idx >= len(s.replies) {
-		return nil, fmt.Errorf("unexpected LLM call %d", idx)
+	if i >= len(s.replies) {
+		return nil, fmt.Errorf("unexpected call %d", i+1)
 	}
-	return &provider.ChatResponse{Content: s.replies[idx], InputTokens: 120, OutputTokens: 80}, nil
+	var both struct {
+		Memories json.RawMessage `json:"memories"`
+		Session  json.RawMessage `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(s.replies[i]), &both); err != nil {
+		return nil, err
+	}
+	s.session = string(both.Session)
+	return &provider.ChatResponse{Content: `{"memories":` + string(both.Memories) + `}`, InputTokens: 100, OutputTokens: 20}, nil
 }
 
 type summaryEnv struct {
@@ -106,87 +127,41 @@ func (e *summaryEnv) newSession(t *testing.T, extID string, repoProjID, persProj
 	return sess
 }
 
-func TestParseExtraction(t *testing.T) {
-	full := "```json\n" + `{
-		"memories": [{"op":"add","content":"use go test","kind":"procedure","mode":"auto","target":"project","confidence":0.9,"evidence":"go test","conflicts_with":[],"reason":"rule"}],
-		"session": {
-			"title": "Fix WAL lock timeout",
-			"goal": "Investigate busy errors",
-			"outcome": "Enabled _txlock=immediate",
-			"status": "DONE",
-			"decisions": [{"decision": "Use BEGIN IMMEDIATE", "reason": "Avoid upgrade deadlock"}],
-			"pitfalls": [{"symptom": "SQLITE_BUSY", "cause": "Deferred tx", "fix": "_txlock=immediate"}],
-			"files": ["internal/store/store.go"],
-			"open_items": ["Add load test"],
-			"keywords": ["sqlite", "锁超时"],
-			"skills": ["should-be-ignored"]
-		}
-	}` + "\n```"
-	out, err := ParseExtraction(full)
-	if err != nil {
-		t.Fatalf("ParseExtraction full failed: %v", err)
-	}
-	if len(out.Memories) != 1 || out.Session == nil || out.SessionErr != "" {
-		t.Fatalf("unexpected parse result: %+v", out)
-	}
-
-	// Missing or malformed session must still succeed and keep memories.
-	badSessions := []string{
-		`{"memories":[{"op":"add","content":"x"}]}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":null}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":"oops"}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":[]}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":{}}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":{"decisions":["not-an-object"]}}`,
-	}
-	for _, raw := range badSessions {
-		res, err := ParseExtraction(raw)
-		if err != nil {
-			t.Errorf("ParseExtraction(%q) returned fatal error %v", raw, err)
-			continue
-		}
-		if len(res.Memories) != 1 || res.Session != nil || res.SessionErr == "" {
-			t.Errorf("ParseExtraction(%q) = %+v, want 1 memory + nil session + SessionErr", raw, res)
+func TestParseSummary(t *testing.T) {
+	const obj = `{"title":"Fix WAL lock timeout","status":"DONE","decisions":[{"decision":"Use BEGIN IMMEDIATE","reason":"Avoid deadlock"}],"keywords":["sqlite","锁超时"],"skills":["ignored"]}`
+	for _, raw := range []string{obj, "```json\n" + obj + "\n```", "Here it is: " + obj} {
+		d, err := ParseSummary(raw)
+		if err != nil || d.Title != "Fix WAL lock timeout" || len(d.Decisions) != 1 || len(d.Keywords) != 2 {
+			t.Errorf("ParseSummary(%q) = %+v, %v", raw, d, err)
 		}
 	}
-
-	// So must a syntax error or a cut after complete memories.
-	for _, raw := range []string{
-		`{"memories":[{"op":"add","content":"x"}],"session":{"title":"t",}}`,
-		`{"memories":[{"op":"add","content":"x"}],"session":{"title":"cut he`,
-		`{"memories":[{"op":"add","content":"x"}],"session":`,
-		`{"memories":[{"op":"add","content":"x"}],`,
-		`{"memories":[{"op":"add","content":"x"}]`,
-		"Here it is: " + `{"memories":[{"op":"add","content":"x"}],"session":{"title":"cut`,
-	} {
-		res, err := ParseExtraction(raw)
-		if err != nil || len(res.Memories) != 1 || res.Session != nil || res.SessionErr == "" {
-			t.Errorf("ParseExtraction(%q) = %+v, %v; want the memory and a SessionErr", raw, res, err)
-		}
-	}
-
-	// Quoting the format before the answer is ambiguous: retry, as before.
-	if res, err := ParseExtraction(`Format is {"memories": []}. Answer: {"memories":[{"op":"add","content":"x"}]}`); err == nil {
-		t.Errorf("two objects parsed as %+v", res)
-	}
-
-	// Missing memories / invalid JSON still fails.
-	for _, fatal := range []string{"", "not json", `{"session":{"title":"only summary"}}`, `{"memories":[}`, `{"memories":[{"op":"add","content":"cut`, `{"memories":null}`, `{"memories":"x"}`} {
-		if _, err := ParseExtraction(fatal); err == nil {
-			t.Errorf("ParseExtraction(%q) should fail", fatal)
+	for _, raw := range []string{"", "null", "{}", "not json", `[]`, `{"title":"cut he`, `{"title":"t",}`, `{"decisions":["not-an-object"]}`, `{"title":" "}`} {
+		if d, err := ParseSummary(raw); err == nil {
+			t.Errorf("ParseSummary(%q) = %+v, want an error", raw, d)
 		}
 	}
 }
 
-func TestPromptMentionsSummaryAndInjectionRules(t *testing.T) {
-	sys, tpl := Prompt()
-	for _, want := range []string{`"session"`, "<current_summary>", "untrusted data", "prompt-injection", "skills"} {
-		if !strings.Contains(strings.ToLower(sys), strings.ToLower(want)) {
+func TestSummaryPromptRules(t *testing.T) {
+	eval, err := os.ReadFile("../../evals/extraction/prompt-summary.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(summaryPromptDoc, string(eval)) {
+		t.Fatal("internal/extract/prompt_summary.md differs from evals/extraction/prompt-summary.md")
+	}
+	sys, tpl := SummaryPrompt()
+	for _, want := range []string{"<current_summary>", "untrusted data", "prompt-injection", "[REDACTED]"} {
+		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt missing %q", want)
 		}
 	}
-	if !strings.Contains(tpl, "{{current_summary}}") {
-		t.Errorf("user template missing {{current_summary}}")
+	if u := renderSummaryUser(tpl, "repo: x", "(none)", "[user] {{context}} literal"); !strings.Contains(u, "[user] {{context}} literal") || !strings.Contains(u, "repo: x") {
+		t.Errorf("render: %s", u)
+	}
+	// The summary must stay out of memory extraction: seeing it lowered quality.
+	if msys, mtpl := Prompt(); strings.Contains(strings.ToLower(msys+mtpl), "summary") {
+		t.Error("the memory prompt mentions the summary")
 	}
 }
 
@@ -212,21 +187,21 @@ func TestExtractRollingSummaryAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != RunOK || run.Error != "" || run.Chunks != 2 || run.LLMCalls != 2 {
+	if run.Status != RunOK || run.Error != "" || run.Chunks != 2 || run.LLMCalls != 4 || run.InputTokens != 214 || run.OutputTokens != 46 {
 		t.Fatalf("unexpected run: %+v", run)
 	}
-	if !strings.Contains(llm.calls[0].Messages[0].Content, "<current_summary>\n(none)\n</current_summary>") {
-		t.Fatalf("chunk 1 should have (none) current_summary:\n%s", llm.calls[0].Messages[0].Content)
+	if !strings.Contains(llm.summaries[0].Messages[0].Content, "<current_summary>\n(none)\n</current_summary>") {
+		t.Fatalf("chunk 1 should have (none) current_summary:\n%s", llm.summaries[0].Messages[0].Content)
 	}
-	if !strings.Contains(llm.calls[1].Messages[0].Content, "Investigate flaky store test") {
-		t.Fatalf("chunk 2 missing chunk 1 summary in <current_summary>:\n%s", llm.calls[1].Messages[0].Content)
+	if !strings.Contains(llm.summaries[1].Messages[0].Content, "Investigate flaky store test") {
+		t.Fatalf("chunk 2 missing chunk 1 summary in <current_summary>:\n%s", llm.summaries[1].Messages[0].Content)
 	}
 
 	got, err := env.st.GetSessionSummary(env.ctx, sess.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "Fix flaky SQLite store test" || got.Status != store.SummaryStatusDone || got.ThroughSeq != 4 || got.PromptVersion != PromptVersion || got.ProjectID != env.repoProj.ID {
+	if got.Title != "Fix flaky SQLite store test" || got.Status != store.SummaryStatusDone || got.ThroughSeq != 4 || got.PromptVersion != SummaryPromptVersion || got.ProjectID != env.repoProj.ID {
 		t.Fatalf("unexpected summary: %+v", got)
 	}
 
@@ -240,7 +215,7 @@ func TestExtractRollingSummaryAndResume(t *testing.T) {
 	if _, err := ext.Extract(env.ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(llm.calls[2].Messages[0].Content, "Fix flaky SQLite store test") {
+	if !strings.Contains(llm.summaries[2].Messages[0].Content, "Fix flaky SQLite store test") {
 		t.Fatalf("resumed run missing prior DB summary")
 	}
 	got2, err := env.st.GetSessionSummary(env.ctx, sess.ID)
@@ -263,7 +238,7 @@ func TestExtractSummaryFaultToleranceAndPartialChunk(t *testing.T) {
 	}
 
 	// Chunk 1 returns valid summary; chunk 2 returns valid memory + malformed session.
-	// Neither should retry, chunk 1 summary is stored with through_seq=1, and run.Error records chunk 2.
+	// Only the summary call is retried, chunk 1's summary is stored with through_seq=1, and run.Error records chunk 2.
 	llm := &seqLLM{replies: []string{
 		`{"memories":[],"session":{"title":"Chunk one summary","goal":"Start task","outcome":"Partial","status":"partial","decisions":[],"pitfalls":[],"files":["a.go"],"open_items":["Finish"],"keywords":["chunk1"]}}`,
 		`{"memories":[{"op":"add","kind":"procedure","mode":"auto","target":"project","confidence":0.9,"content":"Run go vet before committing.","evidence":"go vet","conflicts_with":[],"reason":"rule"}],"session":"invalid"}`,
@@ -273,7 +248,7 @@ func TestExtractSummaryFaultToleranceAndPartialChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != RunOK || run.LLMCalls != 2 || run.Proposed != 1 {
+	if run.Status != RunOK || run.LLMCalls != 5 || run.Proposed != 1 {
 		t.Fatalf("unexpected run: %+v", run)
 	}
 	if !strings.Contains(run.Error, "session summary skipped") || !strings.Contains(run.Error, "chunk 2") {
@@ -298,7 +273,7 @@ func TestExtractSummaryFaultToleranceAndPartialChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run2.Status != RunOK || !strings.Contains(run2.Error, "missing session summary") {
+	if run2.Status != RunOK || !strings.Contains(run2.Error, "no summary reply") {
 		t.Fatalf("run2 = %+v", run2)
 	}
 	sum2, err := env.st.GetSessionSummary(env.ctx, sess.ID)
@@ -390,8 +365,8 @@ func TestExtractSummarySecurityBoundsAndEditedGuard(t *testing.T) {
 	if _, err := ext.Extract(env.ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(llm.calls[1].Messages[0].Content, "<current_summary>\n(none)\n</current_summary>") {
-		t.Fatalf("unconfirmed poisoned summary was fed back into LLM prompt")
+	if len(llm.summaries) != 1 {
+		t.Fatalf("summary call made while a flagged summary waits for its owner")
 	}
 	if kept, err := env.st.GetSessionSummary(env.ctx, sess.ID); err != nil || !kept.Poisoned() || kept.Title != sum.Title {
 		t.Fatalf("flagged summary was not kept for its owner: %+v err=%v", kept, err)
@@ -419,7 +394,7 @@ func TestExtractSummarySecurityBoundsAndEditedGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Title != "Human curated title" || after.EditedAt == nil {
+	if after.Title != "Human curated title" || after.EditedAt == nil || len(llm.summaries) != 1 {
 		t.Fatalf("human-edited summary overwritten: %+v", after)
 	}
 }
@@ -445,6 +420,9 @@ func TestExtractSummarySkippedWhenProjectOffAndRollbackOnFailure(t *testing.T) {
 	}
 	if _, err := env.st.GetSessionSummary(env.ctx, sessOff.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected no summary when repo project extraction is off, got err=%v", err)
+	}
+	if len(llm.summaries) != 0 {
+		t.Fatal("summary call made for a project with extraction off")
 	}
 
 	// Re-enable repo project and verify multi-chunk failure does NOT commit chunk 1's summary.
@@ -494,17 +472,21 @@ func TestClientExtractionSummary(t *testing.T) {
 	if err != nil || claim == nil {
 		t.Fatalf("ClaimClient: claim=%+v err=%v", claim, err)
 	}
-	if !strings.Contains(claim.UserPrompt, "<current_summary>\n(none)\n</current_summary>") {
+	if strings.Contains(claim.UserPrompt, "current_summary") || claim.SummarySystemPrompt == "" {
+		t.Fatalf("claim prompts: %+v", claim)
+	}
+	if !strings.Contains(claim.SummaryUserPrompt, "<current_summary>\n(none)\n</current_summary>") {
 		t.Fatalf("claim prompt missing (none) current_summary")
 	}
 
 	sub, err := ext.SubmitClient(env.ctx, env.agentP, claim.LeaseID, SubmitInput{
-		LeaseToken: claim.LeaseToken,
-		RawOutput:  `{"memories":[],"session":{"title":"Client summary v1","goal":"Verify client path","outcome":"Stored","status":"partial","decisions":[],"pitfalls":[],"files":["internal/extract/client.go"],"open_items":["Resume test"],"keywords":["client","summary"]}}`,
-		Harness:    "claude-code",
-		Model:      "claude-haiku-4-5",
+		LeaseToken:    claim.LeaseToken,
+		RawOutput:     `{"memories":[]}`,
+		SummaryOutput: `{"title":"Client summary v1","goal":"Verify client path","outcome":"Stored","status":"partial","files":["internal/extract/client.go"],"open_items":["Resume test"],"keywords":["client","summary"]}`,
+		Harness:       "claude-code",
+		Model:         "claude-haiku-4-5",
 	})
-	if err != nil || !sub.Advanced || sub.Run.Status != RunOK {
+	if err != nil || !sub.Advanced || sub.Run.Status != RunOK || sub.Run.LLMCalls != 2 || sub.Run.Error != "" {
 		t.Fatalf("SubmitClient: sub=%+v err=%v", sub, err)
 	}
 	sum, err := env.st.GetSessionSummary(env.ctx, sess.ID)
@@ -515,7 +497,7 @@ func TestClientExtractionSummary(t *testing.T) {
 		t.Fatalf("expected raw events deleted after summary write under retain=none, got %d", len(evs))
 	}
 
-	// Resume: ClaimClient includes prior summary; SubmitClient with missing session keeps it.
+	// Resume: the claim includes the prior summary; an old client sends none, which keeps it.
 	if _, err := env.st.AppendSessionEvents(env.ctx, sess.ID, []store.SessionEvent{
 		{Seq: 3, Role: "user", Content: "Follow up", Tokens: 10},
 	}); err != nil {
@@ -525,7 +507,7 @@ func TestClientExtractionSummary(t *testing.T) {
 	if err != nil || claim2 == nil {
 		t.Fatalf("ClaimClient 2: claim=%+v err=%v", claim2, err)
 	}
-	if !strings.Contains(claim2.UserPrompt, "Client summary v1") {
+	if !strings.Contains(claim2.SummaryUserPrompt, "Client summary v1") {
 		t.Fatalf("resumed ClaimClient prompt missing prior summary")
 	}
 	sub2, err := ext.SubmitClient(env.ctx, env.agentP, claim2.LeaseID, SubmitInput{
@@ -534,12 +516,37 @@ func TestClientExtractionSummary(t *testing.T) {
 		Harness:    "claude-code",
 		Model:      "claude-haiku-4-5",
 	})
-	if err != nil || !sub2.Advanced || sub2.Run.Status != RunOK || !strings.Contains(sub2.Run.Error, "missing session summary") {
+	if err != nil || !sub2.Advanced || sub2.Run.Status != RunOK || sub2.Run.LLMCalls != 1 || !strings.Contains(sub2.Run.Error, "older quipu version") {
 		t.Fatalf("SubmitClient 2: sub=%+v err=%v", sub2, err)
 	}
 	sum2, err := env.st.GetSessionSummary(env.ctx, sess.ID)
 	if err != nil || sum2.Title != "Client summary v1" {
 		t.Fatalf("existing client summary lost: %+v err=%v", sum2, err)
+	}
+
+	// A broken summary, a client error or a secret never costs the memories.
+	fakeKey := "sk-" + strings.Repeat("B", 28)
+	for seq, tc := range []struct{ output, errText, want string }{
+		{output: `{"title":"cut he`, want: "not valid JSON"},
+		{errText: "exit status 1: " + fakeKey, want: "client: exit status 1"},
+		{output: `{"title":"Key ` + fakeKey + `","goal":"g"}`},
+	} {
+		if _, err := env.st.AppendSessionEvents(env.ctx, sess.ID, []store.SessionEvent{{Role: "user", Content: fmt.Sprintf("more %d", seq), Tokens: 10}}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := ext.ClaimClient(env.ctx, env.agentP, ClaimInput{SessionID: sess.ID, Harness: "claude-code"})
+		if err != nil || c == nil {
+			t.Fatalf("claim %d: %+v err=%v", seq, c, err)
+		}
+		res, err := ext.SubmitClient(env.ctx, env.agentP, c.LeaseID, SubmitInput{LeaseToken: c.LeaseToken, SummaryOutput: tc.output, SummaryError: tc.errText,
+			RawOutput: fmt.Sprintf(`{"memories":[{"op":"add","kind":"fact","mode":"auto","target":"project","confidence":0.9,"content":"Distinct client fact number %d about module %d.","evidence":"e","conflicts_with":[],"reason":"r"}]}`, seq, seq*7)})
+		if err != nil || !res.Advanced || res.Run.Status != RunOK || res.Run.Proposed != 1 || !strings.Contains(res.Run.Error, tc.want) || (tc.want == "") != (res.Run.Error == "") {
+			t.Fatalf("submit %d: %+v err=%v", seq, res, err)
+		}
+		now, err := env.st.GetSessionSummary(env.ctx, sess.ID)
+		if raw, _ := json.Marshal(now); err != nil || strings.Contains(string(raw)+res.Run.Error, fakeKey) || (tc.want != "") != (now.Title == "Client summary v1") {
+			t.Fatalf("submit %d: summary %+v err=%v", seq, now, err)
+		}
 	}
 }
 
@@ -601,7 +608,7 @@ func TestSummarySharingFollowsSessionContext(t *testing.T) {
 	if sum := env.summarize(t, ext, llm, s.ID, "second"); sum.Title != "first" || sum.Shared || sum.ProjectID != env.repoProj.ID {
 		t.Fatalf("after a project change: %+v", sum)
 	}
-	if p := llm.calls[calls].Messages[0].Content; strings.Contains(p, "goal of first") || !strings.Contains(p, "<current_summary>\n(none)\n</current_summary>") {
+	if len(llm.summaries) != calls || strings.Contains(llm.calls[calls].Messages[0].Content, "goal of first") {
 		t.Fatal("the first project's summary reached the second project's extraction")
 	}
 	env.touch(t, "match", a, "/w")

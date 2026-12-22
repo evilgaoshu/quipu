@@ -1,7 +1,7 @@
 package extract
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -9,14 +9,15 @@ import (
 
 	"github.com/evilgaoshu/quipu/internal/domain"
 	"github.com/evilgaoshu/quipu/internal/poison"
+	"github.com/evilgaoshu/quipu/internal/provider"
 	"github.com/evilgaoshu/quipu/internal/secrets"
 	"github.com/evilgaoshu/quipu/internal/store"
 	"github.com/evilgaoshu/quipu/internal/tokens"
 )
 
 const (
-	// PromptVersion identifies the current extraction prompt format.
-	PromptVersion = "v3"
+	// SummaryPromptVersion identifies the session summary prompt.
+	SummaryPromptVersion = "v1"
 
 	// MaxSummaryTokens caps the estimated token size of a stored session summary.
 	MaxSummaryTokens = 800
@@ -36,7 +37,7 @@ const (
 	maxSummaryKeywordRunes  = 80
 )
 
-// SessionSummaryDraft is the optional "session" object returned by prompt v3.
+// SessionSummaryDraft is the object returned by the summary prompt.
 // Skills are intentionally excluded: they are attached from session_skills on read.
 type SessionSummaryDraft struct {
 	Title     string                         `json:"title"`
@@ -50,108 +51,77 @@ type SessionSummaryDraft struct {
 	Keywords  []string                       `json:"keywords"`
 }
 
-// ParseOutput holds the parsed result of one extraction LLM response.
-// Memories is strictly required; Session is fault-tolerant so a missing or
-// malformed summary never blocks memory extraction or cursor advancement.
-type ParseOutput struct {
-	Memories   []Proposal
-	Session    *SessionSummaryDraft
-	SessionErr string
-}
-
-// ParseExtraction parses the LLM output: {"memories": [...], "session": {...}},
-// optionally wrapped in a markdown fence or surrounding prose. Missing or
-// unparseable "memories" returns an error; missing or malformed "session" is
-// reported in SessionErr while leaving Memories intact.
-func ParseExtraction(s string) (*ParseOutput, error) {
-	t := strings.TrimSpace(s)
-	if strings.HasPrefix(t, "```") {
-		t = strings.TrimPrefix(t, "```json")
-		t = strings.TrimPrefix(t, "```")
-		t = strings.TrimSuffix(strings.TrimSpace(t), "```")
-		t = strings.TrimSpace(t)
-	}
-	if t == "" {
-		return nil, &parseError{msg: "empty reply", body: s}
-	}
-	if !strings.HasPrefix(t, "{") {
-		i := strings.Index(t, "{")
-		if i < 0 {
-			return nil, &parseError{msg: "no JSON object", body: s}
-		}
-		t = t[i:]
-	}
-	memories, session, err := decodeEnvelope(t)
-	if memories == nil {
-		if err == nil {
-			err = errors.New(`missing "memories"`)
-		}
-		return nil, &parseError{msg: err.Error(), body: s}
-	}
-	out := &ParseOutput{Memories: *memories}
-	if err != nil {
-		out.SessionErr = "invalid session summary: " + domain.TruncateRunes(err.Error(), 160)
-		return out, nil
-	}
-
-	sraw := bytes.TrimSpace(session)
-	if len(sraw) == 0 || bytes.Equal(sraw, []byte("null")) {
-		out.SessionErr = "missing session summary"
-		return out, nil
-	}
+// ParseSummary parses the reply to the summary prompt.
+func ParseSummary(s string) (*SessionSummaryDraft, error) {
 	var draft SessionSummaryDraft
-	if err := json.Unmarshal(sraw, &draft); err != nil {
-		out.SessionErr = "invalid session summary: " + domain.TruncateRunes(err.Error(), 160)
-		return out, nil
+	if err := decodeReply(s, &draft); err != nil {
+		return nil, err
 	}
 	if isDraftEmpty(&draft) {
-		out.SessionErr = "empty session summary"
-		return out, nil
+		return nil, &parseError{msg: "empty session summary", body: s}
 	}
-	out.Session = &draft
-	return out, nil
+	return &draft, nil
 }
 
-// decodeEnvelope reads the reply key by key, so that a syntax error or a cut in
-// "session", which follows "memories", does not discard complete memories. A
-// non-nil err together with non-nil memories means only what followed is lost.
-func decodeEnvelope(t string) (memories *[]Proposal, session json.RawMessage, err error) {
-	dec := json.NewDecoder(strings.NewReader(t))
-	if _, err := dec.Token(); err != nil {
-		return nil, nil, err
+// loadSummary returns the session's current summary and whether automatic
+// extraction may update it. note explains a summary that waits for its owner.
+func (x *Extractor) loadSummary(ctx context.Context, sess *store.HarnessSession, targets map[string]*target) (cur *store.SessionSummary, writable bool, note string, err error) {
+	if !summaryAllowed(sess, targets) {
+		return nil, false, "", nil
 	}
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			return memories, nil, err
-		}
-		switch key {
-		case "memories":
-			var m *[]Proposal
-			if err := dec.Decode(&m); err != nil {
-				return nil, nil, err
-			}
-			memories = m
-		case "session":
-			if err := dec.Decode(&session); err != nil {
-				return memories, nil, err
-			}
-		default:
-			var skip json.RawMessage
-			if err := dec.Decode(&skip); err != nil {
-				return memories, nil, err
-			}
-		}
+	cur, err = x.st.GetSessionSummary(ctx, sess.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, true, "", nil
 	}
-	if _, err := dec.Token(); err != nil { // the closing brace
-		return memories, nil, err
+	if err != nil {
+		return nil, false, "", err
 	}
-	// Prose that quotes the format before the answer: which object counts is
-	// unclear, so let the caller retry.
-	if strings.Contains(t[dec.InputOffset():], "{") {
-		return nil, nil, errors.New("more than one JSON object")
+	if writable = summaryWritable(cur); !writable && cur.EditedAt == nil {
+		note = summaryAwaitsOwner
 	}
-	return memories, session, nil
+	return cur, writable, note, nil
+}
+
+// summaryRequest renders the prompt that merges transcript into cur.
+func summaryRequest(sess *store.HarnessSession, cur *store.SessionSummary, transcript string) (system, user string) {
+	system, template := SummaryPrompt()
+	return system, renderSummaryUser(template, sessionContext(sess), renderCurrentSummary(cur), transcript)
+}
+
+// summarize asks the LLM to update the summary with one chunk. It returns nil
+// and a note when there is nothing to store; the previous summary then stays.
+func (x *Extractor) summarize(ctx context.Context, llm provider.LLM, run *store.ExtractionRun, sess *store.HarnessSession,
+	userID string, cur *store.SessionSummary, throughSeq int64, transcript string) (*store.SessionSummary, string) {
+	system, user := summaryRequest(sess, cur, transcript)
+	var draft *SessionSummaryDraft
+	err := x.call(ctx, llm, run, system, user, `{"title": ..., "goal": ..., ...}`, func(s string) (err error) {
+		draft, err = ParseSummary(s)
+		return err
+	})
+	if err != nil {
+		x.log.Warn("session summary skipped", "session", sess.ID, "err", err)
+		return nil, err.Error()
+	}
+	return x.acceptSummary(draft, sess, userID, run.Model, cur, throughSeq)
+}
+
+// acceptSummary cleans a draft from the server's or a client's LLM.
+func (x *Extractor) acceptSummary(draft *SessionSummaryDraft, sess *store.HarnessSession, userID, model string,
+	cur *store.SessionSummary, throughSeq int64) (*store.SessionSummary, string) {
+	if dropsContent(draft, cur) {
+		return nil, "session summary has no content; kept the previous one"
+	}
+	sum, redactions, note := sanitizeSessionSummary(draft, sess, userID, model, throughSeq, x.now())
+	if sum == nil {
+		return nil, note
+	}
+	if len(redactions) > 0 {
+		x.log.Warn("session summary redacted secrets", "session", sess.ID, "types", redactions)
+	}
+	if sum.Poisoned() {
+		x.log.Warn("session summary flagged for poisoning", "session", sess.ID, "rules", sum.PoisonFlags)
+	}
+	return sum, ""
 }
 
 // summaryAllowed reports whether sess takes part in summaries: not when its
@@ -320,7 +290,7 @@ func sanitizeSessionSummary(draft *SessionSummaryDraft, sess *store.HarnessSessi
 		Body:          body,
 		ThroughSeq:    throughSeq,
 		Model:         model,
-		PromptVersion: PromptVersion,
+		PromptVersion: SummaryPromptVersion,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
