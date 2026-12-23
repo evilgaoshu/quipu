@@ -34,6 +34,7 @@ internal/harness      各 harness 的事件、hook 输入/输出格式、transcr
 internal/capture      hook 会话记录、Project 绑定、片段存储、提炼入队、保留期
 internal/inject       注入策略与 token 预算
 internal/extract      会话提炼
+internal/digest       审核摘要的判定规则（纯函数，不访问数据库；回放工具在 evals/digest）
 internal/tokens       token 估算
 internal/secrets      秘钥扫描与脱敏
 internal/api          REST handler
