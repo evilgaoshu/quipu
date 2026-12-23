@@ -335,6 +335,12 @@ schema_migrations(version, name, checksum, applied_at)
   ```
 
   另有统计用索引 `memories_stats`、`memories_created`、`memories_activity`（见 8.3）。
+- v1.4（迁移 0190）：
+
+  ```
+  job_schedules(name PK, last_due, updated_at)   每个每日定时任务一行；last_due 是已处理到的日期（服务器本地时间）
+  ```
+
 - 迁移编号按工作流分区段（见 CLAUDE.md），分支以任意顺序合入时，未执行的低编号迁移也会被执行；已合入 main 的迁移不得修改（校验和不符会拒绝启动）。
 - API Key 格式为 `qp_<随机 32 字节 base62，43 个字符>`，只保存前 12 个字符（用于展示）和 SHA-256 哈希，明文只在创建时返回一次。Key 本身是高熵随机串，不需要慢哈希。
 - Provider 的 API Key 用主密钥加密存储（AES-256-GCM）。主密钥来自环境变量 `QUIPU_SECRET_KEY`，没有设置时自动生成，保存在数据目录下，文件权限 0600。

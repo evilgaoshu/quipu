@@ -25,6 +25,9 @@ type RetrievalDeps struct {
 	// a.Jobs.Handle / HandleBatch during init and enqueue with
 	// a.Jobs.Enqueue(ctx, q, jobs.Job{...}) inside their transactions.
 	Jobs *jobs.Queue
+	// Schedules enqueues daily jobs. Register them during init with
+	// a.Schedules.Daily(name, at, jobs.Job{...}).
+	Schedules *jobs.Scheduler
 	// Search is hybrid retrieval and the indexing pipeline.
 	Search *search.Engine
 }
@@ -48,7 +51,7 @@ func (d *RetrievalDeps) Embedder() provider.Embedder {
 // initRetrieval builds the providers (config + provider_configs), the vector
 // index, the job queue and the search engine, registers the outbox hook
 // that enqueues an index job with every memory change, and registers the
-// job worker as a background task.
+// job worker and the daily scheduler as background tasks.
 func (a *App) initRetrieval(ctx context.Context) error {
 	reg := provider.NewRegistry(a.Store, a.Config, a.Logger)
 	if err := reg.Load(ctx); err != nil {
@@ -67,7 +70,8 @@ func (a *App) initRetrieval(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.RetrievalDeps = RetrievalDeps{Providers: reg, Index: idx, Jobs: q, Search: eng}
+	sched := jobs.NewScheduler(q, a.Logger)
+	a.RetrievalDeps = RetrievalDeps{Providers: reg, Index: idx, Jobs: q, Schedules: sched, Search: eng}
 	a.Memories.AddHook(eng.MemoryHook)
 	a.AddBackground("jobs", func(ctx context.Context) error {
 		if err := eng.Start(ctx); err != nil {
@@ -75,5 +79,6 @@ func (a *App) initRetrieval(ctx context.Context) error {
 		}
 		return q.Run(ctx)
 	})
+	a.AddBackground("job-schedules", sched.Run)
 	return nil
 }
