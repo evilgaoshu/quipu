@@ -77,6 +77,7 @@ func (s *MemoryService) Propose(ctx context.Context, p *domain.Principal, id str
 				reviewReason = appendReasonNote(reviewReason, poison.Summary(fs))
 			}
 		}
+		markSignals(proposed)
 		rv, err := s.queueReview(ctx, q, p, m, in.Op, proposed, reviewReason, in.SessionID)
 		if err != nil {
 			return err

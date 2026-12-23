@@ -89,6 +89,10 @@ type CreateMemoryInput struct {
 	// Related lists memories to link with a related relation (same
 	// recording rules; read permission suffices).
 	Related []string `json:"-"`
+	// ConflictsWith and SuggestedPinned are extraction's findings, recorded
+	// as signals on the add review. REST and MCP callers cannot set them.
+	ConflictsWith   []string `json:"-"`
+	SuggestedPinned bool     `json:"-"`
 }
 
 // MaxBatchIDs bounds ListMemoriesInput.IDs (GET /v1/memories?ids=).
@@ -239,10 +243,17 @@ func (s *MemoryService) Create(ctx context.Context, p *domain.Principal, in Crea
 			"kind": m.Kind, "mode": m.Mode, "status": m.Status, "trust": m.Trust}
 		if needsReview {
 			prop := rels.proposal()
+			if prop == nil {
+				prop = map[string]any{}
+			}
+			markSignals(prop)
+			if ids := conflictSignal(in.ConflictsWith); ids != nil {
+				prop[conflictKey] = ids
+			}
+			if in.SuggestedPinned {
+				prop[suggestedPinnedKey] = true
+			}
 			if len(poisonRules) > 0 {
-				if prop == nil {
-					prop = map[string]any{}
-				}
 				prop["poison_flags"] = poisonRules
 				prop["poison_categories"] = poisonCats
 			}
@@ -816,10 +827,11 @@ func (s *MemoryService) mutateQ(ctx context.Context, q *store.Q, p *domain.Princ
 	// Agents cannot silently overwrite human-confirmed memories, and
 	// suspected poisoning edits are queued under poison_defense=review.
 	if p.IsAgent() && (m.Trust == domain.TrustHuman || poisonReview) {
-		prop := make(map[string]any, len(mu.proposed)+2)
+		prop := make(map[string]any, len(mu.proposed)+3)
 		for k, v := range mu.proposed {
 			prop[k] = v
 		}
+		markSignals(prop)
 		reviewReason := mu.reason
 		if len(poisonRules) > 0 {
 			prop["poison_flags"] = poisonRules

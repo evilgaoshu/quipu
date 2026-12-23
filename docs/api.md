@@ -156,6 +156,7 @@ CLI：`quipu init` 在配置仅监听回环地址（`127.0.0.1` / `::1` / `local
 
 - **ReviewView**：`{"id","project_id","memory_id","action":"add|update|archive|unarchive|delete|restore","proposed":{...},"base_version","current":Memory?,"stale":false,"proposed_by":Actor,"proposer_name?","session_id?","reason","status","decided_by?","decided_by_name?","decided_at?","decision_note?","created_at"}`。
   - `proposed` 是提议的字段（`content`、`kind`、`mode`、`scope`、`status`、`version`）；`action=add` 时填入待审核记忆的 `content/kind/mode/scope`，并可能带 v0.3 的 `supersedes`、`related`（id 数组）：提炼时 LLM 标出 `conflicts_with` 的已有记忆进 `supersedes`，只是相似度高的疑似冲突进 `related`；agent 用 `memory_add` 的 `supersedes` 也在这里。
+  - `proposed` 还可能带结构化信号（供审核摘要分类，只读，批准时不应用）：`signals: 1` 表示本条带结构化信号（导入产生的和此前排队的审核项没有）；`add` 上的 `conflict`（不带 `m:` 前缀的 id 数组）是提炼时 LLM 给出的 `conflicts_with`，未经校验，id 可能查不到记忆，报了冲突但没有可用 id 时为 `["unknown"]`；`add` 上的 `suggested_pinned: true` 表示提炼建议 `pinned`、实际存为 `auto`。后两个字段不适用时省略。
   - `current` 是记忆现在的状态；`stale=true` 表示提议之后记忆又被改过（批准时提议的字段覆盖在当前状态上）。
   - `Actor` 是 `{"type":"user|agent|system","id"}`；`proposer_name` 是 agent 名称或用户名；`decided_by_name` 是审核人的用户名。
 - 202 响应里的 `review` 是 `internal/domain.Review`（字段 `op`、`proposer`），详情用 `GET /v1/reviews/{id}` 取 ReviewView。
