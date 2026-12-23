@@ -3117,6 +3117,9 @@ components:
         version: {type: integer}
         supersedes: {type: array, items: {type: string}, description: "For `add`: memories the new one would supersede (recorded on approval)."}
         related: {type: array, items: {type: string}, description: "For `add`: suspected conflicts, recorded as `related` on approval."}
+        signals: {type: integer, description: "1 when the item carries structured signals; absent on imported items and on items queued before signals existed."}
+        conflict: {type: array, items: {type: string}, description: "For `add`: ids (without `m:`) the extraction model said the new memory conflicts with. Unverified model output: an id may match no memory, and is `unknown` when a conflict was reported without a usable id."}
+        suggested_pinned: {type: boolean, description: "For `add`: extraction suggested mode `pinned` and stored `auto` instead."}
     ReviewView:
       type: object
       required: [id, project_id, action, proposed, stale, proposed_by, reason, status, created_at]

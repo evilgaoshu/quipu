@@ -101,12 +101,14 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 	}
 	mode := domain.MemoryMode(strings.ToLower(strings.TrimSpace(pr.Mode)))
 	var notes []string
+	suggestedPinned := false
 	switch mode {
 	case domain.ModeAuto, domain.ModeManual:
 	case domain.ModePinned:
 		// pinned costs budget in every session; a person decides
 		// (extraction-experiment.md §5.5).
 		mode = domain.ModeAuto
+		suggestedPinned = true
 		notes = append(notes, "suggested pinned")
 	default:
 		mode = domain.ModeAuto
@@ -210,6 +212,7 @@ func (x *Extractor) apply(ctx context.Context, p *domain.Principal, sess *store.
 		},
 		AutoCaptured: true, ForceReview: forceReview, Reason: domain.TruncateRunes("auto-extracted: "+reason, 1000),
 		Supersedes: supersedes, Related: related,
+		ConflictsWith: pr.ConflictsWith, SuggestedPinned: suggestedPinned,
 	}
 	res, err := x.memories.Create(ctx, p, in)
 	if err != nil && len(supersedes)+len(related) > 0 {
